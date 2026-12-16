@@ -86,12 +86,14 @@ Put `pika_h3_flex_ref2va_v1_bf16.safetensors` in `$TELA_MODELS/loras/` for 6-ste
 - **MP4 encoding & other defaults:** `.mp4` encodes with `libx264` at `--crf 16` (`$TELA_CRF`, `0..51`, `0` = lossless) and `--pix-fmt yuv420p` (`yuv420p|yuv444p`), settable on both `tela render` and `tela serve` (and per request via JSON `crf` / `pix_fmt`). `--step-cache off`, `--window-blend auto`, `--qkv-chunk auto`, `--vram-budget auto`, `--seed 0` (`-1` random). Image `--ref` maps to `<Picture 1..N>`, guide video `--ref` to `<Video 1>`.
 - **Agent hygiene:** Omit `-o` to auto-save in `$TELA_OUTPUT_DIR` (`~/tela-output/`) using `--name` / `TELA_OUTPUT_NAME` (default `%date:yyyy-MM-dd%_%counter%_%guide%_%prompt%_s%seed%`, never overwrites unless `TELA_OVERWRITE=1`). Logs write to `stderr` (only `doctor`, `--version`, `--help` use `stdout`). `@/abs/file.txt` works on CLI only. Clean exit on `SIGINT` (130) / `SIGTERM` (143).
 
-### Prompting Rules (Read Official Guides First)
+### Prompting Rules (Read Local Guides First)
 
-Read the official MiniMax-H3 prompting guides before drafting prompts:
-- Ref2VA full-reference guide: `https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md`
-- Base T2VA / I2VA / FL2VA guide: `https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_base_en.md`
-- Official prompt-writing skill: `https://github.com/MiniMax-AI/MiniMax-H3/blob/main/skills/h3-prompt-writing/SKILL.md`
+Read the locally installed MiniMax-H3 & Seedance prompting guides in `docs/prompt_guides/` before drafting prompts:
+- Local C++/Studio Cheat Sheet & Templates: `docs/prompt_guides/TELA_PROMPTING_CHEATSHEET.md`
+- Ref2VA full-reference guide: `docs/prompt_guides/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md` (`https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md`)
+- Base T2VA / I2VA / FL2VA guide: `docs/prompt_guides/VIDEO_PROMPT_WRITING_GUIDE_base_en.md` (`https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_base_en.md`)
+- Official prompt-writing skill: `docs/prompt_guides/MINIMAX_H3_OFFICIAL_SKILL.md` (`https://github.com/MiniMax-AI/MiniMax-H3/blob/main/skills/h3-prompt-writing/SKILL.md`)
+- Seedance 2.5 prompt guide: `docs/prompt_guides/SEEDANCE_2_PROMPTS_GUIDE.md` (`https://clipdance.ai/blog/seedance-2-prompts-guide`)
 
 Never send a one-sentence prompt for `Ref2VA` swaps or multi-reference edits. At `cfg=1.0` with distilled LoRAs, short prompts often collapse into copying `<Video 1>` unchanged. Write the six-section structure to a file and pass `--prompt @/abs/prompt.txt`:
 

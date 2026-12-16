@@ -1,0 +1,28 @@
+subject_definitions:
+<Subject 1> is [полное описание главного объекта/меха из <Picture 1>: форма, цвета, логотипы, обвес].
+<Subject 2> is [описание пилота/персонажа 2 из <Picture 2>: лицо, причёска, одежда, детали].
+<Subject 3> is [описание третьего объекта/персонажа из <Picture 3>].
+<Subject 4> is [описание локации/дороги/препятствий из <Picture 4> и сцены — реальный деревянный помост, обугленный скальный кратер и др., БЕЗ упоминания синтетических кубов или маркеров].
+Frame 1 is a full-bleed continuous live-action cinema frame from the first instant (no reference collage, no split-screen, no picture-in-picture inset, no multi-view turnaround sheet). All real-world colors, curved bodywork, human/robot anatomy, textures, and sunlit scenery come strictly from <Picture 1..4> and the written scene, depicting realistic weathered materials with zero synthetic shapes or flat CG colors.
+
+summary:
+A [duration]-second photorealistic 35mm anamorphic live-action sequence across <Subject 4>, preserving exact continuous motion, camera orbit, object placement, and jump timing with authentic 2K cinema textures built strictly from <Picture 1..4>.
+
+retention_analysis:
+<Subject 1> (appears throughout [Shot 1]): fully_preserved - render the authentic weathered design, markings, and proportions from <Picture 1>.
+<Subject 2> (appears throughout [Shot 1]): fully_preserved - retain <Picture 2>'s exact face, hair, wardrobe, and accessories.
+<Subject 3> (appears throughout [Shot 1]) & vehicle: fully_preserved - retain exact character and vehicle design from <Picture 3>.
+<Subject 4> (terrain, ramp, crater): partially_preserved - expand the setting from <Picture 4> into authentic natural weathered stone, asphalt, foliage, timber-and-steel ramp, and soot-charred blast crater.
+
+detailed_description:
+Shot on photorealistic 35mm anamorphic live-action cinema film in [crisp late-afternoon sunlight], with sharp tactile metal, glass, paint, foliage, real suspension travel, gravel spray, and atmospheric depth.
+[Shot 1] One continuous unbroken tracking and orbiting live-action cinema take moving across <Subject 4>. The opening frame is already full-bleed live action—never a reference collage, split-screen, or turnaround sheet.
+From 0.0 to 3.5 seconds, [описание первой фазы с экранным направлением right-to-left / left-to-right и таймингом микродвижений].
+From 3.5 to [X] seconds, [развитие движения и облёт камеры].
+From [X] to [end] seconds, [кульминация, прыжки и финал с точными таймингами].
+
+overall_soundscape:
+[Реалистичные звуки сцены, двигателей, металла, дерева и ветра. No speech.]
+
+non_diegetic_music:
+N/A

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Скилл 06 · Механические 0–1 риги (AnyMachine) и полные шоты (Spinner)</title>
+<style>
+  @page { size: A4; margin: 12mm 13mm 13mm 13mm; }
+  * { box-sizing: border-box; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; background: #ffffff; font-size: 9.4pt; line-height: 1.42; margin: 0; }
+  .hero { background: linear-gradient(135deg, #0f172a 0%, #9a3412 100%); color: #f8fafc; padding: 16px 20px; border-radius: 10px; margin-bottom: 12px; }
+  .hero .kicker { font-size: 8.2pt; letter-spacing: 1.3px; text-transform: uppercase; color: #fed7aa; font-weight: 700; margin-bottom: 4px; }
+  .hero h1 { margin: 0 0 6px 0; font-size: 16pt; font-weight: 700; }
+  .hero p { margin: 0; color: #e2e8f0; font-size: 9.3pt; }
+  code { font-family: 'Consolas', monospace; font-size: 8.5pt; background: #f1f5f9; padding: 1px 4px; border-radius: 4px; }
+  .hero code { background: rgba(255,255,255,0.18); color: #fff; }
+  h2 { font-size: 11.2pt; color: #1e3a5f; border-bottom: 2px solid #cbd5e1; padding-bottom: 2px; margin: 10px 0 6px 0; page-break-after: avoid; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+  figure { margin: 0; border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px; background: #f8fafc; break-inside: avoid; }
+  figure img { width: 100%; height: 145px; object-fit: cover; display: block; border-radius: 4px; }
+  figcaption { font-size: 8.1pt; color: #334155; margin-top: 4px; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 8px 0; font-size: 8.5pt; break-inside: avoid; }
+  th, td { border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; vertical-align: top; }
+  th { background: #e2e8f0; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="hero">
+  <div class="kicker">СКИЛЛ #06 · APEKSHIK / ANYMACHINE + BLADE RUNNER 2099 SPINNER</div>
+  <h1><code>06_anymachine_rigs_and_shots</code> — Механизмы (0–1 риги) и шоты</h1>
+  <p>Три пути сборки рабочих механизмов в Blender Python (от AI-меша до 104-костного шагохода) + сквозной киношот с Houdini VDB и 7-слойным звуком FFmpeg.</p>
+</div>
+
+<div class="grid2">
+  <figure>
+    <img src="../06_anymachine_rigs_and_shots/examples/stilt_compare_3q.jpg" alt="Stilt 30m walker">
+    <figcaption><strong>AnyMachine (Stilt):</strong> 30-м шагоход, 160 деталей, 104 кости, гидравлика и походка, считанная с I2V-клипа.</figcaption>
+  </figure>
+  <figure>
+    <img src="../06_anymachine_rigs_and_shots/examples/spinner_liftoff.jpg" alt="Blade Runner 2099 Spinner">
+    <figcaption><strong>Spinner Shot:</strong> Blender Python (машина + улица) + Houdini VDB (струи, дым, мусор) + Cycles + 7-слойный звук.</figcaption>
+  </figure>
+</div>
+
+<h2>Три пути AnyMachine (<code>PIPELINE.md</code>)</h2>
+<table>
+  <thead><tr><th>Путь</th><th>Вход</th><th>Ключевая механика</th></tr></thead>
+  <tbody>
+    <tr><td><strong>1. Из AI-меша</strong></td><td>Meshy / Tripo в шарнирной позе</td><td>Перестройка подвижных узлов чистой геометрией, <code>0..1</code> свойства + линейные glTF-экшены + <code>check_clash</code></td></tr>
+    <tr><td><strong>2. Из 6-сторонних листов</strong></td><td>Ортогональные листы + крупные планы</td><td>Сборка деталь за деталью (<code>PARTS.md</code>), сверка <code>clay</code> vs <code>textured</code>, запекание</td></tr>
+    <tr><td><strong>3. Из одного концепта</strong></td><td>1 арт + turnaround</td><td>Единый Python-скрипт сборки и рига; походка без мокапа (ручной подсчёт таймингов из I2V)</td></tr>
+  </tbody>
+</table>
+</body>
+</html>

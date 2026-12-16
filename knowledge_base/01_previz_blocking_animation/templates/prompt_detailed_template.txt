@@ -1,0 +1,30 @@
+subject_definitions:
+<Subject 1> is [полное описание главного объекта/меха из <Picture 1>: форма, цвета, логотипы, обвес].
+<Subject 2> is [описание пилота/персонажа 2 из <Picture 2>: лицо, причёска, одежда, детали].
+<Subject 3> is [описание третьего объекта/персонажа из <Picture 3>].
+<Subject 4> is [описание локации/дороги из <Picture 4>: рельеф, архитектура, растительность, свет].
+<Video 1> is a camera-orbit, screen-direction, and spatial blocking cue only (rounded gray 3D previz). It specifies ONLY the terrain layout, obstacle positions, screen-left/screen-right travel, action/jump timing, and continuous camera orbit, while all visible materials, designs, and sunlight come exclusively from <Picture 1..4> and the scene description.
+Frame 1 is a full-bleed continuous live-action cinema frame from the first instant (no reference collage, no split-screen, no picture-in-picture inset, no multi-view turnaround sheet).
+
+summary:
+[reference generation] A [duration]-second photorealistic 35mm cinema sequence following the spatial blocking, screen direction, and continuous camera orbit of <Video 1>, rendered strictly with the authentic real-world designs and materials from <Picture 1..4>.
+
+retention_analysis:
+<Subject 1> (appears throughout [Shot 1]): fully_preserved - faithfully reproduce every mechanical detail, color, and logo from <Picture 1>.
+<Subject 2> (appears throughout [Shot 1]): fully_preserved - retain exact facial identity, hair, and outfit from <Picture 2>.
+<Subject 3> (appears throughout [Shot 1]): fully_preserved - retain exact silhouette and finish from <Picture 3>.
+<Subject 4> (appears throughout [Shot 1]): partially_preserved - expand the setting from <Picture 4> across the scene terrain and obstacles.
+<Video 1> (camera trajectory and timing): weak_reference - transfer ONLY camera motion, screen direction, terrain spacing, obstacle placement, and jump/gesture timing; discard all grey polygons, simplified forms, and CG shading from <Video 1>.
+
+detailed_description:
+The target video is shot on photorealistic 35mm anamorphic live-action cinema film in [crisp daylight / warm sunset], with authentic weathered metal, paint, dust, and believable suspension weight.
+[Shot 1] One continuous unbroken shot moving across <Subject 4>, with every subject appearing from frame 1 fully built in real-world materials from <Picture 1..4>. The opening frame is already full-bleed live action—never a reference collage, split-screen, or turnaround sheet.
+At 0.0 to 3.5 seconds, motion proceeds [strictly right-to-left (from screen right toward screen left) / left-to-right], [описание начального движения и микродвижений].
+At 3.5 to [X] seconds, [развитие, облёт камеры, появление препятствий].
+At [X] to [end] seconds, [кульминация, прыжки/действия с точными таймингами и физикой].
+
+overall_soundscape:
+[Реалистичные звуки двигателей, шагов металла, ветра, ударов по грунту/дереву. No speech.]
+
+non_diegetic_music:
+N/A

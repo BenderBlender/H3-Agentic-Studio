@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Tela 2.0 · База знаний проектов (knowledge_base)</title>
+<style>
+  @page { size: A4; margin: 14mm 13mm 15mm 13mm; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    color: #0f172a;
+    background: #ffffff;
+    font-size: 10.2pt;
+    line-height: 1.48;
+    margin: 0;
+  }
+  .hero {
+    background: linear-gradient(135deg, #0f172a 0%, #1e3a5f 100%);
+    color: #f8fafc;
+    padding: 18px 20px;
+    border-radius: 10px;
+    margin-bottom: 14px;
+  }
+  .hero .kicker {
+    font-size: 8.5pt;
+    letter-spacing: 1.4px;
+    text-transform: uppercase;
+    color: #93c5fd;
+    font-weight: 700;
+    margin-bottom: 4px;
+  }
+  .hero h1 {
+    margin: 0 0 6px 0;
+    font-size: 18pt;
+    font-weight: 700;
+  }
+  .hero p {
+    margin: 0;
+    color: #e2e8f0;
+    font-size: 9.8pt;
+  }
+  h2 {
+    font-size: 12.2pt;
+    color: #1e3a5f;
+    border-bottom: 2px solid #cbd5e1;
+    padding-bottom: 3px;
+    margin: 14px 0 8px 0;
+    page-break-after: avoid;
+  }
+  h3 {
+    font-size: 10.5pt;
+    color: #0f172a;
+    margin: 10px 0 4px 0;
+    page-break-after: avoid;
+  }
+  .grid2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 8px;
+  }
+  .card {
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 10px 12px;
+    background: #f8fafc;
+    break-inside: avoid;
+  }
+  .card.warn {
+    border-color: #f59e0b;
+    background: #fffbeb;
+  }
+  .tree {
+    font-family: 'Consolas', monospace;
+    font-size: 8.8pt;
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 10px 12px;
+    white-space: pre;
+    line-height: 1.38;
+    break-inside: avoid;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 8px 0 10px 0;
+    font-size: 9.2pt;
+    break-inside: avoid;
+  }
+  th, td {
+    border: 1px solid #cbd5e1;
+    padding: 6px 8px;
+    text-align: left;
+    vertical-align: top;
+  }
+  th {
+    background: #e2e8f0;
+    color: #0f172a;
+    font-weight: 700;
+  }
+  .badge {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 8pt;
+    font-weight: 700;
+    background: #dcfce7;
+    color: #166534;
+    border: 1px solid #86efac;
+  }
+  code {
+    font-family: 'Consolas', monospace;
+    font-size: 8.8pt;
+    background: #f1f5f9;
+    padding: 1px 4px;
+    border-radius: 4px;
+  }
+  .hero code {
+    background: rgba(255, 255, 255, 0.18);
+    color: #ffffff;
+  }
+  .prompt-box {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    font-size: 9.2pt;
+    background: #f8fafc;
+    border-left: 4px solid #2563eb;
+    padding: 8px 11px;
+    border-radius: 0 6px 6px 0;
+    margin: 6px 0;
+    break-inside: avoid;
+  }
+  ul { margin: 4px 0 8px 0; padding-left: 18px; }
+  li { margin-bottom: 3px; }
+  a {color:#164b78} td code {overflow-wrap:anywhere;font-size:8pt} th:first-child{width:24%} th:last-child{width:32%} th, td {padding: 4.5px 7px;} td{font-size:8.4pt} .tree{font-size:8.05pt;line-height:1.32;padding:8px 10px;} .prompt-box{font-size:8.6pt;padding:6px 10px;margin:5px 0;} h2 {margin: 11px 0 6px 0;} table{table-layout:fixed} th:nth-child(3){width:14%} .badge{padding:1px 3px;font-size:7.3pt} h2 code {overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <div class="kicker">TELA 2.0 · TELA FLOW · STUDIO · НЕОН И АСТРА 6.3</div>
+  <h1>База знаний скиллов-проектов (<code>knowledge_base/</code>)</h1>
+  <p>Единая библиотека проверенных производственных пайплайнов, ролей агентов, шаблонов промптов и журналов тестов. Достаточно указать агенту эту папку — и он сразу понимает контекст, правила дисков и точный порядок действий.</p>
+</div>
+
+<h2>1. Зачем нужна эта база знаний</h2>
+<div class="grid2">
+  <div class="card">
+    <h3>Для человека (владельца проекта)</h3>
+    <ul>
+      <li>В каждой папке есть понятный PDF с примерами и разбором.</li>
+      <li>Готовые фразы-команды для Неона, Астры 6.3 и новых агентов.</li>
+      <li>Все удачные приёмы и найденные ограничения не теряются между сессиями.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>Для ИИ-агентов (автообнаружение)</h3>
+    <ul>
+      <li>Ссылки встроены в <code>AGENTS.md</code>, <code>START_HERE.md</code>, <code>studio/</code>, <code>tela_flow/</code> и <code>MCP initialize</code>.</li>
+      <li>Чёткое разделение: текст и превью на <code>M:</code>, видео и кэш на <code>V:</code>.</li>
+      <li>Единый стандарт добавления новых скиллов <code>HOW_TO_ADD_SKILL.md</code>.</li>
+    </ul>
+  </div>
+</div>
+
+<h2>2. Активные скиллы в каталоге</h2>
+<table>
+  <thead>
+    <tr>
+      <th>№ и папка</th>
+      <th>Название</th>
+      <th>Статус</th>
+      <th>Для кого</th>
+      <th>Что решает</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>01</strong><br><a href="../01_previz_blocking_animation/README_RU.pdf"><code>01_previz_blocking_<wbr>animation/</code></a></td>
+      <td>3D-превиз, <code>v4fl_marked</code> и 2K Regenerate</td>
+      <td><span class="badge">ACTIVE v2.0</span></td>
+      <td>Неон, Астра 6.3, Tela Flow / Studio</td>
+      <td>Стандарт по умолчанию <strong><code>v4fl_marked</code></strong> (<code>1/4</code> Ref-VAE <code>336×144</code> + FL2VA + Turbo v4), 4 режима превиза (<code>marked</code> / <code>cubes_color</code> / <code>cubes</code> / <code>detailed</code>), выбор <code>v4ref</code> / <code>base25</code> / ControlNet <strong>A–D</strong> и финал 2K Regenerate. <a href="../01_previz_blocking_animation/examples/experiment_showcase.html">Эксперимент</a> · <a href="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/Compare_Experiment_Showcase.html">Видео на V:</a>.</td>
+    </tr>
+    <tr>
+      <td><strong>02</strong><br><a href="../02_narrated_2d_cartoon/README_RU.pdf"><code>02_narrated_2d_cartoon/</code></a></td>
+      <td>Рисованная комедия по фонограмме</td>
+      <td><span class="badge">ACTIVE v1.0</span></td>
+      <td>Неон, Астра 6.3, Studio / Flow</td>
+      <td>От записи до готового мультфильма. Визуальная шутка, голоса, ключевые позы, выбор фаз, работа с крупным планом, звук и субтитры. <a href="file:///V:/Tela_Output/Sessions/2026-12-15/003_cartoon_previs/PREVIS.html">PREVIS</a> · <a href="../02_narrated_2d_cartoon/examples/board.html">Фазы</a>.</td>
+    </tr>
+    <tr>
+      <td><strong>03</strong><br><a href="../03_blender_3d_artist/README_RU.pdf"><code>03_blender_3d_artist/</code></a></td>
+      <td>Арт-дирекшн и 10×10 критика в Blender</td>
+      <td><span class="badge">ACTIVE v1.0</span></td>
+      <td>Неон, Астра 6.3, Studio</td>
+      <td>Воссоздание сцен и персонажей по референсу или брифу, измеримая сверка пропорций по сетке 10×10 и диагностика света, контактов и материалов.</td>
+    </tr>
+    <tr>
+      <td><strong>04</strong><br><a href="../04_astra_environment_motion/README_RU.pdf"><code>04_astra_environment_<wbr>motion/</code></a></td>
+      <td>Браузерные 3D-миры (Afterlight) и Motion</td>
+      <td><span class="badge">ACTIVE v1.0</span></td>
+      <td>Астра 6.3, Неон, Studio</td>
+      <td>Фотореалистичные 3D-окружения (гибридный GI, WebGPU HDR, Web Audio — <em>Afterlight</em>) и motion-видео на Astra 6.3 (<code>storyboard</code> → <code>first-cut</code> → <code>fine-tune</code> по <code>@0xMovez</code>).</td>
+    </tr>
+    <tr>
+      <td><strong>05</strong><br><a href="../05_blender_to_web/README_RU.pdf"><code>05_blender_to_web/</code></a></td>
+      <td>Blender по числам → живой Three.js</td>
+      <td><span class="badge">ACTIVE v1.0</span></td>
+      <td>Неон, Астра 6.3, Studio</td>
+      <td><code>blender-by-parts</code> (сборка модели командой агентов из файла чисел) + <code>blender-to-web</code> (запекание, AO, <code>_PARTCOLOR</code>, 60fps Three.js с разбором teardown).</td>
+    </tr>
+    <tr>
+      <td><strong>06</strong><br><a href="../06_anymachine_rigs_and_shots/README_RU.pdf"><code>06_anymachine_rigs_<wbr>and_shots/</code></a></td>
+      <td>Механические 0–1 риги и полные шоты</td>
+      <td><span class="badge">ACTIVE v1.0</span></td>
+      <td>Астра 6.3, Неон, Studio</td>
+      <td><code>AnyMachine</code>: рабочие риги с параметрами <code>0..1</code> и проверкой коллизий (из AI-меша, 6-сторонних листов или концепта) + шот <code>Spinner</code> (Blender + Houdini VDB + звук).</td>
+    </tr>
+    <tr>
+      <td><strong>07</strong><br><a href="../07_banodoco_hivemind/README_RU.pdf"><code>07_banodoco_<wbr>hivemind/</code></a></td>
+      <td>Поиск H3-опыта в Banodoco Hivemind</td>
+      <td><span class="badge">ACTIVE v1.0</span></td>
+      <td>Неон, Астра 6.3, Studio / Flow</td>
+      <td>Быстрый read-only поиск практик, LoRA, воркфлоу и свежих обсуждений MiniMax-H3 в базе <code>banodoco/hivemind</code> + <code>brain-of-bndc</code> (5 каналов <code>minimax_h3_*</code> + сводки). <a href="../07_banodoco_hivemind/examples/sample_h3_search.md">Примеры</a>.</td>
+    </tr>
+  </tbody>
+</table>
+<div class="grid2" id="samples" style="margin-top:10px">
+<a href="../01_previz_blocking_animation/examples/experiment_showcase.html"><img style="width:100%;height:126px;object-fit:contain;display:block;margin-bottom:5px;background:#f1f5f9" src="../01_previz_blocking_animation/examples/11_1344_v4fl_marked.jpg" alt="Превиз v4fl_marked 1344x576"><b>01 · Открыть витрину v4fl_marked (1344 &amp; 2K)</b></a>
+<a href="../02_narrated_2d_cartoon/examples/board.html"><img style="width:100%;height:126px;object-fit:cover;display:block;margin-bottom:5px" src="../02_narrated_2d_cartoon/examples/slip.jpg" alt="Потеря опоры"><b>02 · Разобрать сцену по кадрам</b></a>
+</div>
+
+<h2 style="break-before:page;margin-top:0">3. Структура директории <code>M:\Neyrosety\Tela_MiniMax-H3\knowledge_base</code></h2>
+<div class="tree">knowledge_base/
+├── 00_Knowledge_Base_Guide_RU.pdf     ← Этот визуальный PDF-каталог для людей
+├── README.md                          ← Пояснение структуры и быстрые команды
+├── AGENTS.md                          ← Авто-инструкция для любого вошедшего агента
+├── INDEX.md                           ← Главный реестр всех скиллов (таблица)
+├── HOW_TO_ADD_SKILL.md                ← Стандарт создания новых скиллов (02_..., 03_...)
+├── _template_project_skill/           ← Готовый пустой шаблон для новых скиллов
+├── _build_pdfs.mjs &amp; _pdf_src/        ← Автосборка PDF (CPU, Chrome --disable-gpu)
+├── 01_previz_blocking_animation/      ← Скилл #01: 3D-превиз → Tela Flow
+├── 02_narrated_2d_cartoon/            ← Скилл #02 · Рисованный фильм по фонограмме
+├── 03_blender_3d_artist/              ← Скилл #03 · Арт-дирекшн и 10×10 критика (3d-artist)
+├── 04_astra_environment_motion/       ← Скилл #04 · Astra 6.3 (Afterlight + @0xMovez)
+├── 05_blender_to_web/                 ← Скилл #05 · blender-by-parts + blender-to-web
+├── 06_anymachine_rigs_and_shots/      ← Скилл #06 · AnyMachine (0–1 риги) + Spinner шот
+└── 07_banodoco_hivemind/              ← Скилл #07 · Banodoco Hivemind (read-only поиск по H3)</div>
+
+<h2>4. Разделение дисков и обязательные правила</h2>
+<div class="card warn">
+  <ul>
+    <li><strong>Диск <code>M:\...\knowledge_base\</code>:</strong> только текстовые документы, шаблоны, скрипты без тяжёлых библиотек, PDF и компактные превью <code>.jpg</code>/<code>.png</code> (&lt; 2 МБ). Никаких <code>.mp4</code>, весов моделей или <code>node_modules</code>!</li>
+    <li><strong>Диск <code>V:\Tela_Output\Sessions\</code> и <code>V:\Tela_Cache\tmp\</code>:</strong> все превизы, финальные видео, временные кадры, <code>TEMP/TMP/TMPDIR</code> и профили Chrome.</li>
+    <li><strong>Жёсткие ссылки (hardlinks) и симлинки запрещены:</strong> копирование только побайтно.</li>
+    <li><strong>Защита GPU:</strong> перед любым <code>tela.exe</code> / <code>tela_flow run</code> проверяется <code>nvidia-smi</code>; при параллельной задаче владельца рендер не запускается без команды.</li>
+  </ul>
+</div>
+
+<h2>5. Готовые фразы для работы с агентами</h2>
+<div class="prompt-box">
+  <strong>Поставить сцену по готовому скиллу #01:</strong><br>
+  «Работаем по базе знаний <code>M:\Neyrosety\Tela_MiniMax-H3\knowledge_base</code>. Изучи <code>01_previz_blocking_animation\SKILL.md</code> и роль Неона, поставь 3D-превиз Астре 6.3 по её роли. Сюжет: [опишите сцену, референсы, секунды]. GPU пока не запускай.»
+</div>
+<div class="prompt-box">
+  <strong>Начать мультфильм по разделу № 02</strong><br>
+  «Используй <code>02_narrated_2d_cartoon/SKILL.md</code>. По моему рассказу и записи собери превиз с ключевыми позами, репликами и промптами. Сначала покажи постановку».
+</div>
+<div class="prompt-box">
+  <strong>Быстрый поиск находок сообщества по MiniMax-H3 (раздел № 07):</strong><br>
+  «Открой <code>07_banodoco_hivemind/SKILL.md</code> и через <code>reference_code\hivemind_h3.py</code> проверь в Banodoco Hivemind тему: [ваш вопрос по H3]. Укажи авторов, каналы и ссылки; настройки Телы и GPU не трогай.»
+</div>
+<div class="prompt-box">
+  <strong>Попросить нового агента создать новый скилл (например, стиль анимации):</strong><br>
+  «Создай новый скилл в <code>M:\Neyrosety\Tela_MiniMax-H3\knowledge_base</code> строго по стандарту <code>HOW_TO_ADD_SKILL.md</code> на основе <code>_template_project_skill</code>. Тема: [стиль анимации / пайплайн]. Заполни роли, гайды, шаблоны, лёгкие превью на M: (видео оставь на V:), обнови <code>INDEX.md</code> и пересобери <code>README_RU.pdf</code> и <code>00_Knowledge_Base_Guide_RU.pdf</code>.»
+</div>
+
+</body>
+</html>

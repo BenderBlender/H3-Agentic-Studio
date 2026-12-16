@@ -1,0 +1,19 @@
+subject_definitions:
+<Subject 1> is [identity, scale, costume and prop] in <Picture 1> and <Picture 2>.
+<Picture 1> guides [first readable pose] in [Shot 1].
+<Picture 2> guides [contact or recovery pose] in [Shot 1].
+
+summary:
+[reference generation] One continuous [duration]-second animated take of <Subject 1> [doing one visible action], using <Picture 1> and <Picture 2> as pose guides.
+
+retention_analysis:
+<Subject 1> (appears in [Shot 1]): fully_preserved - [stable identifying details].
+<Picture 1> ([Shot 1] pose guide): partially_preserved - keep [anchor], animate [change].
+<Picture 2> ([Shot 1] pose guide): partially_preserved - keep [contact], allow [follow-through].
+
+detailed_description:
+[Medium, line, palette, light and depth planes.]
+[Shot 1] [Scale, camera height and screen axis.] <Subject 1> starts [pose as in <Picture 1>]. [Anticipation and action with local times.] At [time] [contact as in <Picture 2>]. The camera [movement and exact stop]. [Secondary action and finish.] [Who speaks, or exact silent expression.]
+
+overall_soundscape: [Concrete ambience and effects.]
+non_diegetic_music: N/A

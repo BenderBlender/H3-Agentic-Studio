@@ -1,0 +1,36 @@
+subject_definitions:
+<Subject 1> is [полное описание главного объекта/меха из <Picture 1>: форма, цвета, логотипы, обвес].
+<Subject 2> is [описание пилота/персонажа 2 из <Picture 2>: лицо, причёска, одежда, детали].
+<Subject 3> is [описание третьего объекта/персонажа из <Picture 3>].
+<Subject 4> is [описание локации/дороги из <Picture 4>: рельеф, архитектура, растительность, свет].
+<Video 1> is a clean synthetic bounding-box spatial guide WITHOUT text labels, arrows, or hazard stripes, specifying camera orbit, screen direction, object positions, and jump timing. Its flat synthetic colors are spatial object IDs only, not target materials:
+- Large solid green rear block represents <Subject 1> (never green paint or rectangular geometry).
+- Small solid red cube atop the rear block represents <Subject 2> inside the open cockpit (never a red cap or cube).
+- Front lower elongated solid magenta box represents the secondary vehicle (e.g. glossy ivory 1960s convertible — never magenta paint).
+- Small solid blue cube atop the front box (with thin angled blue rising bar around <T>s) represents <Subject 3> and waving arm beat (never a blue stick or blue plastic).
+- Neutral matte-gray planked inclined ramp on the crater lip represents a natural weathered wooden plank-and-steel jump ramp.
+- Dark jagged chasm and neutral monochrome gray terrain/cliffs/road represent the soot-charred explosion crater and <Subject 4>.
+Frame 1 is a full-bleed continuous live-action cinema frame from the first instant (no reference collage, no split-screen, no picture-in-picture inset, no multi-view turnaround sheet). All real-world colors, curved bodywork, human/robot anatomy, textures, and sunlight come strictly from <Picture 1..4> and the written scene.
+
+summary:
+[reference generation] A [duration]-second photorealistic 35mm cinema sequence converting the clean color-coded block trajectories, screen direction, jump timing, and continuous camera orbit of <Video 1> into authentic live-action photography built strictly from <Picture 1..4>.
+
+retention_analysis:
+<Subject 1> (appears throughout [Shot 1]): fully_preserved - render <Picture 1> accurately with curved weathered mechanical detail; completely discard green marker fill and rectangular block shapes.
+<Subject 2> (appears throughout [Shot 1]): fully_preserved - retain exact facial identity, hair, and wardrobe from <Picture 2>; discard red cube marker.
+<Subject 3> (appears throughout [Shot 1]) & vehicle: fully_preserved - retain exact design from <Picture 3> and authentic vehicle finishes; strictly forbid blue/magenta paint or trailing blue stick behind driver.
+<Subject 4> (appears throughout [Shot 1]): partially_preserved - expand <Picture 4> along the terrain with a natural weathered timber-and-steel ramp and raw fractured rock blast crater (zero painted caution stripes).
+<Video 1> (camera orbit, screen direction, and clean blockout): weak_reference - transfer ONLY 3D trajectories, screen-left/screen-right direction, jump/wave timing, and continuous camera orbit; COMPLETELY DISCARD all flat synthetic ID colors (green, red, blue, magenta), rectangular corners, and CG shading.
+
+detailed_description:
+The target video is shot on photorealistic 35mm anamorphic live-action cinema film in [crisp daylight / warm sunset].
+[Shot 1] One continuous unbroken shot moving across <Subject 4>. The opening frame is already full-bleed live action—never a reference collage, split-screen, or turnaround sheet. From frame 1 onward, every proxy box in <Video 1> is replaced completely by authentic real-world materials from <Picture 1..4>.
+At 0.0 to 3.5 seconds, motion proceeds [strictly right-to-left (from screen right toward screen left) / left-to-right], [описание первой фазы и микродвижений].
+At 3.5 to [X] seconds, [облёт камеры, препятствие/помост].
+At [X] to [end] seconds, [прыжки и финиш с физикой пыли и подвески].
+
+overall_soundscape:
+[Реалистичные звуки сцены, шаги/двигатель/ветер. No speech.]
+
+non_diegetic_music:
+N/A

@@ -1,0 +1,64 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Из глубины • Режиссёрский просмотр</title>
+<style>
+:root{--paper:#fff4da;--gold:#ffc55b;--mut:#a8bdb8;--base:#0f2225;--line:#395052;--ink:#152829;--red:#e77856}
+*{box-sizing:border-box}body{margin:0;background:var(--base);color:var(--paper);font:16px/1.45 'Segoe UI',Arial,sans-serif}main{width:min(1480px,95%);margin:0 auto;padding-bottom:28px}header,.row,nav,.tools{display:flex;align-items:center;gap:12px}header{justify-content:space-between;padding:18px 0 17px;flex-wrap:wrap}h1,h2,p,figure{margin:0}h1{font:italic bold clamp(29px,3vw,48px)/1 Georgia,serif;letter-spacing:-1.2px}h1 span{font:600 12px 'Segoe UI';color:var(--gold);letter-spacing:2.1px;margin-left:16px;vertical-align:middle}small,.eyebrow{font-size:12px;letter-spacing:1.5px;text-transform:uppercase;font-weight:bold;color:var(--mut)}
+button,select{font:600 14px 'Segoe UI',Arial;color:var(--paper);border:1px solid var(--line);background:#173237;padding:9px 14px;cursor:pointer;border-radius:6px}button:hover,button:focus-visible{border-color:var(--gold);color:var(--gold)}button.active,#play,#go{background:var(--gold);color:var(--ink);border-color:var(--gold)}button:disabled{opacity:.4;cursor:default}nav{gap:6px;flex-wrap:wrap}.stage{display:grid;grid-template-columns:1.92fr 1fr;align-items:stretch;gap:0;border-radius:10px;overflow:hidden;background:#193539}#picture{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}figure{align-self:center;background:#0a181b}aside{background:var(--paper);color:var(--ink);padding:clamp(17px,1.8vw,32px);display:flex;flex-direction:column;gap:clamp(10px,1.15vw,18px);font-size:clamp(15px,1.1vw,18px)}h2{font:700 clamp(24px,2.25vw,36px)/1.08 Georgia}aside .eyebrow{font-size:11px;color:#a0442d}#info{font:600 13px Consolas;color:#586662;margin-top:8px}#quote{font:italic bold clamp(18px,1.5vw,25px)/1.22 Georgia;color:#8b341f;margin-top:4px}#action{margin-top:4px}#check{border-top:1px solid #19353038;padding-top:10px;color:#465957;font-size:.91em}#details{align-self:flex-start;margin-top:auto}.transport{border-bottom:1px solid var(--line);padding:15px 0}.row{flex-wrap:wrap}.row .spacer{flex:1}#play{min-width:102px}.time{font:15px Consolas,monospace;color:var(--gold)}input[type=range]{width:100%;accent-color:var(--gold);margin:10px 0 0;height:14px;cursor:pointer}#strip{display:grid;grid-template-columns:repeat(10,1fr);gap:7px;padding-bottom:10px}.thumb{min-width:0;display:block;padding:0;border-radius:4px;overflow:hidden;position:relative;aspect-ratio:16/9;border:2px solid transparent;background:transparent}.thumb img{width:100%;display:block}.thumb b{position:absolute;left:0;bottom:0;font:700 12px Consolas;padding:2px 6px;background:#0f2225ed;color:white;border-top-right-radius:4px}.thumb.on{border-color:var(--gold)}.on b{color:var(--ink);background:var(--gold)}.tools{margin:15px 0 10px;justify-content:space-between;flex-wrap:wrap}.tools small{font-size:11px;letter-spacing:1px}#mode{color:var(--gold)}.note{font-size:13px;color:var(--mut)}label{cursor:pointer}input[type=checkbox]{accent-color:var(--gold);vertical-align:middle}#cc{height:52px;padding:10px;text-align:center;font-weight:600;font-size:18px;background:#08181c;display:flex;justify-content:center;align-items:center}#cc[hidden]{display:none}dialog{background:var(--paper);color:var(--ink);width:min(930px,94%);padding:0;border:0;border-radius:10px;max-height:90vh;overflow:auto}dialog::backdrop{background:#021014ca}.modalhead{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:18px 24px;position:sticky;top:0;background:var(--paper);border-bottom:1px solid #aaa89b}.modalhead h2{font-size:24px}#body{padding:24px;overflow-wrap:anywhere}pre{white-space:pre-wrap;font:15px/1.6 Consolas,monospace}#body img{width:100%}#body article{margin:20px 0;padding-top:10px;border-top:1px solid #9ba79d}#body p{margin:7px 0}textarea{width:100%;min-height:85px;padding:10px;border-radius:5px;font:16px 'Segoe UI'}#textview{white-space:pre-wrap;font-size:17px;line-height:1.55}.weak{color:#54665e}.marked:after{content:'●';position:absolute;right:3px;top:-4px;font-size:21px;color:#ff7249;text-shadow:0 0 4px #000}
+@media(max-width:970px){.stage{grid-template-columns:1fr}aside{gap:10px}#strip{grid-template-columns:repeat(5,1fr)}h1 span{display:block;margin:10px 0 0}.row{gap:7px}.time{font-size:14px}button{padding:8px 11px}.transport{position:sticky;bottom:0;background:#0f2225f8;z-index:2}#cc{font-size:15px}}
+</style></head>
+<body><main><header><h1>Из глубины<span>ПРЕВИЗ  /  01</span></h1><nav><button id="model">Годзилла</button><button id="crit">Отбор C+</button><button id="master">Мастер-промпт</button><button id="notes">Замечания</button></nav></header>
+<div class="stage"><figure><img id="picture" alt=""><div id="cc" hidden></div></figure><aside>
+<div><div class="eyebrow" id="section"></div><h2 id="name"></h2><div id="info"></div></div>
+<div><span class="eyebrow" id="role"></span><p id="quote"></p></div>
+<div><span class="eyebrow" id="camera"></span><p id="action"></p></div>
+<p id="check"></p><button id="details">Промпт Tela и кадры дубля ↗</button></aside></div>
+<audio id="sound" preload="auto" src="___SOUND___"></audio>
+<div class="transport"><div class="row"><button id="play">▶ Пуск</button><button id="prev" aria-label="Назад">←</button><button id="next" aria-label="Вперёд">→</button><span class="time" id="time"></span><span class="spacer"></span><button id="repeat">Повтор шота</button><label><input id="sub" type="checkbox"> Субтитры</label><select id="speed" aria-label="Скорость"><option value="1">1×</option><option value="0.75">0,75×</option><option value="0.5">0,5×</option></select></div>
+<input id="scrub" aria-label="Позиция в записи" type="range" min="0" max="78.8035625" step=".001" value="0"></div>
+<div class="tools"><small>20 шотов  /  24 кадра в секунду  /  16∶9</small><small id="mode">Статичные позы · оригинальный звук</small></div>
+<div id="strip"></div><p class="note">Пробел — пуск и пауза. Стрелки — выбор шота. Нажмите на миниатюру для перехода. Кнопка «Замечания» открывает блокнот с выгрузкой по номерам сцен. Генерация Tela здесь недоступна.</p></main>
+<dialog id="win"><div class="modalhead"><h2 id="heading"></h2><button id="close">Закрыть ×</button></div><div id="body"></div></dialog>
+<script>
+const d=___DATA___;
+const $=id=>document.getElementById(id),s=d.shots,a=$('sound'),win=$('win'),body=$('body'),dur=78.8035625;
+let idx=-1,lock=false,seen='',notes={};
+try{notes=JSON.parse(localStorage.getItem('deep_previs_01')||'{}')}catch{}
+const pad=n=>String(n).padStart(2,'0'),time=t=>pad(Math.floor(t/60))+':'+pad(Math.floor(t%60))+'.'+String(Math.floor(t*1000)%1000).padStart(3,'0');
+const btn=(name,cb)=>{let el=document.createElement('button');el.textContent=name;el.onclick=cb;return el};
+const menu=s.map((q,i)=>{let b=btn('',()=>seek(i));b.className='thumb';b.title=q.title+' · '+q.in_time;b.innerHTML='<img alt="'+q.title+'" src="'+q.img+'"><b>'+pad(i+1)+'</b>';b.classList.toggle('marked',!!notes[q.id]);$('strip').append(b);return b});
+function render(){
+ let t=a.currentTime;
+ if(lock && idx>=0 && t>=s[idx].end/24-.003 && !a.paused){a.currentTime=t=s[idx].start/24}
+ let i=s.findLastIndex(q=>q.start/24<=t+.0001);i=Math.max(0,i);const q=s[i];
+ if(i!==idx){if(idx>=0)menu[idx].classList.remove('on');menu[i].classList.add('on');idx=i;
+  for(let [id,val] of Object.entries({section:q.id+'  /  '+q.act,name:q.title,role:q.who,quote:q.line,action:q.action,camera:q.camera,check:q.check,info:q.in_time+' — '+q.out_time+'   ·   '+q.seconds.toFixed(2).replace('.',',')+' с'}))$(id).textContent=val;
+  $('prev').disabled=i===0;$('next').disabled=i===19;
+ }
+ const key=(i===3&&t<19.8)?'boots':(i===4&&t<25.36)?'dock':q.id;
+ if(key!==seen){$('picture').src=d[key]||q.img;$('picture').alt=q.action;seen=key}
+ $('time').textContent=time(t)+' / 01:18.804';$('scrub').value=t;
+ if($('sub').checked)$('cc').textContent=d.cues.find(x=>x.start<=t&&x.end>t)?.text||'';
+}
+function loop(){render();if(!a.paused)requestAnimationFrame(loop)}
+function reset(){lock=false;$('repeat').classList.remove('active');$('repeat').textContent='Повтор шота'}
+function seek(i){reset();a.currentTime=s[Math.min(19,Math.max(0,i))].start/24;render()}
+function play(){if(a.paused){if(a.ended)seek(0);a.play().catch(()=>{$('mode').textContent='Не удалось воспроизвести запись'})}else a.pause()}
+$('play').onclick=play;$('prev').onclick=()=>seek(idx-1);$('next').onclick=()=>seek(idx+1);
+a.onplay=()=>{$('play').textContent='Ⅱ Пауза';loop()};a.onpause=()=>{$('play').textContent='▶ Пуск';render()};
+a.onended=()=>{if(lock){a.currentTime=s[idx].start/24;a.play()}};
+$('repeat').onclick=()=>{if(lock){reset();return}lock=true;$('repeat').classList.add('active');$('repeat').textContent='Отменить повтор';a.currentTime=s[idx].start/24;a.play()};
+$('scrub').oninput=e=>{reset();a.currentTime=Number(e.target.value);render()};$('speed').onchange=e=>a.playbackRate=Number(e.target.value);
+$('sub').onchange=e=>{$('cc').hidden=!e.target.checked;render()};
+document.addEventListener('keydown',e=>{if(win.open||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;
+ if(e.code==='Space'){e.preventDefault();play()}if(e.code==='ArrowLeft')seek(idx-1);if(e.code==='ArrowRight')seek(idx+1)});
+function modal(t){a.pause();$('heading').textContent=t;body.replaceChildren();win.showModal();win.scrollTop=0}
+function add(tag,t,el=body){let x=document.createElement(tag);x.textContent=t;el.append(x);return x}
+function copy(txt){let b=btn('Копировать текст',async()=>{try{await navigator.clipboard.writeText(txt);b.textContent='Скопировано'}catch{let z=add('textarea',txt);z.select();document.execCommand('copy');z.remove();b.textContent='Текст выделен для копирования'}});body.append(b)}
+$('close').onclick=()=>win.close();
+$('details').onclick=()=>{let q=s[idx];modal(q.id+'   /   '+q.title);add('p','Референс №1  ·  '+q.refs[0]+'  ·  ключевая поза по ходу действия.');add('p','Дубль '+q.render_frames+' кадр. Оставить первые '+q.frames+', убрать с конца '+q.discard_tail+'. На линии ['+q.start+', '+q.end+').');add('p','После проверки артикуляции использовать исходную запись. Временный звук Tela заглушить.');copy(q.prompt);add('pre',q.prompt)};
+$('master').onclick=()=>{modal('Режиссёрский мастер-промпт');copy(d.master);add('div',d.master.replace(/^#+ /gm,'').replaceAll('**','')).id='textview'};
+$('model').onclick=()=>{modal('Годзилла  /  две крайние позы');add('img','').src=d.model;add('p','Слева — с лодкой перед встряхиванием. Справа — реакция на мамку. После S08 лодка не возвращается.')};
+$('crit').onclick=()=>{modal('Режиссёрский отбор C+');add('p',d.decision);add('p',d.rubric);d.picks.forEach(([t,old,x,y,z,v,why],i)=>{let el=add('article','');add('h3',(i===8?'Кода':pad(i+1))+'   /   '+t,el);[x,y,z].forEach(n=>add('p',n,el));add('b','Выбор '+v+'. '+why,el)})};
+$('notes').onclick=()=>{modal('Замечания к раскадровке');add('p','Сначала открыт текущий шот. Скачайте заметки перед закрытием просмотра. Файл сохранится у вас, отправки нет.');body.append(btn('Скачать замечания',()=>{let text=s.filter(q=>notes[q.id]).map(q=>q.id+' · '+q.in_time+' · '+q.title+'\n'+notes[q.id]).join('\n\n');let link=document.createElement('a');link.download='FromTheDeep_notes.txt';link.href=URL.createObjectURL(new Blob([text||'Пока нет замечаний.'],{type:'text/plain;charset=utf-8'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000)}));[idx,...s.map((x,i)=>i).filter(i=>i!==idx)].forEach(i=>{let q=s[i];add('h3',q.id+' · '+q.title);let z=add('textarea',notes[q.id]||'');z.placeholder='Что оставить или изменить в этом шоте';z.oninput=()=>{notes[q.id]=z.value;menu[i].classList.toggle('marked',!!z.value);try{localStorage.setItem('deep_previs_01',JSON.stringify(notes))}catch{}}})};
+render();
+</script></body></html>

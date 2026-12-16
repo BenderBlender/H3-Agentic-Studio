@@ -1,0 +1,6 @@
+Draw one clean full-bleed widescreen key pose for an original hand-inked theatrical cartoon.
+Character design and proportions from [provided model sheet]. Keep [distinct traits and props].
+Foreground [shape and overlap]. Midground [silhouette, weight-bearing foot, active hand, grip]. Background [painted landmarks, horizon, light direction].
+The camera is [height, angle, distance]. Screen-left [anchor]. Screen-right [anchor]. At this instant [one exact physical change]. The next action has not happened yet.
+Use tapered ink outlines, flat two-tone cel shadows and a painted gouache background if consistent with the supplied design. Keep [the important contact] legible at thumbnail size.
+One picture without captions, frame borders, arrows or extra poses.

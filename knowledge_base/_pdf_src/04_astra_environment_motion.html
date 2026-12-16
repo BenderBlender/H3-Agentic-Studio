@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Скилл 04 · Astra 6.3: 3D-окружения (Afterlight) и Motion-видео</title>
+<style>
+  @page { size: A4; margin: 12mm 13mm 13mm 13mm; }
+  * { box-sizing: border-box; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; background: #ffffff; font-size: 9.4pt; line-height: 1.42; margin: 0; }
+  .hero { background: linear-gradient(135deg, #0f172a 0%, #4338ca 100%); color: #f8fafc; padding: 16px 20px; border-radius: 10px; margin-bottom: 12px; }
+  .hero .kicker { font-size: 8.2pt; letter-spacing: 1.3px; text-transform: uppercase; color: #c7d2fe; font-weight: 700; margin-bottom: 4px; }
+  .hero h1 { margin: 0 0 6px 0; font-size: 16pt; font-weight: 700; }
+  .hero p { margin: 0; color: #e2e8f0; font-size: 9.3pt; }
+  code { font-family: 'Consolas', monospace; font-size: 8.5pt; background: #f1f5f9; padding: 1px 4px; border-radius: 4px; }
+  .hero code { background: rgba(255,255,255,0.18); color: #fff; }
+  h2 { font-size: 11.2pt; color: #1e3a5f; border-bottom: 2px solid #cbd5e1; padding-bottom: 2px; margin: 10px 0 6px 0; page-break-after: avoid; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+  .card { border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 10px; background: #f8fafc; break-inside: avoid; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 8px 0; font-size: 8.6pt; break-inside: avoid; }
+  th, td { border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; vertical-align: top; }
+  th { background: #e2e8f0; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="hero">
+  <div class="kicker">СКИЛЛ #04 · ASTRA 6.3 · OPENAI AFTERLIGHT + @0XMOVEZ</div>
+  <h1><code>04_astra_environment_motion</code> — 3D-окружения и Motion-видео</h1>
+  <p>Готовый набор из 4 субагентных навыков, 12-главного плейбука @0xMovez (17 примеров) и архитектуры OpenAI Afterlight для браузерных 3D-миров и музыкальных motion-роликов.</p>
+</div>
+
+<h2>1. Четыре встроенных навыка (<code>upstream/skills/</code>)</h2>
+<table>
+  <thead><tr><th>Навык</th><th>Назначение</th><th>Когда выбирать</th></tr></thead>
+  <tbody>
+    <tr><td><code>astra-environment-afterlight</code></td><td>Фотореалистичный 3D-мир от первого лица в браузере (Three.js, WebGPU HDR, гибридный GI, Web Audio)</td><td>Интерактивная локация, прогулка, фонарик, регресс-тесты камер</td></tr>
+    <tr><td><code>astra-motion-storyboard</code></td><td>Раскадровка из стиллов и аниматик под аудиотрек</td><td>Нужно согласовать ритм и кадры до тяжёлого рендера</td></tr>
+    <tr><td><code>astra-motion-first-cut</code></td><td>Полный рабочий первый cut из брифа, референсов и музыки</td><td>Создание motion-видео / 3D-тизера в Three.js, Blender или Python+FFmpeg</td></tr>
+    <tr><td><code>astra-motion-fine-tune</code></td><td>Точечные правки существующей версии по заметкам</td><td>Итерации без поломки уже удачных сцен</td></tr>
+  </tbody>
+</table>
+
+<h2>2. Ключевые инженерные принципы</h2>
+<div class="grid2">
+  <div class="card">
+    <strong>Afterlight (браузерный 3D-мир)</strong><br>
+    • Статический GI запекается офлайн (C++ path tracer), динамика (1-bounce фонарик, отражения) считается в реалтайме.<br>
+    • При отладке лайтмап фиксируйте экспозицию (без автотонмаппинга).<br>
+    • Процедурный Web Audio API + автообход регресс-камер.
+  </div>
+  <div class="card">
+    <strong>@0xMovez (Motion-видео на Astra 6.3)</strong><br>
+    • 12 глав плейбука + 12 готовых промптов + 17 примеров с таймингами.<br>
+    • Строгий порядок: маркеры бита трека → <code>storyboard</code> → <code>first-cut</code> → <code>fine-tune</code>.<br>
+    • Вся статика и рендеры пишутся в сессию на <code>V:</code>.
+  </div>
+</div>
+</body>
+</html>

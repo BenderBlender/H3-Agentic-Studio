@@ -1,0 +1,13 @@
+Используй скилл `04_astra_environment_motion` (`M:\Neyrosety\Tela_MiniMax-H3\knowledge_base\04_astra_environment_motion\SKILL.md`).
+Загрузи sub-skill: `upstream/skills/astra-motion-storyboard/SKILL.md` (или `astra-motion-first-cut/SKILL.md`).
+
+Задача: создать motion-видео / 3D-анимацию на Astra 6.3.
+Тема и настроение: [описание].
+Аудиотрек / длительность: [путь к WAV/MP3 или длительность в секундах].
+Стек: [Three.js + Puppeteer/FFmpeg / Blender Python / Python+FFmpeg].
+Рабочая папка: V:\Tela_Output\Sessions\<YYYY-MM-DD>\<NNN_slug>\
+
+Порядок работы:
+1. Сначала разбей трек по битам и сделай storyboard / аниматик из ключевых кадров.
+2. После согласования собери `first-cut` и отрендери превью.
+3. Правки вноси точечно через `astra-motion-fine-tune`.

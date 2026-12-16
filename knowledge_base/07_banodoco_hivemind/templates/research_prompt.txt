@@ -1,0 +1,12 @@
+Изучи скилл M:\Neyrosety\Tela_MiniMax-H3\knowledge_base\07_banodoco_hivemind\SKILL.md.
+Проверь в Banodoco Hivemind (через reference_code\hivemind_h3.py, без запуска GPU и без записи в Hivemind):
+
+Тема поиска: <опишите вопрос по MiniMax-H3 — например: настройки turbo lora, Veda/FlashAttn, Ref2VA, промпты, ошибки памяти>
+Канал / scope: <--scope h3 или --scope h3-core или --scope h3-plus>
+Ограничение по времени: <при необходимости --since 2026-12-01>
+
+Требования к отчёту:
+1. Выполни поиск в Hivemind (при необходимости дочитай ветки через thread / replies и pinned).
+2. Дай краткую сводку с обязательными ссылками на @автора, #канал, дату и message_id / Discord-ссылку.
+3. Отдели факты сообщества от наших локальных стандартов Tela 2.0 (Open H3 #10, v4fl_marked, CodecOPSD OFF, Spark OFF в черновике / ON в 2K) — ничего не меняй в конфигах без моего подтверждения.
+4. Все тяжелые JSON-экспорты, если понадобятся, сохраняй только в V:\Tela_Output\Sessions\<YYYY-MM-DD>\<NNN_slug>\ (не в knowledge_base\).

@@ -1,0 +1,43 @@
+<aside>
+<style>
+aside{background:#192738;color:#fcf4e2;padding:18px;border-radius:14px;margin:18px 0}video{width:100%;max-height:52vh;display:block;background:#0d1216;border-radius:6px}aside small{color:#b1e5d6}nav{display:flex;gap:7px;flex-wrap:wrap;margin:.8em 0}button{font:600 15px 'Segoe UI',sans-serif;background:#f9ebd1;border:0;border-radius:5px;color:#192738;padding:9px 13px;cursor:pointer}button:hover,button.active{background:#8be0c9}button:focus-visible{outline:3px solid #f3ad44}output{display:block;padding:5px 0;color:#acebd9;font-variant-numeric:tabular-nums}
+</style>
+<video playsinline preload="metadata" id="movie" aria-label="Фрагмент фильма"></video>
+<output id="pos">Загрузка фрагмента с V:</output>
+<nav><button id="normal">Смотреть 1×</button><button id="slow">Повтор 0,5×</button><button id="stop">Пауза</button><button id="prev">−1 кадр</button><button id="next">+1 кадр</button></nav>
+<nav id="phases"></nav><small>Нажмите на фазу, чтобы остановиться на её первом кадре. Если диск V: отключён, рисунки и промпт ниже доступны автономно.</small>
+<script>
+const {url, first, end, fps, phases} = __MEDIA__;
+const v=document.getElementById("movie"), pos=document.getElementById("pos");
+const buttons=phases.map(([n,label])=>{
+ const b=document.createElement("button"); b.textContent=label; b.onclick=()=>seek(n);
+ document.getElementById("phases").append(b); return b;
+});
+let frame=first;
+function display(n){
+ frame=Math.max(first,Math.min(end-1,n));
+ const k=phases.reduce((j,[f],i)=>frame>=f?i:j,0);
+ pos.textContent=frame+" / "+(end-1)+"  ·  "+(frame/fps).toFixed(3)+" с  ·  "+phases[k][1];
+ buttons.forEach((b,i)=>b.classList.toggle("active",k===i));
+}
+function seek(n){if(!v.readyState)return;v.pause();display(n);v.currentTime=(frame+.1)/fps}
+function running(){
+ if(v.paused)return;
+ const n=Math.floor(v.currentTime*fps);
+ if(n>=end){seek(end-1);return}
+ display(n);requestAnimationFrame(running);
+}
+async function watch(speed){
+ if(!v.readyState)return;
+ seek(first);v.playbackRate=speed;
+ try{await v.play();running()}catch(e){if(e.name!=="AbortError")pos.textContent="Откройте архивную копию фильма на V:"}
+}
+v.onloadedmetadata=()=>seek(first);
+v.onerror=()=>pos.textContent="Видео на V: недоступно. Раскадровка сохранена ниже.";
+v.src=url;
+document.getElementById("normal").onclick=()=>watch(1);
+document.getElementById("slow").onclick=()=>watch(.5);
+document.getElementById("stop").onclick=()=>seek(frame);
+document.getElementById("prev").onclick=()=>seek(frame-1);
+document.getElementById("next").onclick=()=>seek(frame+1);
+</script></aside>

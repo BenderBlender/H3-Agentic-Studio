@@ -1,0 +1,10 @@
+Используй скилл `06_anymachine_rigs_and_shots` (`M:\Neyrosety\Tela_MiniMax-H3\knowledge_base\06_anymachine_rigs_and_shots\SKILL.md`).
+
+Задача: собрать сквозной 3D-шот (транспорт/механизм + окружение + FX + звук) по архитектуре `blade-runner-2099-spinner`.
+Сцена и движение: [описание].
+Рабочая папка: V:\Tela_Output\Sessions\<YYYY-MM-DD>\<NNN_slug>\
+
+Обязательно:
+1. Раздели сборку объекта (`PARTS.md` + `check_clash.py`) и сборку окружения (`envkit`).
+2. Если нужны пиро/дым/частицы — подготовь VDB-пайплайн; если звук — многослойный микс через FFmpeg.
+3. Проверь превью-рендеры до запуска тяжёлого финального рендера.

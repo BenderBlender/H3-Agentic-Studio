@@ -1,0 +1,30 @@
+subject_definitions:
+<Subject 1> is [полное описание главного объекта/меха из <Picture 1>: форма, цвета, логотипы, обвес].
+<Subject 2> is [описание пилота/персонажа 2 из <Picture 2>: лицо, причёска, одежда, детали].
+<Subject 3> is [описание третьего объекта/персонажа из <Picture 3>].
+<Subject 4> is [описание локации/дороги из <Picture 4>: рельеф, архитектура, растительность, свет].
+<Video 1> is an abstract matte-gray primitive bounding-box proxy previz serving strictly as a spatial placement, massing, screen-direction, and camera-orbit cue. The stacked rectangular cuboids represent ONLY center-of-mass positions, pitch/roll tilts, ramp slope, gap width, jump/wave timing (small rising bar on lead cube around <T>s = waving arm gesture), and the continuous camera orbit, while 100% of real-world forms, curves, anatomy, and daylight come from <Picture 1..4>.
+Frame 1 is a full-bleed continuous live-action cinema frame from the first instant (no reference collage, no split-screen, no picture-in-picture inset, no multi-view turnaround sheet).
+
+summary:
+[reference generation] A [duration]-second photorealistic 35mm cinema sequence translating the pure spatial trajectories, screen direction, box volumes, jumps, and continuous camera orbit of <Video 1> into authentic live-action photography built strictly from <Picture 1..4>.
+
+retention_analysis:
+<Subject 1> (appears throughout [Shot 1]): fully_preserved - build authentic curved/mechanical details and markings from <Picture 1>; never inherit rectangular box edges from <Video 1>.
+<Subject 2> (appears throughout [Shot 1]): fully_preserved - retain exact facial identity, hair, and outfit from <Picture 2>.
+<Subject 3> (appears throughout [Shot 1]): fully_preserved - retain exact character and vehicle design from <Picture 3>.
+<Subject 4> (appears throughout [Shot 1]): partially_preserved - expand <Picture 4> across the scene terrain and obstacles.
+<Video 1> (abstract cube trajectories and camera orbit): weak_reference - transfer ONLY 3D trajectories, screen direction, box footprints, vertical leap/gesture timing, and camera orbit; COMPLETELY DISCARD all rectangular cubes, sharp 90-degree corners, matte grey blocks, and CG shading.
+
+detailed_description:
+The target video is shot on photorealistic 35mm anamorphic live-action cinema film in [crisp daylight / warm sunset].
+[Shot 1] One continuous unbroken shot across <Subject 4>. The opening frame is already full-bleed live action—never a reference collage, split-screen, or turnaround sheet. From frame 1, every cubic proxy volume from <Video 1> is replaced instantaneously by its full authentic real-world counterpart from <Picture 1..4>.
+At 0.0 to 3.5 seconds, motion proceeds [strictly right-to-left (from screen right toward screen left) / left-to-right], [описание первой фазы и микродвижений].
+At 3.5 to [X] seconds, [облёт камеры, препятствие/помост].
+At [X] to [end] seconds, [прыжки и финиш с физикой пыли и подвески].
+
+overall_soundscape:
+[Реалистичные звуки сцены, шаги/двигатель/ветер. No speech.]
+
+non_diegetic_music:
+N/A

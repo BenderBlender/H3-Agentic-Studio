@@ -1,0 +1,26 @@
+subject_definitions:
+<Subject 1> is the two short legs of one standing angler, sealed inside glossy dark bottle-green rubber chest waders with integrated boots as shown in <Picture 1> and <Picture 2> and <Picture 3> and <Picture 4>.
+<Picture 1> is the visual guide to the initial planted feet in [Shot 1].
+<Picture 2> is the visual guide to the sand cracking in [Shot 1].
+<Picture 3> is the visual guide to the sudden slip in [Shot 1].
+<Picture 4> is the visual guide to the arrested fall in [Shot 1].
+
+summary:
+[reference generation] Let the shallow bottom suddenly give way under just one planted boot in one continuous four-second widescreen animated take of <Subject 1>. Use <Picture 1> and <Picture 2> and <Picture 3> and <Picture 4> as visual guidance.
+
+retention_analysis:
+<Subject 1> (appears in [Shot 1]): fully_preserved - preserve the identity, proportions, colours and silhouette of the two short legs of one standing angler, sealed inside glossy dark bottle-green rubber chest waders with integrated boots.
+<Picture 1> ([Shot 1] pose guide): partially_preserved - retain the design, materials and staging at this beat. Animate the actions connecting the poses.
+<Picture 2> ([Shot 1] pose guide): partially_preserved - retain the design, materials and staging at this beat. Animate the actions connecting the poses.
+<Picture 3> ([Shot 1] pose guide): partially_preserved - retain the design, materials and staging at this beat. Animate the actions connecting the poses.
+<Picture 4> ([Shot 1] pose guide): partially_preserved - retain the design, materials and staging at this beat. Animate the actions connecting the poses.
+
+detailed_description:
+Classic hand-inked 1940s American theatrical cel animation, tapered ink strokes, expressive silhouettes, two-tone cel shadows, painted gouache background, warm sunlight from upper left, golden highlights and cool turquoise shade. Clear foreground, middle distance and background.
+[Shot 1] Animate <Subject 1> according to <Picture 1> and <Picture 2> and <Picture 3> and <Picture 4>. One underwater close shot. At 0.00 both heavy boots are planted side by side on solid golden sand as in <Picture 1>, shins entering from above. Keep the boot on the RIGHT of the screen firmly grounded at this exact spot for the entire shot. At 0.23 the ground cracks only under the boot on the LEFT of the screen, granular sand crumbles inward with bubbles as in <Picture 2>. At 0.55 this boot loses support and drops abruptly toe first into the widening dark circular shaft, heel following, as in <Picture 3>. Track down a handspan with the falling leg while keeping both legs visible. By 0.94 the boot on the LEFT is hidden up to the shin by the near lip of the deep opening as in <Picture 4>. The shin remains attached and visible above the rim, rubber folds compress, weight transfers onto the stationary right boot. The leg stops there. Tiny stones tumble down into the dark, bubbles surge up past the green shin and the black tadpole darts off left by 1.30. Hold the precarious stance. No stepping, jumping, walking or climbing out, no detached shoe, no additional legs. Stay below water. No people visible above the knees. All times are in seconds from the start of this take. Stage the motion with a precise onset, weight, follow-through and a readable finish. Let the final action settle with only residual motion until 4.00. No repeat. Keep any printed portraits rigid and silent. No speech, singing, or mouthing an off-screen voice. One full-bleed image throughout. No cuts, lettering, captions, panel dividers or borders.
+
+overall_soundscape:
+A muffled sandy rumble and a rising stream of bubbles.
+
+non_diegetic_music:
+N/A

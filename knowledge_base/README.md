@@ -1,0 +1,61 @@
+# База знаний проектов (`knowledge_base/`)
+
+Здесь собраны переиспользуемые **скиллы-проекты** — накопленный опыт, рабочие пайплайны, роли для агентов (**Неона**, **Астры 6.3**, агентов **Tela Studio / Tela Flow**), готовые шаблоны, эталонный код и визуальные примеры.
+
+> Для людей: откройте готовый печатный справочник **[`00_Knowledge_Base_Guide_RU.pdf`](00_Knowledge_Base_Guide_RU.pdf)** или PDF внутри интересующего скилла (например, [`01_previz_blocking_animation/README_RU.pdf`](01_previz_blocking_animation/README_RU.pdf)).
+
+---
+
+## Зачем эта папка
+
+Когда вы начинаете похожую сцену, тестовый прогон или новый стиль анимации в **Tela 2.0 / Tela Flow**:
+1. Вы даёте новому агенту ссылку на эту папку (`M:\Neyrosety\Tela_MiniMax-H3\knowledge_base`) или сразу на нужный скилл (`01_previz_blocking_animation`).
+2. Агент за одно чтение понимает **контекст, структуру данных, правила дисков `M:`/`V:`, точные математические настройки и проверенные приёмы** — не изобретает конвейер с нуля.
+3. После каждого удачного или неудачного эксперимента журнал внутри скилла пополняется, чтобы следующий агент учился на фактах.
+
+---
+
+## Карта директории
+
+```text
+knowledge_base/
+├── 00_Knowledge_Base_Guide_RU.pdf     # Визуальный PDF-гид по всей базе (для людей)
+├── README.md                          # Этот обзор
+├── AGENTS.md                          # Авто-инструкция для любого агента при входе в папку
+├── INDEX.md                           # Каталог всех скиллов с ролями, статусом и датами
+├── HOW_TO_ADD_SKILL.md                # Стандарт: как создать новый скилл (для людей и агентов)
+├── _build_pdfs.mjs                    # Генератор PDF из HTML через headless Chrome (V:-кэш)
+├── _pdf_src/                          # HTML-исходники PDF-гайдов
+├── _template_project_skill/           # Пустой шаблон нового скилла (для копирования)
+├── 01_previz_blocking_animation/      # Скилл #01: 3D-превиз (v4fl_marked дефолт, 4 стиля, 2K)
+├── 02_narrated_2d_cartoon/            # Скилл #02: Рисованный фильм по фонограмме
+├── 03_blender_3d_artist/              # Скилл #03: Арт-дирекшн и 10×10 критика в Blender
+├── 04_astra_environment_motion/       # Скилл #04: Браузерные 3D-миры (Afterlight) и Motion Astra 6.3
+├── 05_blender_to_web/                 # Скилл #05: Сборка по числам (blender-by-parts) -> Three.js
+├── 06_anymachine_rigs_and_shots/      # Скилл #06: Механические 0–1 риги (AnyMachine) и шоты (Spinner)
+└── 07_banodoco_hivemind/              # Скилл #07: Быстрый read-only поиск по H3 в Banodoco Hivemind
+```
+
+---
+
+## Быстрые команды для человека (скопируйте в чат)
+
+### 1. Дать существующий скилл Неону или Астре для новой сцены
+> «Работаем по базе знаний [`M:\Neyrosety\Tela_MiniMax-H3\knowledge_base`](file:///M:/Neyrosety/Tela_MiniMax-H3/knowledge_base). Прочитай [`01_previz_blocking_animation/SKILL.md`](file:///M:/Neyrosety/Tela_MiniMax-H3/knowledge_base/01_previz_blocking_animation/SKILL.md) и роль Неона, затем поставь задачу Астре 6.3 по её роли. Сцена: [опишите сцену, референсы, длительность]. Не запускай GPU-рендер без моего подтверждения.»
+
+### 2. Попросить любого агента создать новый скилл-проект (например, по стилю анимации)
+> «Создай новый скилл в [`M:\Neyrosety\Tela_MiniMax-H3\knowledge_base`](file:///M:/Neyrosety/Tela_MiniMax-H3/knowledge_base) строго по стандарту [`HOW_TO_ADD_SKILL.md`](file:///M:/Neyrosety/Tela_MiniMax-H3/knowledge_base/HOW_TO_ADD_SKILL.md) на базе шаблона [`_template_project_skill`](file:///M:/Neyrosety/Tela_MiniMax-H3/knowledge_base/_template_project_skill). Тема: [стиль анимации / конвейер / освещение]. Заполни роли, гайды, шаблоны, примеры на `M:` (тяжёлые видео оставь на `V:`), обнови `INDEX.md` и пересобери `README_RU.pdf` и `00_Knowledge_Base_Guide_RU.pdf`.»
+
+---
+
+## Список активных скиллов
+
+Подробный реестр — в [`INDEX.md`](INDEX.md).
+
+- **[`01_previz_blocking_animation`](01_previz_blocking_animation/SKILL.md)** (`active`, v2.0) — Производство 3D-превизов в Three.js (`marked` по умолчанию, `cubes_color` / `cubes` / `detailed`), стандарт **`v4fl_marked`** (`1/4` Ref-VAE `336×144` + FL2VA + Turbo v4, 6 шагов) + выбор `v4ref` / `base25` / `:prompt` + ControlNet **A–D** и `Open H3 Regenerate 2K`. [Витрина эксперимента](01_previz_blocking_animation/examples/experiment_showcase.html) · [Руководство PDF](01_previz_blocking_animation/README_RU.pdf).
+- **[`02_narrated_2d_cartoon`](02_narrated_2d_cartoon/README.md)** (`active`, v1.0) — От записанного рассказа до рисованного фильма. [Интерактивная раскадровка](02_narrated_2d_cartoon/guides/PREVIS.md) · [Открыть сцену по фазам](02_narrated_2d_cartoon/examples/board.html) · [Руководство](02_narrated_2d_cartoon/README_RU.pdf) · [Задание для нового фильма](02_narrated_2d_cartoon/templates/brief.txt).
+- **[`03_blender_3d_artist`](03_blender_3d_artist/SKILL.md)** (`active`, v1.0) — Арт-дирекшн и измеримая визуальная критика в Blender (`3d-artist-skill`): сверка по сетке 10×10, диагностика света, контактов и материалов.
+- **[`04_astra_environment_motion`](04_astra_environment_motion/SKILL.md)** (`active`, v1.0) — Фотореалистичные браузерные 3D-окружения (OpenAI *Afterlight*: гибридный GI, WebGPU HDR, Web Audio) и код-управляемые motion-видео на Astra 6.3 (`@0xMovez`: `storyboard`, `first-cut`, `fine-tune`).
+- **[`05_blender_to_web`](05_blender_to_web/SKILL.md)** (`active`, v1.0) — Командная сборка сложных моделей в Blender из файла чисел (`blender-by-parts`) + оптимизация, запекание и публикация в живой 60fps Three.js (`blender-to-web`).
+- **[`06_anymachine_rigs_and_shots`](06_anymachine_rigs_and_shots/SKILL.md)** (`active`, v1.0) — Рабочие механические риги с `0..1` параметрами и автопроверкой коллизий (`AnyMachine`: из AI-меша, 6-сторонних листов или концепта) + сквозной шот с Houdini VDB и звуком (`Spinner`).
+- **[`07_banodoco_hivemind`](07_banodoco_hivemind/SKILL.md)** (`active`, v1.0) — Быстрый read-only поиск советов, LoRA, воркфлоу и свежих обсуждений по MiniMax-H3 в базе Banodoco Hivemind (наполняемой `brain-of-bndc`). [`hivemind_h3.py`](07_banodoco_hivemind/reference_code/hivemind_h3.py) · [Примеры](07_banodoco_hivemind/examples/sample_h3_search.md) · [Руководство PDF](07_banodoco_hivemind/README_RU.pdf).

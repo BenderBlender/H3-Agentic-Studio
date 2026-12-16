@@ -1,0 +1,95 @@
+{
+  "schema": "tela.kb.hivemind.channels/1",
+  "verified_at": "2026-12-16",
+  "endpoint_default": "https://ujlwuvkrxlvoswwkerdf.supabase.co/rest/v1",
+  "channels": [
+    {
+      "name": "minimax_h3_resources",
+      "id": "1533923760984555875",
+      "group": "h3",
+      "role": "Гайды, веса, LoRA, ссылки на HuggingFace/GitHub и воркфлоу для MiniMax-H3"
+    },
+    {
+      "name": "minimax_h3_chatter",
+      "id": "1532625331960152124",
+      "group": "h3",
+      "role": "Основное обсуждение MiniMax-H3: настройки, баги, квантизация, промпты и обходные решения"
+    },
+    {
+      "name": "minimax_h3_gens",
+      "id": "1533677158067736777",
+      "group": "h3",
+      "role": "Готовые видеогенерации и примеры промптов/режимов на MiniMax-H3"
+    },
+    {
+      "name": "minimax_h3_image",
+      "id": "1569740774478717008",
+      "group": "h3",
+      "role": "Генерация изображений и референсных кадров в ветке MiniMax-H3"
+    },
+    {
+      "name": "minimax_h3_training",
+      "id": "1533677235251183657",
+      "group": "h3",
+      "role": "Обучение LoRA/моделей под MiniMax-H3, датасеты, параметры тренировки"
+    },
+    {
+      "name": "daily_summaries",
+      "id": "1507878962515148952",
+      "group": "summaries",
+      "role": "Ежедневные структурированные сводки бота Brain of BNDC (ориентир по трендам)"
+    },
+    {
+      "name": "live_updates",
+      "id": "1138790297355174039",
+      "group": "summaries",
+      "role": "Оперативные ежечасные/дневные обновления редактора тем Brain of BNDC"
+    },
+    {
+      "name": "updates",
+      "id": "1138790534987661363",
+      "group": "summaries",
+      "role": "Крупные анонсы релизов и обзоры сообщества Banodoco"
+    }
+  ],
+  "scopes": {
+    "h3-core": [
+      "minimax_h3_resources",
+      "minimax_h3_chatter"
+    ],
+    "h3": [
+      "minimax_h3_resources",
+      "minimax_h3_chatter",
+      "minimax_h3_gens",
+      "minimax_h3_image",
+      "minimax_h3_training"
+    ],
+    "summaries": [
+      "daily_summaries",
+      "live_updates",
+      "updates"
+    ],
+    "h3-plus": [
+      "minimax_h3_resources",
+      "minimax_h3_chatter",
+      "minimax_h3_gens",
+      "minimax_h3_image",
+      "minimax_h3_training",
+      "daily_summaries",
+      "live_updates",
+      "updates"
+    ],
+    "all": []
+  },
+  "extra_topics": [
+    "comfyui",
+    "resources",
+    "training_control_loras",
+    "vibecoding"
+  ],
+  "notes": [
+    "Все ID каналов Discord (snowflakes) хранятся строго как строки.",
+    "Предполагать несуществующие channel_name (например, minimax_h3_comfyui или minimax_h3_lora) нельзя: запрос с order=created_at.desc вызывает HTTP 500 (SQLSTATE 57014).",
+    "Полный офлайн-архив для анализа без ограничений тайм-аута: https://huggingface.co/datasets/Banodoco/discord-archive"
+  ]
+}

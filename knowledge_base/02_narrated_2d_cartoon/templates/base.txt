@@ -1,0 +1,7 @@
+For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.
+
+integrated_multimodal_description: [Shot 1] Begin with the exact scale, pose, lighting and layout of <Picture 1>. A continuous [duration]-second hand-inked cartoon shot. [Character] anticipates by [action]. At [local time] [contact and weight shift]. The camera [path] reveals [new information]. [Secondary motion] trails and settles. End on [pose and screen direction]. [Mouth pose appropriate to the speaker.]
+
+overall_soundscape: [Physical ambience, contact and its tail. Leave off-screen narration to the master track.]
+
+non_diegetic_music: N/A

@@ -1,0 +1,16 @@
+from pathlib import Path
+d=Path(__file__).absolute().parent
+def source(p):return p.read_text('utf-8-sig')
+src=source(d.parent/'Cut03/runner.py')
+src=src.replace('FromTheDeep_Cut03','FromTheDeep_Film_03').replace('import subprocess as sp','import guard\nimport subprocess as sp')
+src=src.replace("order=['P05','P06','P07',","order=['P19','P05','P06','P07',")
+src=src.replace("    if name!=name[:3]:\n        shot.update(load(out/'Prompts'/f'{name}.json'))","    if name!=name[:3]:\n        shot.update(load(out/'Prompts'/f'{name}.json'))\n    assert shot['id']==name")
+src=src.replace("    shot,prompt,refs=inputs(name)\n    frames=shot['render_frames']","    shot,prompt,refs=inputs(name)\n    frames=shot['render_frames']\n    if guard.clock()<guard.not_before:raise RuntimeError('Not scheduled to start yet')")
+src=src.replace("        status('rendering',name)", "        if not guard.clear_to_start(name,status):return\n        status('rendering',name)")
+src=src.replace("            execute(name,ctrl,channel)","            if not channel:raise RuntimeError('Thermal control unavailable')\n            execute(name,ctrl,channel)").replace("            if not channel:raise RuntimeError('Thermal control unavailable')\n",'')
+src=src.replace("    elif sys.argv[1:]==['--all']: run(order)\n    elif len(sys.argv)>1: run(sys.argv[1:])","    elif len(sys.argv)>1:\n        with guard.exclusive():run(order if sys.argv[1:]==['--all'] else sys.argv[1:])")
+src=src.replace("        if last.get('status')=='running':raise RuntimeError('Pending check for '+name)","        if last.get('status')=='running':raise RuntimeError('Pending check for '+name)")
+src=src.replace("            board(name);continue","            assert [sha(r) for r in inputs(name)[2]]==last['sha256_refs']\n            if not (out/'Review'/'Takes'/f'{name}.jpg').exists():board(name)\n            continue")
+src=src.replace("    with log.open('xb')", "    with log.open('xb')")
+src=src.replace("    if pr.returncode:\n", "    if pr.returncode:\n")
+(d/'runner.py').write_text(src,encoding='utf8')

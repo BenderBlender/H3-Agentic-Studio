@@ -1,0 +1,10 @@
+{
+  "fps": 24, "start": 441, "end": 485, "seed": 583032,
+  "events": [
+    {"frame": 448, "sound": "wood", "hz": 318, "db": -26, "pan": -0.27},
+    {"frame": 450.7, "sound": "slide", "seconds": 0.65, "hz": [735,704,616,525,380,266,198], "db": -23, "pan": [-0.27,-0.22]},
+    {"frame": 452, "sound": "wood", "hz": 168, "db": -27, "pan": -0.21},
+    {"frame": 455, "sound": "bubbles", "count": 13, "seconds": 0.86, "hz": [230,1180], "db": -29, "pan": [-0.47,0.11]},
+    {"frame": 463, "sound": "bass", "hz": 61, "db": -24, "pan": -0.22}
+  ]
+}

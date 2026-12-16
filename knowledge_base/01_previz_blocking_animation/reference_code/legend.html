@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<title>Riviera Chase • Маркеры / Marker key</title>
+<style>body{background:#12161c;margin:0}canvas{display:block}</style>
+<canvas width="896" height="220" aria-label="Riviera Chase — Маркеры / Marker key"></canvas>
+<script src="./markers.js"></script>
+<script>
+const c=document.querySelector('canvas').getContext('2d'),p=chaseMarkers.palette;
+const paper='#f6f8fa',dim='#b4bfcb';
+function type(text,x,y,font,color=paper,align='left'){
+  Object.assign(c,{font,fillStyle:color,textAlign:align});
+  c.fillText(text,x,y);
+}
+function line(x,y,w,h){c.fillStyle='#353d47';c.fillRect(x,y,w,h)}
+c.fillStyle='#151a21';c.fillRect(0,0,896,220);
+c.letterSpacing='1.7px';
+type('RIVIERA CHASE',24,32,'bold 19px "Segoe UI"');
+type('МАРКЕРЫ   /   MARKER KEY',872,31,'bold 13px "Segoe UI"',dim,'right');
+c.letterSpacing='0px';
+line(24,49,848,1);line(24,131,848,1);
+for(const x of [294,580])for(const y of [66,150])line(x,y,1,48);
+const entries=[
+  ['P1','Кран-мех','Crane mech'],['P2','София','Sofia'],['P3','Бендер','Bender'],
+  ['CAR','Кабриолет','Convertible'],['RAMP','Помост','Ramp'],['GAP','Провал','Chasm']
+];
+entries.forEach(([id,ru,en],i)=>{
+  const x=24+286*(i%3),y=66+84*Math.floor(i/3);
+  c.save();c.beginPath();c.roundRect(x,y,52,48,5);c.clip();
+  c.fillStyle=p[id];c.fillRect(x,y,52,48);
+  if(id==='GAP'){
+    c.fillStyle=p.ink;
+    for(let j=-48;j<80;j+=22){
+      c.beginPath();c.moveTo(x+j,y);c.lineTo(x+j+11,y);
+      c.lineTo(x+j+43,y+48);c.lineTo(x+j+32,y+48);c.fill();
+    }
+  }
+  c.restore();
+  type(id,x+66,y+19,'bold 21px "Segoe UI"');
+  const hx=x+66+Math.ceil(c.measureText(id).width)+13;
+  type(p[id]+(id==='GAP'?'/'+p.ink:''),hx,y+18,'bold 15px Consolas',dim);
+  type(ru+' / '+en,x+66,y+42,'15px "Segoe UI"','#dae1ea');
+});
+</script>
+</html>

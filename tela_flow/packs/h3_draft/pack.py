@@ -1,0 +1,473 @@
+"""Open H3 Draft stage pack (`h3.draft`)."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+import secrets
+from typing import Any
+
+from tela_flow.contracts import (
+    NodeSpec,
+    PORT_DRAFT_BUNDLE,
+    PORT_IMAGES,
+    PORT_PROMPT,
+    PORT_VIDEO,
+    PackManifest,
+    PortSpec,
+    WidgetSpec,
+    normalize_seed_str,
+)
+from tela_flow.formats import ASPECT_CHOICES, DRAFT_MP_OPTIONS, resolve_draft_sizes
+from tela_flow.pack_helpers import (
+    BIN_DIR,
+    ROOT,
+    ensure_tools_on_path,
+    parse_tela_log_metrics,
+    parse_tela_telemetry,
+    read_bundle_info,
+    resolve_base_models_root,
+    resolve_regenerate_python,
+    resolve_v_models_root,
+    sha256_file,
+    unique_target_path,
+)
+from tela_flow.status import make_feature
+
+
+ensure_tools_on_path()
+import h3_regenerate_workflow as wf  # noqa: E402
+
+
+_DRAFT_STEP_RE = re.compile(r"\[open-h3\]\s+Draft step\s+(\d+)/(\d+)")
+
+
+def _health_check() -> dict[str, Any]:
+    missing: list[str] = []
+    base_models = resolve_base_models_root()
+    v_models = resolve_v_models_root()
+    py = resolve_regenerate_python()
+    if not py.is_file():
+        missing.append(str(py))
+    for bin_name in ("h3.dll", "h3_draft_cfg.dll", "ffmpeg.exe", "ffprobe.exe"):
+        if not (BIN_DIR / bin_name).is_file():
+            missing.append(str(BIN_DIR / bin_name))
+    for key in ("checkpoint", "text", "vae", "video_decoder", "audio_vae"):
+        p = base_models / wf.MODEL_FILES[key]
+        if not p.is_file():
+            missing.append(str(p))
+    t8 = base_models / wf.TURBO_8STEP_LORA
+    if not t8.is_file():
+        missing.append(str(t8))
+    return {
+        "ok": not missing,
+        "missing": missing,
+        "notes": [f"models={base_models}", f"v_models={v_models}"],
+    }
+
+
+def _compile_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+    raw_params = ctx.get("raw_params") if isinstance(ctx.get("raw_params"), dict) else params
+    profile = str(params.get("profile") or wf.DEFAULT_DRAFT_PROFILE)
+    aspect = str(params.get("aspect") or "21:9")
+    size_mode = str(params.get("size_mode") or "legacy").strip().lower()
+    frames = int(params.get("frames") or 240)
+    seed_str = normalize_seed_str(params.get("seed"), "24107")
+
+    raw_strength = params.get("lora_strength")
+    is_auto_strength = raw_strength is None or raw_strength == "" or float(raw_strength) < 0
+    strength = wf.STUDIO_DRAFT_STRENGTH.get(profile, 1.0) if is_auto_strength else float(raw_strength)
+
+    raw_steps = params.get("steps")
+    steps_override = 0 if (raw_steps is None or raw_steps == "") else int(raw_steps)
+
+    sigma_refiner = bool(params.get("sigma_refiner", wf.DEFAULT_DRAFT_SIGMA_REFINER))
+    distance_attn = bool(params.get("distance_attention", wf.DEFAULT_DRAFT_DISTANCE_ATTENTION))
+    prompt_by_window = bool(params.get("prompt_by_window", False))
+    win_frames = int(params.get("window_frames") or 0)
+    raw_overlap = params.get("window_overlap")
+    win_overlap = 22 if (raw_overlap is None or raw_overlap == "") else int(raw_overlap)
+
+    draft_size, output_size, errs = resolve_draft_sizes(params, raw_params)
+
+    if profile not in wf.DRAFT_PROFILES:
+        errs.append(f"Неизвестный профиль черновика: {profile}")
+    if not 5 <= frames <= wf.MAX_FRAMES:
+        errs.append(f"Число кадров должно быть от 5 до {wf.MAX_FRAMES}")
+    if (prompt_by_window or win_frames > 0) and profile == wf.DYNAMIC_PROFILE:
+        errs.append("Dynamic CFG (#10) не поддерживает оконный режим; выберите #09 turbo_8step.")
+    if prompt_by_window and win_frames > 0:
+        errs.append("Режим Prompt Relay по окнам (||) нельзя совмещать с явным window_frames — установите 0 (авто).")
+    if win_frames and not 39 <= win_frames <= wf.MAX_FRAMES:
+        errs.append(f"Размер окна (window_frames) должен быть 0 или от 39 до {wf.MAX_FRAMES} (указано {win_frames}).")
+    if win_overlap < 0:
+        errs.append("Перекрытие окон (window_overlap) не может быть отрицательным.")
+    if win_frames > 0 and win_overlap >= win_frames:
+        errs.append("Перекрытие окон должно быть меньше размера окна (window_frames).")
+    if prompt_by_window:
+        p_in = inputs.get("prompt") or {}
+        if isinstance(p_in, dict) and p_in.get("text"):
+            try:
+                wf.relay_windows(str(p_in["text"]), frames)
+            except ValueError as exc:
+                errs.append(f"Prompt Relay: {exc}")
+    if profile == "pdd_8step" and sigma_refiner:
+        errs.append("PDD-Acc 8step использует фиксированную 8-шаговую кривую; выключите Draft Sigma Refiner.")
+    if steps_override > 0:
+        if profile not in wf.TURBO_8_PROFILES:
+            errs.append("Явное число шагов (--draft-steps) поддерживается только для Turbo 8step (#10 / #09).")
+        elif steps_override <= int(sigma_refiner):
+            errs.append("Число шагов черновика при включённом Sigma Refiner должно быть больше 1.")
+    if distance_attn and profile not in wf.STUDIO_DRAFT_STRENGTH:
+        errs.append("Distance Attention доступен только для Turbo-профилей (#10, #09, turbo_v4).")
+
+    windowed = bool(prompt_by_window or win_frames > 0)
+    lib_name = wf.draft_library(profile, distance_attn, windowed)
+    dll_path = BIN_DIR / lib_name
+    if not dll_path.is_file():
+        errs.append(f"Не найден DLL-воркер черновика: {dll_path}")
+
+    refs = inputs.get("references") or []
+    ref_hashes = [r.get("sha256", "") for r in refs if isinstance(r, dict)]
+    ref_prompt_only = [bool(r.get("prompt_only", False)) for r in refs if isinstance(r, dict)]
+    has_prompt_only = any(ref_prompt_only)
+    if has_prompt_only:
+        errs.append("H3 Draft (Stage 1) не поддерживает :prompt на картинках-референсах — снимите :prompt или используйте блок Tela 0.5.20 Native.")
+    legacy_compat = (
+        size_mode in ("legacy", "legacy_aspect", "aspect_default", "")
+        and aspect in wf.SIZES
+        and draft_size == wf.SIZES[aspect][0]
+        and output_size == wf.SIZES[aspect][1]
+    )
+
+    profile_label = "#10 DynCFG" if profile == wf.DYNAMIC_PROFILE else profile
+    steps_label = f"Шаги: {steps_override}" if steps_override > 0 else "Шаги: авто"
+    lora_chip_state = "auto" if is_auto_strength else ("off" if strength == 0.0 else "on")
+    lora_chip_label = (
+        f"LoRA: авто ({strength:g})"
+        if is_auto_strength
+        else ("LoRA: 0.0 (выкл.)" if strength == 0.0 else f"LoRA: {strength:g}")
+    )
+    features = [
+        make_feature("profile", profile_label, "on"),
+        make_feature("steps", steps_label, "on" if steps_override > 0 else "auto"),
+        make_feature(
+            "spark",
+            "Spark: OFF (Draft)",
+            "off",
+            reason="По спецификации Open H3 черновик рендерится с выключенным Spark",
+        ),
+        make_feature(
+            "vae_enc",
+            f"FP16 Ref VAE ({len(refs)})" if refs else "FP16 Ref VAE (нет рефов)",
+            "on" if refs else "off",
+            reason="Референсные картинки кодируются в FP16" if refs else "Входных картинок нет — VAE-энкодер референсов не нужен",
+        ),
+        make_feature(
+            "sigma_refiner",
+            "Sigma Refiner: ON" if sigma_refiner else "Sigma Refiner: OFF",
+            "incompatible" if (profile == "pdd_8step" and sigma_refiner) else ("on" if sigma_refiner else "off"),
+        ),
+        make_feature(
+            "distance_attention",
+            "Distance Attn ( шаги 1–2 )" if distance_attn else "Distance Attn: OFF",
+            "incompatible"
+            if (distance_attn and profile not in wf.STUDIO_DRAFT_STRENGTH)
+            else ("on" if distance_attn else "off"),
+        ),
+        make_feature("lora_strength", lora_chip_label, lora_chip_state),
+        make_feature(
+            "size",
+            f"{draft_size} → {output_size}",
+            "incompatible" if errs and any("Размер" in e or "кратн" in e.lower() for e in errs) else "on",
+        ),
+        make_feature("x2", "X2 Detail: OFF", "off", reason="Сохраняется нативный 16x латент для Stage 2"),
+    ]
+
+    if has_prompt_only:
+        features.append(make_feature(
+            "prompt_only",
+            ":prompt (не поддерживается в H3 Draft)",
+            "incompatible",
+            reason="Снимите флаг :prompt с картинок или переключитесь на Tela 0.5.20 Native",
+        ))
+    effective = {
+        "profile": profile,
+        "size_mode": size_mode,
+        "aspect": aspect,
+        "draft_size": draft_size,
+        "output_size": output_size,
+        "legacy_size_cli": legacy_compat,
+        "frames": frames,
+        "seed": seed_str,
+        "steps": steps_override,
+        "lora_strength": strength,
+        "sigma_refiner": sigma_refiner,
+        "distance_attention": distance_attn,
+        "prompt_by_window": prompt_by_window,
+        "window_frames": win_frames,
+        "window_overlap": win_overlap,
+        "draft_spark": wf.DRAFT_SPARK,
+        "draft_vae_encode": wf.DRAFT_VAE_ENCODE if refs else None,
+        "draft_library": lib_name,
+        "workflow_version": wf.WORKFLOW_VERSION,
+        "refs_count": len(refs),
+        "ref_hashes": ref_hashes,
+        "ref_prompt_only": ref_prompt_only,
+    }
+    base_models = resolve_base_models_root()
+    v_models = resolve_v_models_root()
+    models = [
+        str(base_models / wf.MODEL_FILES["checkpoint"]),
+        str(base_models / wf.MODEL_FILES["text"]),
+        str(base_models / wf.MODEL_FILES["vae"]),
+        str(base_models / wf.MODEL_FILES["video_decoder"]),
+        str(base_models / wf.MODEL_FILES["audio_vae"]),
+    ]
+    if strength != 0.0 and profile in wf.DRAFT_PROFILES:
+        try:
+            ds = wf.draft_settings(
+                profile,
+                sigma_refiner,
+                base_models,
+                v_models / "loras",
+                total_steps=steps_override or None,
+            )
+            models.extend(str(p) for p, _ in ds.loras)
+        except ValueError:
+            pass
+    wf_script = ROOT / "tools" / "h3_regenerate_workflow.py"
+    script_fp = f"{wf_script.stat().st_size}:{wf_script.stat().st_mtime_ns}" if wf_script.is_file() else ""
+    worker_fp = sha256_file(dll_path) if dll_path.is_file() else lib_name
+    return {
+        "effective": effective,
+        "models": models,
+        "worker_fingerprint": f"{lib_name}:{worker_fp}|wf:{script_fp}",
+        "cacheable": seed_str != "-1",
+        "outputs_preview": {
+            "bundle": {
+                "pending": True,
+                "aspect": aspect,
+                "draft_size": draft_size,
+                "output_size": output_size,
+                "frames": frames,
+                "refs": [r.get("abs_path", "") for r in refs if isinstance(r, dict)],
+                "refs_count": len(refs),
+            },
+            "video": {"pending": True, "size": draft_size},
+        },
+        "features": features,
+        "errors": errs,
+    }
+
+
+def _execute_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -> dict[str, Any]:
+    compiled = ctx.plan_node["compiled"]
+    eff = dict(compiled["effective"])
+    if str(eff.get("seed", "")).strip() == "-1":
+        eff["seed"] = str(secrets.randbelow(2_147_483_647))
+    prompt_in = inputs.get("prompt") or {}
+    prompt_path = Path(prompt_in.get("path") or "")
+    if not prompt_path.is_file():
+        prompt_text = str(prompt_in.get("text") or "").strip()
+        if not prompt_text:
+            raise ValueError("Не передан промт на вход H3 Draft")
+        prompt_path = ctx.artifacts_dir / f"{ctx.node_id}_prompt.txt"
+        prompt_path.write_text(prompt_text + "\n", encoding="utf-8")
+
+    refs = inputs.get("references") or []
+    ref_paths = [r["abs_path"] for r in refs if isinstance(r, dict) and r.get("abs_path")]
+
+    base_models = resolve_base_models_root()
+    v_models = resolve_v_models_root()
+    py = resolve_regenerate_python()
+    workflow_script = ROOT / "tools" / "h3_regenerate_workflow.py"
+
+    out_stem = f"{ctx.node_id}_{ctx.plan_node['cache_key'][:10]}"
+    out_mp4 = unique_target_path(ctx.artifacts_dir, out_stem, ".mp4")
+    bundle_dir = out_mp4.with_suffix(".regenerate")
+    preview_mp4 = out_mp4.with_name(f"{out_mp4.stem}_draft.mp4")
+
+    cli_aspect = eff["aspect"] if eff.get("aspect") in wf.SIZES else "16:9"
+    cmd = [
+        str(py),
+        "-B",
+        "-u",
+        str(workflow_script),
+        "--models",
+        str(base_models),
+        "--bin",
+        str(BIN_DIR),
+        "--draft-lora-dir",
+        str(v_models / "loras"),
+        "--draft-only",
+        "--draft-profile",
+        eff["profile"],
+        "--draft-lora-strength",
+        f"{eff['lora_strength']:g}",
+        "--prompt-file",
+        str(prompt_path),
+        "--aspect",
+        cli_aspect,
+        "--frames",
+        str(eff["frames"]),
+        "--seed",
+        str(eff["seed"]),
+        "--device",
+        str(getattr(ctx, "gpu_device", 0)),
+        "--draft-sigma-refiner" if eff["sigma_refiner"] else "--no-draft-sigma-refiner",
+        "--draft-distance-attention" if eff["distance_attention"] else "--no-draft-distance-attention",
+    ]
+    if not eff.get("legacy_size_cli", True):
+        cmd.extend(["--draft-size", eff["draft_size"], "--size", eff["output_size"]])
+    if int(eff.get("steps") or 0) > 0:
+        cmd.extend(["--draft-steps", str(int(eff["steps"]))])
+    if eff["prompt_by_window"]:
+        cmd.append("--prompt-by-window")
+    elif eff["window_frames"] > 0:
+        cmd.extend(["--draft-window-frames", str(eff["window_frames"]), "--draft-window-overlap", str(eff["window_overlap"])])
+    for rp in ref_paths:
+        cmd.extend(["--ref", rp])
+    cmd.extend(["--output", str(out_mp4)])
+
+    env = ctx.make_env(extra={
+        "TELA_MODELS": str(v_models),
+        "TELA_OUTPUT_DIR": str(ctx.artifacts_dir),
+        "COMFYUI_MODELS": "off",
+        "TELA_FLOW_EMBED_MP4": "0",
+    })
+
+    def on_line(line: str) -> None:
+        m = _DRAFT_STEP_RE.search(line)
+        if m:
+            ctx.progress(int(m.group(1)), int(m.group(2)), f"Draft step {m.group(1)}/{m.group(2)}")
+
+    rc, lines = ctx.run_subprocess(cmd, env=env, cwd=ROOT, on_line=on_line)
+    if rc != 0 or not bundle_dir.is_dir() or not preview_mp4.is_file():
+        raise RuntimeError(f"H3 Draft завершился с ошибкой (rc={rc})")
+
+    binfo = read_bundle_info(bundle_dir)
+    binfo["draft_size"] = eff["draft_size"]
+    binfo["output_size"] = binfo.get("output_size") or eff["output_size"]
+    models_used, timings_ms = parse_tela_log_metrics(lines)
+    telemetry = parse_tela_telemetry(lines)
+    dll_path = BIN_DIR / eff["draft_library"]
+    return {
+        "effective": {**eff, "latent_sha256": binfo["latent_sha256"]},
+        "launch": {
+            "backend": "native_dll",
+            "worker": eff["draft_library"],
+            "worker_sha256": sha256_file(dll_path) if dll_path.is_file() else "",
+            "argv": cmd,
+        },
+        "models": models_used or compiled["models"],
+        "timings_ms": timings_ms,
+        "telemetry": telemetry,
+        "outputs": {
+            "bundle": binfo,
+            "video": {
+                "path": str(preview_mp4),
+                "name": preview_mp4.name,
+                "sha256": sha256_file(preview_mp4),
+                "bytes": preview_mp4.stat().st_size,
+                "stamp_mp4": True,
+            },
+        },
+    }
+
+
+PACK = PackManifest(
+    pack_id="h3_draft",
+    name="Open H3 Черновик (Stage 1)",
+    version="1.1.0",
+    description="Генерация нативного латента и чернового превью MiniMax H3 (Spark OFF, FP16 VAE-энкодер).",
+    health_check=_health_check,
+    nodes=(
+        NodeSpec(
+            type_id="h3.draft",
+            version=1,
+            pack_id="h3_draft",
+            title="H3 Draft (Stage 1)",
+            category="Генерация видео",
+            description="Создаёт переиспользуемый DraftBundle (.regenerate) для ветвления в IC / Classic / X2.",
+            inputs=(
+                PortSpec("prompt", PORT_PROMPT, "Промт", required=True),
+                PortSpec("references", PORT_IMAGES, "Референсы"),
+            ),
+            outputs=(
+                PortSpec("bundle", PORT_DRAFT_BUNDLE, "DraftBundle"),
+                PortSpec("video", PORT_VIDEO, "Превью черновика"),
+            ),
+            widgets=(
+                WidgetSpec(
+                    "profile",
+                    "select",
+                    "Профиль",
+                    default=wf.DEFAULT_DRAFT_PROFILE,
+                    options=(
+                        {"value": "turbo_8step_dynamic_cfg", "label": "#10 Turbo 8step Dynamic CFG (по умолч.)"},
+                        {"value": "turbo_8step", "label": "#09 Turbo 8step (CFG 1)"},
+                        {"value": "turbo_v4", "label": "Turbo v4"},
+                        {"value": "pdd_8step", "label": "PDD-Acc 8step"},
+                        {"value": "base_25", "label": "Base 25 step"},
+                    ),
+                ),
+                WidgetSpec(
+                    "size_mode",
+                    "select",
+                    "Режим размера",
+                    default="legacy",
+                    options=(
+                        {"value": "legacy", "label": "Open H3 эталон (21:9 / 16:9)"},
+                        {"value": "preset", "label": "Пресет пропорций + MP"},
+                        {"value": "custom", "label": "Вручную W×H (кратно 32)"},
+                    ),
+                ),
+                WidgetSpec("aspect", "select", "Пропорции", default="21:9", options=ASPECT_CHOICES),
+                WidgetSpec("mp", "select", "Мегапиксели черновика", default="native", options=DRAFT_MP_OPTIONS),
+                WidgetSpec(
+                    "custom_size",
+                    "size_picker",
+                    "Размер черновика W×H",
+                    default="1344x576",
+                    placeholder="1344x576",
+                    help="Кратность 32 px (решетка DiT 16 px); диапазон 256..4096.",
+                ),
+                WidgetSpec("frames", "int", "Кадры (24 fps)", default=240, min=5, max=360, step=1),
+                WidgetSpec("seed", "seed", "Seed", default="24107"),
+                WidgetSpec(
+                    "steps",
+                    "int",
+                    "Шаги (0 = профиль)",
+                    default=0,
+                    min=0,
+                    max=50,
+                    step=1,
+                    section="advanced",
+                    help="0 берёт шаги профиля (#10/#09 = 8). >0 переопределяет --draft-steps для Turbo 8step.",
+                ),
+                WidgetSpec(
+                    "lora_strength",
+                    "slider",
+                    "Сила LoRA (-1 = авто)",
+                    default=-1.0,
+                    min=-1.0,
+                    max=2.0,
+                    step=0.05,
+                    section="advanced",
+                    help="-1 берёт силу из профиля (0.8 для #09/#10, 1.0 для Turbo v4), 0 выключает LoRA.",
+                ),
+                WidgetSpec("sigma_refiner", "bool", "Draft Sigma Refiner", default=False, section="advanced"),
+                WidgetSpec("distance_attention", "bool", "Distance Attention (Preset B)", default=False, section="advanced"),
+                WidgetSpec("prompt_by_window", "bool", "Prompt Relay по окнам (||)", default=False, section="advanced"),
+                WidgetSpec("window_frames", "int", "Окно кадров (0 = авто)", default=0, min=0, max=360, step=1, section="advanced"),
+                WidgetSpec("window_overlap", "int", "Перекрытие окон", default=22, min=0, max=120, step=1, section="advanced"),
+            ),
+            resource="gpu",
+            color="#5b21b6",
+            compile=_compile_draft,
+            execute=_execute_draft,
+        ),
+    ),
+)

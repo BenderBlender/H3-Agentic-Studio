@@ -1,0 +1,6 @@
+# Sfumato tela preset for native 16.82 MP Stills (MiniMax-H3-Image INT4/W4A8 + Ostris VAE)
+checkpoint=minimax-h3-image-int4.safetensors
+quant=dit=w4a8
+lora=none
+image-vae=auto
+spark=on

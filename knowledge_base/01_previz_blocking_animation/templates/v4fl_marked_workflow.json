@@ -1,0 +1,139 @@
+{
+  "schema": "tela.flow.graph/1",
+  "id": "tpl_previz_v4fl_marked",
+  "title": "3D-превиз v4fl_marked (По умолчанию): 1/4 Ref-VAE + Turbo v4 FL2VA",
+  "revision": 1,
+  "nodes": {
+    "prompt": {
+      "type": "input.prompt",
+      "version": 1,
+      "xy": [
+        40,
+        40
+      ],
+      "params": {
+        "text": ""
+      },
+      "inputs": {}
+    },
+    "refs": {
+      "type": "input.references",
+      "version": 1,
+      "xy": [
+        40,
+        260
+      ],
+      "params": {
+        "files": []
+      },
+      "inputs": {}
+    },
+    "videos": {
+      "type": "input.videos",
+      "version": 1,
+      "xy": [
+        40,
+        480
+      ],
+      "params": {
+        "files": []
+      },
+      "inputs": {}
+    },
+    "engine": {
+      "type": "tela.engine_config",
+      "version": 1,
+      "xy": [
+        380,
+        40
+      ],
+      "params": {
+        "step_cache": "off",
+        "cuda_graph": "off",
+        "preload_codecs": "off",
+        "qkv_chunk": "auto",
+        "vram_budget": "17gb"
+      },
+      "inputs": {}
+    },
+    "sampler": {
+      "type": "tela.sampler_config",
+      "version": 1,
+      "xy": [
+        380,
+        250
+      ],
+      "params": {
+        "sampler": "euler",
+        "shift": "12/3",
+        "audio_mode": "generate",
+        "window_frames": 0
+      },
+      "inputs": {}
+    },
+    "adapters": {
+      "type": "tela.adapters",
+      "version": 1,
+      "xy": [
+        380,
+        480
+      ],
+      "params": {
+        "ref_tokens": "full",
+        "ref_vlm_drop": "off",
+        "ref_cache": "off"
+      },
+      "inputs": {}
+    },
+    "tela": {
+      "type": "tela.video",
+      "version": 1,
+      "xy": [
+        790,
+        200
+      ],
+      "params": {
+        "size_mode": "custom",
+        "custom_size": "1344x576",
+        "seconds": 15.0,
+        "steps": 6,
+        "cfg": 1.0,
+        "seed": "24107",
+        "spark": "off",
+        "checkpoint": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "lora": "minimax_h3_turbo_v4_step600_ema_fl2va_tela.safetensors",
+        "lora_strength": 1.0,
+        "lora_mode": "branch",
+        "ref_image_size": "previz_0_25mp",
+        "ref_video_scale": "quarter_guide",
+        "use_video_audio": false
+      },
+      "inputs": {
+        "prompt": "prompt.text",
+        "references": "refs.images",
+        "videos": "videos.videos",
+        "engine_cfg": "engine.engine_cfg",
+        "sampler_cfg": "sampler.sampler_cfg",
+        "adapters": "adapters.adapters"
+      }
+    },
+    "export": {
+      "type": "media.export",
+      "version": 1,
+      "xy": [
+        1260,
+        200
+      ],
+      "params": {
+        "filename": "",
+        "subfolder": "exports"
+      },
+      "inputs": {
+        "video": "tela.video"
+      }
+    }
+  },
+  "targets": [
+    "export"
+  ]
+}

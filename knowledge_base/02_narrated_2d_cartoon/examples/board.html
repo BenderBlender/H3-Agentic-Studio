@@ -1,0 +1,72 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Провал сапога</title>
+<style>*{box-sizing:border-box}body{margin:3% auto;padding:0 16px 4em;max-width:1030px;background:#f7f3eb;color:#202834;font:17px/1.45 'Segoe UI',sans-serif}h1,h2{margin:4px 0 12px}article,details{padding:22px;background:white;margin:18px 0;border-radius:14px;break-inside:avoid}section{display:grid;grid-template-columns:1fr 1fr;gap:12px}figure{margin:0}img{display:block;width:100%;border-radius:6px}figcaption,small,footer{color:#226456;font-weight:600;font-size:14px}figcaption{margin:5px 0 14px}p{margin:.36em 0}b{color:#a44420}summary{cursor:pointer;font-weight:700}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.45 Consolas,monospace}.wait{background:#eee;display:grid;place-items:center}footer{margin-top:1em}@media(max-width:640px){section{grid-template-columns:1fr}article{padding:14px}}</style>
+<body><small>02 &nbsp; / &nbsp; 24 кадр/с &nbsp; / &nbsp; 32 кадр. на экране</small><h1>Провал сапога</h1><p>Пауза после «А Бубба у нас коротконогий». С 00:18,990 — «Так что, когда из этого пруда…»</p><aside>
+<style>
+aside{background:#192738;color:#fcf4e2;padding:18px;border-radius:14px;margin:18px 0}video{width:100%;max-height:52vh;display:block;background:#0d1216;border-radius:6px}aside small{color:#b1e5d6}nav{display:flex;gap:7px;flex-wrap:wrap;margin:.8em 0}button{font:600 15px 'Segoe UI',sans-serif;background:#f9ebd1;border:0;border-radius:5px;color:#192738;padding:9px 13px;cursor:pointer}button:hover,button.active{background:#8be0c9}button:focus-visible{outline:3px solid #f3ad44}output{display:block;padding:5px 0;color:#acebd9;font-variant-numeric:tabular-nums}
+</style>
+<video playsinline preload="metadata" id="movie" aria-label="Фрагмент фильма"></video>
+<output id="pos">Загрузка фрагмента с V:</output>
+<nav><button id="normal">Смотреть 1×</button><button id="slow">Повтор 0,5×</button><button id="stop">Пауза</button><button id="prev">−1 кадр</button><button id="next">+1 кадр</button></nav>
+<nav id="phases"></nav><small>Нажмите на фазу, чтобы остановиться на её первом кадре. Если диск V: отключён, рисунки и промпт ниже доступны автономно.</small>
+<script>
+const {url, first, end, fps, phases} = {"url": "file:///V:/Tela_Output/FromTheDeep_Film_03/Cut032/FromTheDeep_032_2K.mp4", "first": 441, "end": 473, "fps": 24, "phases": [[441, "C16 \u00b7 \u041e\u043f\u043e\u0440\u0430"], [447, "C17 \u00b7 \u0422\u0440\u0435\u0449\u0438\u043d\u0430"], [454, "C18 \u00b7 \u041f\u043e\u0442\u0435\u0440\u044f \u043e\u043f\u043e\u0440\u044b"], [462, "C19 \u00b7 \u041e\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0430"]]};
+const v=document.getElementById("movie"), pos=document.getElementById("pos");
+const buttons=phases.map(([n,label])=>{
+ const b=document.createElement("button"); b.textContent=label; b.onclick=()=>seek(n);
+ document.getElementById("phases").append(b); return b;
+});
+let frame=first;
+function display(n){
+ frame=Math.max(first,Math.min(end-1,n));
+ const k=phases.reduce((j,[f],i)=>frame>=f?i:j,0);
+ pos.textContent=frame+" / "+(end-1)+"  ·  "+(frame/fps).toFixed(3)+" с  ·  "+phases[k][1];
+ buttons.forEach((b,i)=>b.classList.toggle("active",k===i));
+}
+function seek(n){if(!v.readyState)return;v.pause();display(n);v.currentTime=(frame+.1)/fps}
+function running(){
+ if(v.paused)return;
+ const n=Math.floor(v.currentTime*fps);
+ if(n>=end){seek(end-1);return}
+ display(n);requestAnimationFrame(running);
+}
+async function watch(speed){
+ if(!v.readyState)return;
+ seek(first);v.playbackRate=speed;
+ try{await v.play();running()}catch(e){if(e.name!=="AbortError")pos.textContent="Откройте архивную копию фильма на V:"}
+}
+v.onloadedmetadata=()=>seek(first);
+v.onerror=()=>pos.textContent="Видео на V: недоступно. Раскадровка сохранена ниже.";
+v.src=url;
+document.getElementById("normal").onclick=()=>watch(1);
+document.getElementById("slow").onclick=()=>watch(.5);
+document.getElementById("stop").onclick=()=>seek(frame);
+document.getElementById("prev").onclick=()=>seek(frame-1);
+document.getElementById("next").onclick=()=>seek(frame+1);
+</script></aside>
+<details id="t1"><summary>P19 · 96 кадров · Промпт H3</summary><p>1 — pose_01.png · 2 — pose_02.png · 3 — pose_03.png · 4 — pose_04.png</p><pre>subject_definitions:
+&lt;Subject 1&gt; is the two short legs of one standing angler, sealed inside glossy dark bottle-green rubber chest waders with integrated boots as shown in &lt;Picture 1&gt; and &lt;Picture 2&gt; and &lt;Picture 3&gt; and &lt;Picture 4&gt;.
+&lt;Picture 1&gt; is the visual guide to the initial planted feet in [Shot 1].
+&lt;Picture 2&gt; is the visual guide to the sand cracking in [Shot 1].
+&lt;Picture 3&gt; is the visual guide to the sudden slip in [Shot 1].
+&lt;Picture 4&gt; is the visual guide to the arrested fall in [Shot 1].
+
+summary:
+[reference generation] Let the shallow bottom suddenly give way under just one planted boot in one continuous four-second widescreen animated take of &lt;Subject 1&gt;. Use &lt;Picture 1&gt; and &lt;Picture 2&gt; and &lt;Picture 3&gt; and &lt;Picture 4&gt; as visual guidance.
+
+retention_analysis:
+&lt;Subject 1&gt; (appears in [Shot 1]): fully_preserved - preserve the identity, proportions, colours and silhouette of the two short legs of one standing angler, sealed inside glossy dark bottle-green rubber chest waders with integrated boots.
+&lt;Picture 1&gt; ([Shot 1] pose guide): partially_preserved - retain the design, materials and staging at this beat. Animate the actions connecting the poses.
+&lt;Picture 2&gt; ([Shot 1] pose guide): partially_preserved - retain the design, materials and staging at this beat. Animate the actions connecting the poses.
+&lt;Picture 3&gt; ([Shot 1] pose guide): partially_preserved - retain the design, materials and staging at this beat. Animate the actions connecting the poses.
+&lt;Picture 4&gt; ([Shot 1] pose guide): partially_preserved - retain the design, materials and staging at this beat. Animate the actions connecting the poses.
+
+detailed_description:
+Classic hand-inked 1940s American theatrical cel animation, tapered ink strokes, expressive silhouettes, two-tone cel shadows, painted gouache background, warm sunlight from upper left, golden highlights and cool turquoise shade. Clear foreground, middle distance and background.
+[Shot 1] Animate &lt;Subject 1&gt; according to &lt;Picture 1&gt; and &lt;Picture 2&gt; and &lt;Picture 3&gt; and &lt;Picture 4&gt;. One underwater close shot. At 0.00 both heavy boots are planted side by side on solid golden sand as in &lt;Picture 1&gt;, shins entering from above. Keep the boot on the RIGHT of the screen firmly grounded at this exact spot for the entire shot. At 0.23 the ground cracks only under the boot on the LEFT of the screen, granular sand crumbles inward with bubbles as in &lt;Picture 2&gt;. At 0.55 this boot loses support and drops abruptly toe first into the widening dark circular shaft, heel following, as in &lt;Picture 3&gt;. Track down a handspan with the falling leg while keeping both legs visible. By 0.94 the boot on the LEFT is hidden up to the shin by the near lip of the deep opening as in &lt;Picture 4&gt;. The shin remains attached and visible above the rim, rubber folds compress, weight transfers onto the stationary right boot. The leg stops there. Tiny stones tumble down into the dark, bubbles surge up past the green shin and the black tadpole darts off left by 1.30. Hold the precarious stance. No stepping, jumping, walking or climbing out, no detached shoe, no additional legs. Stay below water. No people visible above the knees. All times are in seconds from the start of this take. Stage the motion with a precise onset, weight, follow-through and a readable finish. Let the final action settle with only residual motion until 4.00. No repeat. Keep any printed portraits rigid and silent. No speech, singing, or mouthing an off-screen voice. One full-bleed image throughout. No cuts, lettering, captions, panel dividers or borders.
+
+overall_soundscape:
+A muffled sandy rumble and a rising stream of bubbles.
+
+non_diegetic_music:
+N/A
+</pre></details><article><small>C16 / P19 &nbsp; [441, 447) · 18.375–18.625 с</small><h2>Опора</h2><section><figure><img src="pose_01.png" alt="Ключ · Picture 1"><figcaption>Ключ · Picture 1</figcaption></figure><figure><img src="hold.jpg" alt="Кадр монтажа"><figcaption>Кадр монтажа</figcaption></figure></section><p><b>Действие</b> Оба сапога стоят на песке. В кадре видны обе подошвы.</p><p><b>Камера</b> Под водой, низкая точка. Остановить камеру.</p><p><b>Звук</b> Гул под песком, осыпание.</p><p><b>Приёмка</b> Две ноги, вес распределён. Сапог справа неподвижен.</p><footer>6 кадр. на экране · исходные кадры 16, 17, 18, 20, 21, 22</footer></article><article><small>C17 / P19 &nbsp; [447, 454) · 18.625–18.917 с</small><h2>Трещина</h2><section><figure><img src="pose_02.png" alt="Ключ · Picture 2"><figcaption>Ключ · Picture 2</figcaption></figure><figure><img src="crack.jpg" alt="Кадр монтажа"><figcaption>Кадр монтажа</figcaption></figure></section><p><b>Действие</b> Под левым носком крошится грунт. Головастик реагирует.</p><p><b>Камера</b> Сохранить географию и уровень дна.</p><p><b>Звук</b> Щелчки на 448 и 452. Свист с 450,7.</p><p><b>Приёмка</b> Воронка расходится только под одной ногой.</p><footer>7 кадр. на экране · исходные кадры 23, 24, 26, 27, 29, 30, 32</footer></article><article><small>C18 / P19 &nbsp; [454, 462) · 18.917–19.250 с</small><h2>Потеря опоры</h2><section><figure><img src="pose_03.png" alt="Ключ · Picture 3"><figcaption>Ключ · Picture 3</figcaption></figure><figure><img src="slip.jpg" alt="Кадр монтажа"><figcaption>Кадр монтажа</figcaption></figure></section><p><b>Действие</b> Носок уходит первым, за ним пятка. Сапог остаётся на ноге.</p><p><b>Камера</b> Короткое сопровождение вниз без потери правой ноги.</p><p><b>Звук</b> Пузыри поднимаются с 455.</p><p><b>Приёмка</b> Край ямы перекрывает резину спереди.</p><footer>8 кадр. на экране · исходные кадры 34, 36, 38, 40, 42, 44, 46, 48</footer></article><article><small>C19 / P19 &nbsp; [462, 473) · 19.250–19.708 с</small><h2>Остановка</h2><section><figure><img src="pose_04.png" alt="Ключ · Picture 4"><figcaption>Ключ · Picture 4</figcaption></figure><figure><img src="stop.jpg" alt="Кадр монтажа"><figcaption>Кадр монтажа</figcaption></figure></section><p><b>Действие</b> Голень остаётся над кромкой. Камешки падают, головастик уходит влево.</p><p><b>Камера</b> Задержка перед переходом к лодке.</p><p><b>Звук</b> Толчок на 463, рокот с 468.</p><p><b>Приёмка</b> Правая нога держит вес. Выход к подъёму лодки.</p><footer>11 кадр. на экране · исходные кадры 50, 52, 54, 56, 58, 60, 62, 64, 66, 68, 70</footer></article></body></html>

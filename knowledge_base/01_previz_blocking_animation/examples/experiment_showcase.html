@@ -1,0 +1,1161 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Скилл 01 (v2.0) · Витрина эксперимента 3D-превиз → 1344×576 → Open H3 Regenerate 2K</title>
+<style>
+:root {
+  --bg: #0b101b;
+  --panel: #131b2c;
+  --panel2: #182238;
+  --border: #263552;
+  --text: #e5ecf8;
+  --muted: #9aa9c4;
+  --accent: #38bdf8;
+  --gold: #f59e0b;
+  --green: #22c55e;
+  --red: #ef4444;
+  --purple: #c084fc;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: radial-gradient(circle at top right, #16233d 0%, var(--bg) 52%);
+  color: var(--text);
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+}
+a { color: #7dd3fc; text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre {
+  font-family: "Consolas", "Cascadia Mono", monospace;
+}
+code {
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 12.5px;
+  color: #bae6fd;
+}
+.wrap {
+  max-width: 1520px;
+  margin: 0 auto;
+  padding: 22px 18px 64px;
+}
+.hero {
+  background: linear-gradient(135deg, #10192d 0%, #1c2d4f 55%, #162238 100%);
+  border: 1px solid #334a73;
+  border-radius: 14px;
+  padding: 22px 24px;
+  margin-bottom: 18px;
+}
+.kicker {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: #93c5fd;
+  margin-bottom: 6px;
+}
+.hero h1 {
+  margin: 0 0 8px;
+  font-size: 24px;
+  line-height: 1.25;
+}
+.hero p {
+  margin: 0 0 12px;
+  color: #cbd5e1;
+  max-width: 1120px;
+}
+.nav-pills, .filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.pill {
+  display: inline-block;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.72);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.pill:hover { border-color: var(--accent); text-decoration: none; }
+.section {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px 20px;
+  margin-bottom: 18px;
+}
+.section h2 {
+  margin: 0 0 10px;
+  font-size: 18.5px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 7px;
+  color: #f1f5f9;
+}
+.section h3 {
+  margin: 14px 0 8px;
+  font-size: 15px;
+  color: #bae6fd;
+}
+.grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 1100px) {
+  .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid-3 { grid-template-columns: 1fr; }
+  .grid-2 { grid-template-columns: 1fr; }
+}
+@media (max-width: 720px) {
+  .grid-4 { grid-template-columns: 1fr; }
+}
+.card {
+  background: var(--panel2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.card.warn {
+  border-color: #b45309;
+  background: linear-gradient(180deg, rgba(180, 83, 9, 0.14), var(--panel2));
+}
+.card.ok {
+  border-color: #15803d;
+  background: linear-gradient(180deg, rgba(22, 163, 74, 0.12), var(--panel2));
+}
+.card img {
+  width: 100%;
+  border-radius: 6px;
+  display: block;
+  margin-bottom: 8px;
+  border: 1px solid #334155;
+}
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.b-default { background: rgba(245, 158, 11, 0.22); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.55); }
+.b-clean { background: rgba(34, 197, 94, 0.2); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.5); }
+.b-info { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.4); }
+.b-warn { background: rgba(239, 68, 68, 0.18); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.45); }
+.btn {
+  background: #1e293b;
+  color: #e2e8f0;
+  border: 1px solid #3b4f73;
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn:hover { border-color: var(--accent); background: #26354d; }
+.btn.active { background: #0284c7; border-color: #38bdf8; color: #ffffff; }
+.btn.play { background: #166534; border-color: #22c55e; color: #f0fdf4; }
+.btn.play:hover { background: #15803d; }
+table.bench {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0 12px;
+  table-layout: fixed;
+}
+table.bench thead th {
+  background: #1a263f;
+  color: #cbd5e1;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  padding: 10px 12px;
+  text-align: left;
+  border: 1px solid var(--border);
+}
+table.bench thead th:first-child { width: 42%; border-radius: 8px 0 0 8px; }
+table.bench thead th:last-child { width: 58%; border-radius: 0 8px 8px 0; }
+table.bench tbody tr.hidden-row { display: none; }
+table.bench tbody td {
+  background: var(--panel2);
+  border: 1px solid var(--border);
+  padding: 12px;
+  vertical-align: top;
+}
+table.bench tbody td:first-child { border-radius: 8px 0 0 8px; border-right: none; }
+table.bench tbody td:last-child { border-radius: 0 8px 8px 0; }
+video.vframe {
+  width: 100%;
+  aspect-ratio: 21 / 9;
+  background: #060911;
+  border-radius: 6px;
+  border: 1px solid #334155;
+  display: block;
+}
+.ctrl-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 8px;
+}
+.meta-line {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.verdict {
+  margin-top: 8px;
+  font-size: 13.5px;
+  color: #e2e8f0;
+}
+.err-note {
+  display: none;
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  color: #fecaca;
+  font-size: 12px;
+}
+.swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+@media (max-width: 1024px) { .swatch-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.swatch {
+  background: var(--panel2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.chip {
+  height: 24px;
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  color: #ffffff;
+  margin-bottom: 5px;
+  font-size: 12px;
+}
+.chip.hazard {
+  background: repeating-linear-gradient(-45deg, #FACC15, #FACC15 6px, #111111 6px, #111111 12px);
+  text-shadow: 0 1px 2px #000000;
+}
+details {
+  background: var(--panel2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin-top: 10px;
+}
+summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: #93c5fd;
+}
+pre.prompt-pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #0b1120;
+  border: 1px solid #263552;
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #dbeafe;
+  margin: 8px 0 0;
+}
+.mini-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+.kv-box {
+  background: #0e1627;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <div class="kicker">KNOWLEDGE BASE · 01_previz_blocking_animation · v2.0 (2026-12-16)</div>
+    <h1>3D-превиз в Tela 0.5.20: эволюция от <code>:prompt</code> + ControlNet до <code>v4fl_marked</code> (<code>1344×576</code>) и 2K Regenerate</h1>
+    <p>Полный доказательный отчёт по 15-секундному бенчмарку <code>002_riviera_chase_15s</code> (<code>362</code> кадра, <code>24 fps</code>, орбита камеры <code>192°</code>, два прыжка через провал). На основе прямого визуального сравнения <strong>по умолчанию для агентов выбран конвейер <code>v4fl_marked</code></strong> (<code>1/4</code> Ref-VAE гайд <code>336×144</code> <code>:0.046142578125mp</code> + <code>FL2VA INT8</code> + <code>Turbo v4</code> 6 шагов, без ControlNet и <code>:prompt</code>), при этом все альтернативные стили превиза, промпты, LoRA и пресеты ControlNet <strong>A–D</strong> остаются доступными для выбора.</p>
+    <div class="nav-pills">
+      <a class="pill" href="#styles">1. 4 стиля превиза</a>
+      <a class="pill" href="#stage896">2. Этап 896×384 (эволюция)</a>
+      <a class="pill" href="#stage1344">3. Бенчмарк 1344×576 (9 прогонов)</a>
+      <a class="pill" href="#stage2k">4. Open H3 Regenerate 2K (3 прогона)</a>
+      <a class="pill" href="#prompting">5. Промптинг и урок лица (ref_02)</a>
+      <a class="pill" href="#matrix">6. Матрица выбора в Tela Flow</a>
+      <a class="pill" href="../SKILL.md">SKILL.md (v2.0)</a>
+      <a class="pill" href="../README_RU.pdf">README_RU.pdf</a>
+      <a class="pill" href="file:///V:/Tela_Output/Sessions/2026-12-15/002_riviera_chase_15s/Compare_1344_V4_vs_Base.html">Сырой отчёт 1344</a>
+      <a class="pill" href="file:///V:/Tela_Output/Sessions/2026-12-15/002_riviera_chase_15s/Compare_Regen2K_v4fl_marked.html">Сырой отчёт 2K</a>
+      <a class="pill" href="file:///V:/Tela_Output/Sessions/2026-12-15/002_riviera_chase_15s/Compare_Previz_vs_Takes.html">Матрица 896 (16 пар)</a>
+    </div>
+  </header>
+
+  <section id="styles" class="section">
+    <h2>1. Четыре поддерживаемых стиля 3D-превиза (единые камера, рельеф и прыжки)</h2>
+    <p>Во всех 4 вариантах сцена Three.js имеет тождественную орбиту камеры <code>39° → 231°</code>, прыжок кабриолета (<code>f170/f190/f214</code> = <code>7.08/7.92/8.92s</code>) и прыжок меха (<code>f247/f265/f288</code> = <code>10.29/11.04/12.00s</code>). Главный практический вывод: в полноразмерном Ref-VAE геометрия кубов/скал утекает в кадр, а в <strong>1/4 масштабе</strong> (<code>336×144</code> для <code>1344×576</code>) крупные траектории и роли сохраняются 100% ←, а синтетика кубов почти полностью растворяется.</p>
+    <div class="grid-4">
+      <div class="card">
+        <img src="07_15s_marked_cubes.jpg" alt="Превиз marked">
+        <div><span class="badge b-default">По умолчанию</span> <strong><code>marked</code></strong></div>
+        <div class="meta-line">6 цветных маркеров (<code>P1/P2/P3/CAR/RAMP/GAP</code>) + трафареты и полосатый край кратера на сером фоне. В <code>1344×576</code> (<code>v4fl_marked</code>) текст и оранжевая рампа полностью растворяются; лучший контроль ролей и жестов в 6 шагов.</div>
+      </div>
+      <div class="card">
+        <img src="10_15s_cubes_color.jpg" alt="Превиз cubes_color">
+        <div><span class="badge b-clean">Чистейшие поверхности</span> <strong><code>cubes_color</code></strong></div>
+        <div class="meta-line">Только 4 чистых однотонных блока актёров (зелёный мех, красная София, пурпурное авто, синий Бендер + палочка взмаха) на сером фоне, <strong>без букв, стрелок <code>&gt;&gt;&gt;</code> и полос <code>GAP</code></strong>. С <code>v4fl</code> и особенно <code>base25</code> убирает полосы кратера.</div>
+      </div>
+      <div class="card">
+        <img src="05_15s_cubes_gray.jpg" alt="Превиз cubes_gray">
+        <div><span class="badge b-info">Нейтральный</span> <strong><code>cubes</code> / <code>cubes_gray</code></strong></div>
+        <div class="meta-line">Чистые нейтрально-серые параллелепипеды без цвета и текста. На <code>v4fl</code> (<code>1344×576</code>) куб растворяется, но на <code>896×384</code> и <code>base25</code> в багажнике кабриолета проступает серый ящик/антенна.</div>
+      </div>
+      <div class="card">
+        <img src="03_15s_detailed_gray.jpg" alt="Превиз detailed">
+        <div><span class="badge b-info">Скруглённый макет</span> <strong><code>detailed</code> (<code>?form=1</code>)</strong></div>
+        <div class="meta-line">Скруглённые серые манекены без плоской крыши-навеса. На <code>1/4</code> гайде убраны гранёные скалы и угловатый мех (даёт мягкую динамику), но на <code>base25</code> без LoRA добавляет лёгкую 3D/CGI-гладкость.</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="stage896" class="section">
+    <h2>2. Почему сменили метод на этапе <code>896×384</code>: <code>:prompt</code> + ControlNet A–D vs <code>1/4</code> Ref-VAE</h2>
+    <div class="card" style="margin-bottom:12px;">
+      <strong>Сводка 12-прогонной матрицы <code>:prompt</code> + ControlNet A–D (<code>896×384</code>):</strong> связка <code>detailed / cubes / marked × A, B, C, D</code> показала, что даже при <code>end=0.45</code> (4/8 шагов Depth) экранное направление движения часто разворачивалось (<code>→</code> или <code>↔</code> вместо <code>←</code> как в превизе), а <code>marked + Preset A</code> (<code>export_marked_a</code>, <code>total=292.55s</code>, <code>RelayVSR ×2 = 62.74s</code>) хоть и дал чистую картинку без дублей, развернул сцену зеркально. Прямой Ref-VAE без уменьшения (<code>direct_gray_refvae_896</code>, <code>guide_ms=12254.7</code>) развернул движение строго ←, но буквально перенёс низкополигональные скалы и пластик. Сжатие гайда в <strong>1/4 масштаба</strong> (<code>224×96</code> <code>:0.0205078125mp</code> для 896, далее <code>336×144</code> для 1344) ускорило кодирование видео-рефа в ~44× (<code>280 ms</code>), зафиксировало 100% направление ← и освободило DiT для фотореализма из <code>&lt;Picture 1..4&gt;</code>.
+    </div>
+    <table class="bench">
+      <thead><tr><th>Превиз / Гайд (<code>896×384</code> или <code>1/4 224×96</code>)</th><th>Результат (<code>896×384</code>, <code>362f</code>)</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>
+            <div class="left-src-label meta-line" style="margin-top:0;margin-bottom:6px;">Превиз: previz_chase_marked_362.mp4 (896×384, 362f)</div>
+            <video class="vframe left-video" preload="metadata" muted playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_marked_362.mp4"></video>
+            <div class="err-note">Видео на V: недоступно. Откройте лист 3×3: <a href="07_15s_marked_cubes.jpg">Лист превиза 3×3</a>.</div>
+            <div class="ctrl-row">
+              
+              <a class="btn" href="07_15s_marked_cubes.jpg" target="_blank">Лист превиза 3×3</a>
+            </div>
+          </td>
+          <td>
+            <div><span class="badge b-info">Этап 1 · Лидер матрицы A–D</span> <strong>Marked · Пресет A (:prompt без ControlNet)</strong></div>
+            <div class="meta-line">896×384 · 362f · 8 шагов Turbo 8step :branch · total=292.55s · enc=2.30s · dit=280.94s · vae=7.49s · wall=387.84s · peak=16631 MiB · 8.76 MB</div>
+            <div style="margin-top:8px;">
+              <video class="vframe right-video" preload="metadata" playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/takes_896/marked_a_prompt_only_896.mp4"></video>
+              <div class="err-note">Видео результата на V: недоступно.</div>
+            </div>
+            <div class="ctrl-row">
+              <button type="button" class="btn play" data-action="play-sync">▶ Играть пару синхронно</button>
+              <button type="button" class="btn" data-action="pause-sync">Пауза</button>
+              <button type="button" class="btn" data-action="rate-toggle">Скорость: 1x</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="-1">−1 кадр</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="1">+1 кадр</button>
+            </div>
+            <div class="verdict">Семантика ролей не путается, f0 чистый без врезок, RelayVSR ×2 до 1792×768 отработал за 62.74s (wall=98.11s). Главный минус чистого :prompt — траектория пошла слева направо (зеркально относительно превиза).</div>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <div class="left-src-label meta-line" style="margin-top:0;margin-bottom:6px;">Превиз: previz_chase_gray_362.mp4 (896×384, прямой Ref-VAE 1:1)</div>
+            <video class="vframe left-video" preload="metadata" muted playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_gray_362.mp4"></video>
+            <div class="err-note">Видео на V: недоступно. Откройте лист 3×3: <a href="03_15s_detailed_gray.jpg">Лист превиза 3×3</a>.</div>
+            <div class="ctrl-row">
+              
+              <a class="btn" href="03_15s_detailed_gray.jpg" target="_blank">Лист превиза 3×3</a>
+            </div>
+          </td>
+          <td>
+            <div><span class="badge b-warn">100% ← , но перенос геометрии</span> <strong>Detailed · Прямой Ref-VAE 1:1 (без :prompt, без ControlNet)</strong></div>
+            <div class="meta-line">896×384 · 362f · прямой видео-реф 896×384 · guide_ms=12254.7 · total=583.31s · dit=559.77s · wall=758.56s · 8.12 MB</div>
+            <div style="margin-top:8px;">
+              <video class="vframe right-video" preload="metadata" playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/takes_896/direct_gray_refvae_896.mp4"></video>
+              <div class="err-note">Видео результата на V: недоступно.</div>
+            </div>
+            <div class="ctrl-row">
+              <button type="button" class="btn play" data-action="play-sync">▶ Играть пару синхронно</button>
+              <button type="button" class="btn" data-action="pause-sync">Пауза</button>
+              <button type="button" class="btn" data-action="rate-toggle">Скорость: 1x</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="-1">−1 кадр</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="1">+1 кадр</button>
+            </div>
+            <div class="verdict">100% совпадение траектории ← : чистый f0 , 1 мех + 1 авто, взмах Бендера и оба прыжка в точности как на превизе. Но из-за прямой подачи в полноразмерный Ref-VAE низкополигональная геометрия превиза (гранёные горы, пластиковый серо-белый мех, угловатые деревья) перенеслась в финальное видео, а DiT замедлился почти вдвое.</div>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <div class="left-src-label meta-line" style="margin-top:0;margin-bottom:6px;">Превиз cubes_gray (896×384) ↔ Гайд 1/4 (224×96)</div>
+            <video class="vframe left-video" preload="metadata" muted playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_cubes_gray_362.mp4" data-mode="full" data-full-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_cubes_gray_362.mp4" data-guide-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/guide_cubes_gray_224x96_362.mp4" data-full-label="Превиз cubes_gray (896×384) ↔ Гайд 1/4 (224×96)" data-guide-label="Гайд 1/4: guide_cubes_gray_224x96_362.mp4 (:0.0205078125mp)"></video>
+            <div class="err-note">Видео на V: недоступно. Откройте лист 3×3: <a href="05_15s_cubes_gray.jpg">Лист превиза 3×3</a>.</div>
+            <div class="ctrl-row">
+              <button type="button" class="btn" data-action="toggle-left" data-label-full="Показать 224×96 гайд" data-label-guide="Показать 896×384 превиз">Показать 224×96 гайд</button>
+              <a class="btn" href="05_15s_cubes_gray.jpg" target="_blank">Лист превиза 3×3</a>
+            </div>
+          </td>
+          <td>
+            <div><span class="badge b-info">100% ← , чистый фон</span> <strong>Cubes Gray · Direct Ref-VAE 224×96 (1/4, без ControlNet)</strong></div>
+            <div class="meta-line">896×384 · 362f · гайд :0.0205078125mp · guide_ms=276.5 · Turbo 8step :branch · total=276.72s · dit=184.79s · enc=83.40s · vae=7.12s · wall=352.29s · 9.82 MB</div>
+            <div style="margin-top:8px;">
+              <video class="vframe right-video" preload="metadata" playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/takes_896/direct_cubes_gray_q4_896.mp4"></video>
+              <div class="err-note">Видео результата на V: недоступно.</div>
+            </div>
+            <div class="ctrl-row">
+              <button type="button" class="btn play" data-action="play-sync">▶ Играть пару синхронно</button>
+              <button type="button" class="btn" data-action="pause-sync">Пауза</button>
+              <button type="button" class="btn" data-action="rate-toggle">Скорость: 1x</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="-1">−1 кадр</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="1">+1 кадр</button>
+            </div>
+            <div class="verdict">100% точная траектория ← (и → в f350 ) без переноса низкополигональных скал и деревьев: чистый f0 без коллажа, 1 мех + 1 авто, София в мехе, деревянный помост без серой окраски и оба прыжка ровно по таймингам. Из минусов: с f45 по f285 позади Бендера в задней части кабриолета проявился серый прямоугольный куб (и палочка взмаха превратилась в антенну на 00:02–00:04 ), а сверху на крыше меха виден мелкий бело-серый маркер.</div>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <div class="left-src-label meta-line" style="margin-top:0;margin-bottom:6px;">Превиз marked (896×384) ↔ Гайд 1/4 (224×96)</div>
+            <video class="vframe left-video" preload="metadata" muted playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_marked_362.mp4" data-mode="full" data-full-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_marked_362.mp4" data-guide-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/guide_marked_224x96_362.mp4" data-full-label="Превиз marked (896×384) ↔ Гайд 1/4 (224×96)" data-guide-label="Гайд 1/4: guide_marked_224x96_362.mp4 (:0.0205078125mp)"></video>
+            <div class="err-note">Видео на V: недоступно. Откройте лист 3×3: <a href="07_15s_marked_cubes.jpg">Лист превиза 3×3</a>.</div>
+            <div class="ctrl-row">
+              <button type="button" class="btn" data-action="toggle-left" data-label-full="Показать 224×96 гайд" data-label-guide="Показать 896×384 превиз">Показать 224×96 гайд</button>
+              <a class="btn" href="07_15s_marked_cubes.jpg" target="_blank">Лист превиза 3×3</a>
+            </div>
+          </td>
+          <td>
+            <div><span class="badge b-info">100% ← , без куба в салоне</span> <strong>Marked · Direct Ref-VAE 224×96 (1/4, без ControlNet)</strong></div>
+            <div class="meta-line">896×384 · 362f · гайд :0.0205078125mp · guide_ms=280.1 · Turbo 8step :branch · total=458.58s · dit=356.90s · enc=93.26s · vae=7.00s · wall=523.37s · 9.44 MB</div>
+            <div style="margin-top:8px;">
+              <video class="vframe right-video" preload="metadata" playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/takes_896/direct_marked_q4_896.mp4"></video>
+              <div class="err-note">Видео результата на V: недоступно.</div>
+            </div>
+            <div class="ctrl-row">
+              <button type="button" class="btn play" data-action="play-sync">▶ Играть пару синхронно</button>
+              <button type="button" class="btn" data-action="pause-sync">Пауза</button>
+              <button type="button" class="btn" data-action="rate-toggle">Скорость: 1x</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="-1">−1 кадр</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="1">+1 кадр</button>
+            </div>
+            <div class="verdict">100% точная траектория ← (и → в f350 ), фотореалистичный фон, чистый салон авто без куба и антенны: f0 без коллажа, 1 мех (зелёный P1 исчез), 1 кремовый кабриолет (розовый CAR исчез), София в кабине, чистый взмах Бендера на f45–f90 . Из минусов: без отдельного фоторефа для рампы/кратера яркая оранжевая рампа с буквами RAMP и стрелками &lt;&lt;&lt; ( f175–f285 ) и чёрно-жёлтая полосатая разметка кратера перенеслись в видео буквально, плюс на крыше меха остался красный маячок ( P2 ).</div>
+          </td>
+        </tr></tbody>
+    </table>
+  </section>
+
+  <section id="stage1344" class="section">
+    <h2>3. Основной бенчмарк <code>1344×576</code> (9 прогонов): Direct Ref-VAE <code>336×144</code> (<code>Turbo v4</code> vs <code>Base 25</code>)</h2>
+    <p>Общие условия apples-to-apples: <code>--size 1344x576 --frames 362 --sampler euler --cfg 1 --shift 12/3 --spark off --seed 24107 --ref-tokens full --ref-vlm-drop off --vram-budget 17gb</code>, фото-рефы <code>&lt;Picture 1..4&gt;</code> по <code>:0.25mp</code>, видео-гайд <code>336×144</code> (<code>:0.046142578125mp</code>, без звука, без ControlNet). Переход с <code>896×384</code> на <code>1344×576</code> почти полностью устранил протекание трафаретов (<code>P1/P2/P3/CAR/RAMP</code>) и оранжевой рампы в <code>v4fl_marked</code>.</p>
+    <div class="filter-bar">
+      <button type="button" class="btn active" data-filter="all">Все (9)</button>
+      <button type="button" class="btn" data-filter="v4fl">Turbo v4 FL2VA (4)</button>
+      <button type="button" class="btn" data-filter="v4ref">Turbo v4 Ref2VA (1)</button>
+      <button type="button" class="btn" data-filter="base25">Base 25 без LoRA (4)</button>
+      <button type="button" class="btn" data-filter="marked">marked</button>
+      <button type="button" class="btn" data-filter="cubes_color">cubes_color</button>
+      <button type="button" class="btn" data-filter="cubes_gray">cubes_gray</button>
+      <button type="button" class="btn" data-filter="detailed">detailed</button>
+    </div>
+    <table class="bench">
+      <thead><tr><th>Превиз (<code>896×384</code>) ↔ Гайд <code>1/4</code> (<code>336×144</code>)</th><th>Результат (<code>1344×576</code>, <code>362f</code>)</th></tr></thead>
+      <tbody>
+        <tr class="filterable-1344" data-tags="v4fl marked">
+          <td>
+            <div class="left-src-label meta-line" style="margin-top:0;margin-bottom:6px;">Исходный превиз (previz_chase_marked_362.mp4)</div>
+            <video class="vframe left-video" preload="metadata" muted playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_marked_362.mp4" data-mode="full" data-full-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_marked_362.mp4" data-guide-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/guide_marked_336x144_362.mp4" data-full-label="Исходный превиз (previz_chase_marked_362.mp4)" data-guide-label="1/4 гайд 336×144 (guide_marked_336x144_362.mp4)"></video>
+            <div class="err-note">Видео на V: недоступно. См. лист <a href="07_15s_marked_cubes.jpg">3×3 превиза</a>.</div>
+            <div class="ctrl-row">
+              <button type="button" class="btn" data-action="toggle-left" data-label-full="Показать 336×144 гайд" data-label-guide="Показать исходный превиз">Показать 336×144 гайд</button>
+              <a class="btn" href="07_15s_marked_cubes.jpg" target="_blank">Лист превиза 3×3</a>
+            </div>
+            <div class="verdict" style="font-size:12.5px;color:#cbd5e1;">Marked (цветные кубы с подписями и разметкой P1/P2/P3/CAR, RAMP &lt;&lt;&lt;, полосатый край кратера). Гайд: 336×144 (:0.046142578125mp).</div>
+          </td>
+          <td>
+            <div><span class="badge b-default">★ По умолчанию (выбор владельца)</span> <strong>v4fl_marked · Turbo v4 FL2VA (6 шагов)</strong></div>
+            <div class="meta-line">1344×576 · 362f · 26.51 MB (27,798,879 B) · guide_ms=723.5 · enc=94.37s · dit=393.14s · vae=14.27s · total=503.62s · wall=584.43s · streamed=22/50 · peak=16879 MiB</div>
+            <div style="margin-top:8px;">
+              <video class="vframe right-video" preload="metadata" playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/takes_1344/v4fl_marked_1344.mp4"></video>
+              <div class="err-note">Видео на V: недоступно. См. лист <a href="11_1344_v4fl_marked.jpg">3×3 результата</a>.</div>
+            </div>
+            <div class="ctrl-row">
+              <button type="button" class="btn play" data-action="play-sync">▶ Играть пару синхронно</button>
+              <button type="button" class="btn" data-action="pause-sync">Пауза</button>
+              <button type="button" class="btn" data-action="rate-toggle">Скорость: 1x</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="-1">−1 кадр</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="1">+1 кадр</button>
+              <a class="btn" href="11_1344_v4fl_marked.jpg" target="_blank">Лист результата 3×3</a>
+            </div>
+            <div class="verdict">В 1344×576 все надписи (P1/CAR/RAMP), стрелки и оранжевая заливка рампы полностью исчезли (рампа стала деревянной), салон авто чистый. Остались лишь лёгкая жёлто-чёрная полоса вдоль края трамплина (f135–f200) и красный маячок на крыше меха.</div>
+          </td>
+        </tr>
+        <tr class="filterable-1344" data-tags="v4fl cubes_color">
+          <td>
+            <div class="left-src-label meta-line" style="margin-top:0;margin-bottom:6px;">Исходный превиз (previz_chase_cubes_color_362.mp4)</div>
+            <video class="vframe left-video" preload="metadata" muted playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_cubes_color_362.mp4" data-mode="full" data-full-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_cubes_color_362.mp4" data-guide-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/guide_cubes_color_336x144_362.mp4" data-full-label="Исходный превиз (previz_chase_cubes_color_362.mp4)" data-guide-label="1/4 гайд 336×144 (guide_cubes_color_336x144_362.mp4)"></video>
+            <div class="err-note">Видео на V: недоступно. См. лист <a href="10_15s_cubes_color.jpg">3×3 превиза</a>.</div>
+            <div class="ctrl-row">
+              <button type="button" class="btn" data-action="toggle-left" data-label-full="Показать 336×144 гайд" data-label-guide="Показать исходный превиз">Показать 336×144 гайд</button>
+              <a class="btn" href="10_15s_cubes_color.jpg" target="_blank">Лист превиза 3×3</a>
+            </div>
+            <div class="verdict" style="font-size:12.5px;color:#cbd5e1;">Cubes Color (без надписей): 4 чистых однотонных блока (зелёный мех, красная София, пурпурное авто, синий Бендер + палочка взмаха), серая рампа и кратер. Гайд: 336×144.</div>
+          </td>
+          <td>
+            <div><span class="badge b-clean">Чистейший Turbo v4</span> <strong>v4fl_cubes_color · Turbo v4 FL2VA (6 шагов)</strong></div>
+            <div class="meta-line">1344×576 · 362f · 23.87 MB (25,024,532 B) · guide_ms=713.0 · enc=2.15s · dit=442.61s · vae=15.05s · total=461.67s · wall=682.59s · streamed=22/50 · peak=16872 MiB</div>
+            <div style="margin-top:8px;">
+              <video class="vframe right-video" preload="metadata" playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/takes_1344/v4fl_cubes_color_1344.mp4"></video>
+              <div class="err-note">Видео на V: недоступно. См. лист <a href="12_1344_v4fl_cubes_color.jpg">3×3 результата</a>.</div>
+            </div>
+            <div class="ctrl-row">
+              <button type="button" class="btn play" data-action="play-sync">▶ Играть пару синхронно</button>
+              <button type="button" class="btn" data-action="pause-sync">Пауза</button>
+              <button type="button" class="btn" data-action="rate-toggle">Скорость: 1x</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="-1">−1 кадр</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="1">+1 кадр</button>
+              <a class="btn" href="12_1344_v4fl_cubes_color.jpg" target="_blank">Лист результата 3×3</a>
+            </div>
+            <div class="verdict">Победила v4ref: ноль цветных кубов и ноль синего штыря за Бендером, ровное кадрирование Софии в кабине с f0, живая деревянная рампа, богатая детализация. Из мелкого: пролетающий размытый дорожный знак на переднем плане (f90, f350) и красный маячок на крыше меха.</div>
+          </td>
+        </tr>
+        <tr class="filterable-1344" data-tags="v4fl detailed">
+          <td>
+            <div class="left-src-label meta-line" style="margin-top:0;margin-bottom:6px;">Исходный превиз (previz_chase_gray_362.mp4)</div>
+            <video class="vframe left-video" preload="metadata" muted playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_gray_362.mp4" data-mode="full" data-full-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_gray_362.mp4" data-guide-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/guide_detailed_336x144_362.mp4" data-full-label="Исходный превиз (previz_chase_gray_362.mp4)" data-guide-label="1/4 гайд 336×144 (guide_detailed_336x144_362.mp4)"></video>
+            <div class="err-note">Видео на V: недоступно. См. лист <a href="03_15s_detailed_gray.jpg">3×3 превиза</a>.</div>
+            <div class="ctrl-row">
+              <button type="button" class="btn" data-action="toggle-left" data-label-full="Показать 336×144 гайд" data-label-guide="Показать исходный превиз">Показать 336×144 гайд</button>
+              <a class="btn" href="03_15s_detailed_gray.jpg" target="_blank">Лист превиза 3×3</a>
+            </div>
+            <div class="verdict" style="font-size:12.5px;color:#cbd5e1;">Detailed Gray: полный скруглённый низкополигональный серый превиз персонажей, авто и скал. Гайд: 336×144 (:0.046142578125mp).</div>
+          </td>
+          <td>
+            <div><span class="badge b-info">Точная кинематика</span> <strong>v4fl_detailed · Turbo v4 FL2VA (6 шагов)</strong></div>
+            <div class="meta-line">1344×576 · 362f · 25.76 MB (27,008,548 B) · guide_ms=723.4 · enc=87.84s · dit=341.72s · vae=14.39s · total=445.80s · wall=557.97s · streamed=22/50 · peak=16868 MiB</div>
+            <div style="margin-top:8px;">
+              <video class="vframe right-video" preload="metadata" playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/takes_1344/v4fl_detailed_1344.mp4"></video>
+              <div class="err-note">Видео на V: недоступно. См. лист <a href="13_1344_v4fl_detailed.jpg">3×3 результата</a>.</div>
+            </div>
+            <div class="ctrl-row">
+              <button type="button" class="btn play" data-action="play-sync">▶ Играть пару синхронно</button>
+              <button type="button" class="btn" data-action="pause-sync">Пауза</button>
+              <button type="button" class="btn" data-action="rate-toggle">Скорость: 1x</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="-1">−1 кадр</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="1">+1 кадр</button>
+              <a class="btn" href="13_1344_v4fl_detailed.jpg" target="_blank">Лист результата 3×3</a>
+            </div>
+            <div class="verdict">Траектория ← 100%, f0 без коллажа; переход на 336×144 полностью убрал гранёные низкополигональные скалы, пластиковый мех и угловатые деревья. Есть лёгкий жёлто-чёрный шеврон отбойника за провалом (f175–f245) и затянутый до 00:04 взмах Бендера.</div>
+          </td>
+        </tr>
+        <tr class="filterable-1344" data-tags="v4fl cubes_gray">
+          <td>
+            <div class="left-src-label meta-line" style="margin-top:0;margin-bottom:6px;">Исходный превиз (previz_chase_cubes_gray_362.mp4)</div>
+            <video class="vframe left-video" preload="metadata" muted playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_cubes_gray_362.mp4" data-mode="full" data-full-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_cubes_gray_362.mp4" data-guide-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/guide_cubes_gray_336x144_362.mp4" data-full-label="Исходный превиз (previz_chase_cubes_gray_362.mp4)" data-guide-label="1/4 гайд 336×144 (guide_cubes_gray_336x144_362.mp4)"></video>
+            <div class="err-note">Видео на V: недоступно. См. лист <a href="05_15s_cubes_gray.jpg">3×3 превиза</a>.</div>
+            <div class="ctrl-row">
+              <button type="button" class="btn" data-action="toggle-left" data-label-full="Показать 336×144 гайд" data-label-guide="Показать исходный превиз">Показать 336×144 гайд</button>
+              <a class="btn" href="05_15s_cubes_gray.jpg" target="_blank">Лист превиза 3×3</a>
+            </div>
+            <div class="verdict" style="font-size:12.5px;color:#cbd5e1;">Cubes Gray: нейтрально-серые габаритные боксы + палочка взмаха на фоне серых скал. Гайд: 336×144 (:0.046142578125mp).</div>
+          </td>
+          <td>
+            <div><span class="badge b-info">Куб в 1344 растворился</span> <strong>v4fl_cubes_gray · Turbo v4 FL2VA (6 шагов)</strong></div>
+            <div class="meta-line">1344×576 · 362f · 23.07 MB (24,193,184 B) · guide_ms=719.1 · enc=96.12s · dit=347.58s · vae=15.44s · total=460.99s · wall=536.81s · streamed=22/50 · peak=16872 MiB</div>
+            <div style="margin-top:8px;">
+              <video class="vframe right-video" preload="metadata" playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/takes_1344/v4fl_cubes_gray_1344.mp4"></video>
+              <div class="err-note">Видео на V: недоступно. См. лист <a href="14_1344_v4fl_cubes_gray.jpg">3×3 результата</a>.</div>
+            </div>
+            <div class="ctrl-row">
+              <button type="button" class="btn play" data-action="play-sync">▶ Играть пару синхронно</button>
+              <button type="button" class="btn" data-action="pause-sync">Пауза</button>
+              <button type="button" class="btn" data-action="rate-toggle">Скорость: 1x</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="-1">−1 кадр</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="1">+1 кадр</button>
+              <a class="btn" href="14_1344_v4fl_cubes_gray.jpg" target="_blank">Лист результата 3×3</a>
+            </div>
+            <div class="verdict">Очень чистый результат: серый куб и антенна в кабриолете полностью растворились (в отличие от прогона 896×384), отличная динамика, деревянная рампа и искры от ног меха при приземлении на 00:13. Мелкие нюансы: столб знака на переднем плане в f90 и красный маячок на мехе.</div>
+          </td>
+        </tr>
+        <tr class="filterable-1344" data-tags="v4ref cubes_color">
+          <td>
+            <div class="left-src-label meta-line" style="margin-top:0;margin-bottom:6px;">Исходный превиз (previz_chase_cubes_color_362.mp4)</div>
+            <video class="vframe left-video" preload="metadata" muted playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_cubes_color_362.mp4" data-mode="full" data-full-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_cubes_color_362.mp4" data-guide-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/guide_cubes_color_336x144_362.mp4" data-full-label="Исходный превиз (previz_chase_cubes_color_362.mp4)" data-guide-label="1/4 гайд 336×144 (guide_cubes_color_336x144_362.mp4)"></video>
+            <div class="err-note">Видео на V: недоступно. См. лист <a href="10_15s_cubes_color.jpg">3×3 превиза</a>.</div>
+            <div class="ctrl-row">
+              <button type="button" class="btn" data-action="toggle-left" data-label-full="Показать 336×144 гайд" data-label-guide="Показать исходный превиз">Показать 336×144 гайд</button>
+              <a class="btn" href="10_15s_cubes_color.jpg" target="_blank">Лист превиза 3×3</a>
+            </div>
+            <div class="verdict" style="font-size:12.5px;color:#cbd5e1;">Cubes Color (без надписей): 4 чистых однотонных блока + серая рампа и кратер. Гайд: 336×144.</div>
+          </td>
+          <td>
+            <div><span class="badge b-warn">Остался синий штырь</span> <strong>v4ref_cubes_color · Turbo v4 Ref2VA (адаптация, 6 шагов)</strong></div>
+            <div class="meta-line">1344×576 · 362f · 18.22 MB (19,104,729 B) · guide_ms=740.3 · enc=107.69s · dit=392.26s · vae=14.13s · total=515.90s · wall=590.90s · streamed=22/50 · peak=16872 MiB</div>
+            <div style="margin-top:8px;">
+              <video class="vframe right-video" preload="metadata" playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/takes_1344/v4ref_cubes_color_1344.mp4"></video>
+              <div class="err-note">Видео на V: недоступно. См. лист <a href="15_1344_v4ref_cubes_color.jpg">3×3 результата</a>.</div>
+            </div>
+            <div class="ctrl-row">
+              <button type="button" class="btn play" data-action="play-sync">▶ Играть пару синхронно</button>
+              <button type="button" class="btn" data-action="pause-sync">Пауза</button>
+              <button type="button" class="btn" data-action="rate-toggle">Скорость: 1x</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="-1">−1 кадр</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="1">+1 кадр</button>
+              <a class="btn" href="15_1344_v4ref_cubes_color.jpg" target="_blank">Лист результата 3×3</a>
+            </div>
+            <div class="verdict">Траектория ←, f0 без коллажа, деревянная рампа и оба прыжка точные. Но адаптация под Ref2VA удержала яркий синий штырь (arm) за Бендером в f90–f245, чуть обрезала макушку Софии в f0 и оставила красный маячок на крыше меха.</div>
+          </td>
+        </tr>
+        <tr class="filterable-1344" data-tags="base25 cubes_color">
+          <td>
+            <div class="left-src-label meta-line" style="margin-top:0;margin-bottom:6px;">Исходный превиз (previz_chase_cubes_color_362.mp4)</div>
+            <video class="vframe left-video" preload="metadata" muted playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_cubes_color_362.mp4" data-mode="full" data-full-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_cubes_color_362.mp4" data-guide-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/guide_cubes_color_336x144_362.mp4" data-full-label="Исходный превиз (previz_chase_cubes_color_362.mp4)" data-guide-label="1/4 гайд 336×144 (guide_cubes_color_336x144_362.mp4)"></video>
+            <div class="err-note">Видео на V: недоступно. См. лист <a href="10_15s_cubes_color.jpg">3×3 превиза</a>.</div>
+            <div class="ctrl-row">
+              <button type="button" class="btn" data-action="toggle-left" data-label-full="Показать 336×144 гайд" data-label-guide="Показать исходный превиз">Показать 336×144 гайд</button>
+              <a class="btn" href="10_15s_cubes_color.jpg" target="_blank">Лист превиза 3×3</a>
+            </div>
+            <div class="verdict" style="font-size:12.5px;color:#cbd5e1;">Cubes Color (без надписей): 4 чистых однотонных блока + серая рампа и кратер. Гайд: 336×144.</div>
+          </td>
+          <td>
+            <div><span class="badge b-clean">★ Эталон чистоты (в 3× дольше)</span> <strong>base25_cubes_color · Без LoRA (Base 25 Ref2VA, 25 шагов)</strong></div>
+            <div class="meta-line">1344×576 · 362f · 15.23 MB (15,970,712 B) · guide_ms=749.5 · enc=2.07s · dit=1572.88s · vae=13.29s · total=1589.76s · wall=1733.31s · streamed=20/50 · peak=16858 MiB</div>
+            <div style="margin-top:8px;">
+              <video class="vframe right-video" preload="metadata" playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/takes_1344/base25_cubes_color_1344.mp4"></video>
+              <div class="err-note">Видео на V: недоступно. См. лист <a href="16_1344_base25_cubes_color.jpg">3×3 результата</a>.</div>
+            </div>
+            <div class="ctrl-row">
+              <button type="button" class="btn play" data-action="play-sync">▶ Играть пару синхронно</button>
+              <button type="button" class="btn" data-action="pause-sync">Пауза</button>
+              <button type="button" class="btn" data-action="rate-toggle">Скорость: 1x</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="-1">−1 кадр</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="1">+1 кадр</button>
+              <a class="btn" href="16_1344_base25_cubes_color.jpg" target="_blank">Лист результата 3×3</a>
+            </div>
+            <div class="verdict">Лучший ролик из всех 9 прогонов по чистоте: 100% точная траектория ← (и → в f350), идеальное кадрирование Софии с f0 и до финала, абсолютно чистый салон без куба и синего штыря, натуральная деревянная рампа и скальный провал без единой полосы разметки, никаких мешающих знаков на переднем плане и ровная кинематографичная фактура.</div>
+          </td>
+        </tr>
+        <tr class="filterable-1344" data-tags="base25 marked">
+          <td>
+            <div class="left-src-label meta-line" style="margin-top:0;margin-bottom:6px;">Исходный превиз (previz_chase_marked_362.mp4)</div>
+            <video class="vframe left-video" preload="metadata" muted playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_marked_362.mp4" data-mode="full" data-full-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_marked_362.mp4" data-guide-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/guide_marked_336x144_362.mp4" data-full-label="Исходный превиз (previz_chase_marked_362.mp4)" data-guide-label="1/4 гайд 336×144 (guide_marked_336x144_362.mp4)"></video>
+            <div class="err-note">Видео на V: недоступно. См. лист <a href="07_15s_marked_cubes.jpg">3×3 превиза</a>.</div>
+            <div class="ctrl-row">
+              <button type="button" class="btn" data-action="toggle-left" data-label-full="Показать 336×144 гайд" data-label-guide="Показать исходный превиз">Показать 336×144 гайд</button>
+              <a class="btn" href="07_15s_marked_cubes.jpg" target="_blank">Лист превиза 3×3</a>
+            </div>
+            <div class="verdict" style="font-size:12.5px;color:#cbd5e1;">Marked (цветные кубы с подписями и полосами кратера). Гайд: 336×144.</div>
+          </td>
+          <td>
+            <div><span class="badge b-warn">Полосы на кратере</span> <strong>base25_marked · Без LoRA (Base 25 Ref2VA, 25 шагов)</strong></div>
+            <div class="meta-line">1344×576 · 362f · 15.25 MB (15,995,974 B) · guide_ms=805.8 · enc=1.97s · dit=1909.72s · vae=13.31s · total=1926.54s · wall=1991.20s · streamed=20/50 · peak=16865 MiB</div>
+            <div style="margin-top:8px;">
+              <video class="vframe right-video" preload="metadata" playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/takes_1344/base25_marked_1344.mp4"></video>
+              <div class="err-note">Видео на V: недоступно. См. лист <a href="17_1344_base25_marked.jpg">3×3 результата</a>.</div>
+            </div>
+            <div class="ctrl-row">
+              <button type="button" class="btn play" data-action="play-sync">▶ Играть пару синхронно</button>
+              <button type="button" class="btn" data-action="pause-sync">Пауза</button>
+              <button type="button" class="btn" data-action="rate-toggle">Скорость: 1x</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="-1">−1 кадр</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="1">+1 кадр</button>
+              <a class="btn" href="17_1344_base25_marked.jpg" target="_blank">Лист результата 3×3</a>
+            </div>
+            <div class="verdict">Траектория ←, f0 чистый, буквы P1/CAR/RAMP, стрелки и оранжевый цвет полностью исчезли, рампа деревянная, салон авто чистый. Но чёрно-жёлтые полосы разметки кратера остались на обоих обрывах (f175–f285) + красный квадрат на макушке меха в f350.</div>
+          </td>
+        </tr>
+        <tr class="filterable-1344" data-tags="base25 detailed">
+          <td>
+            <div class="left-src-label meta-line" style="margin-top:0;margin-bottom:6px;">Исходный превиз (previz_chase_gray_362.mp4)</div>
+            <video class="vframe left-video" preload="metadata" muted playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_gray_362.mp4" data-mode="full" data-full-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_gray_362.mp4" data-guide-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/guide_detailed_336x144_362.mp4" data-full-label="Исходный превиз (previz_chase_gray_362.mp4)" data-guide-label="1/4 гайд 336×144 (guide_detailed_336x144_362.mp4)"></video>
+            <div class="err-note">Видео на V: недоступно. См. лист <a href="03_15s_detailed_gray.jpg">3×3 превиза</a>.</div>
+            <div class="ctrl-row">
+              <button type="button" class="btn" data-action="toggle-left" data-label-full="Показать 336×144 гайд" data-label-guide="Показать исходный превиз">Показать 336×144 гайд</button>
+              <a class="btn" href="03_15s_detailed_gray.jpg" target="_blank">Лист превиза 3×3</a>
+            </div>
+            <div class="verdict" style="font-size:12.5px;color:#cbd5e1;">Detailed Gray: полный скруглённый низкополигональный серый превиз. Гайд: 336×144.</div>
+          </td>
+          <td>
+            <div><span class="badge b-info">Легкий 3D/CGI оттенок</span> <strong>base25_detailed · Без LoRA (Base 25 Ref2VA, 25 шагов)</strong></div>
+            <div class="meta-line">1344×576 · 362f · 14.38 MB (15,078,951 B) · guide_ms=786.6 · enc=2.35s · dit=1520.46s · vae=17.80s · total=1542.22s · wall=1601.85s · streamed=20/50 · peak=16854 MiB</div>
+            <div style="margin-top:8px;">
+              <video class="vframe right-video" preload="metadata" playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/takes_1344/base25_detailed_1344.mp4"></video>
+              <div class="err-note">Видео на V: недоступно. См. лист <a href="18_1344_base25_detailed.jpg">3×3 результата</a>.</div>
+            </div>
+            <div class="ctrl-row">
+              <button type="button" class="btn play" data-action="play-sync">▶ Играть пару синхронно</button>
+              <button type="button" class="btn" data-action="pause-sync">Пауза</button>
+              <button type="button" class="btn" data-action="rate-toggle">Скорость: 1x</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="-1">−1 кадр</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="1">+1 кадр</button>
+              <a class="btn" href="18_1344_base25_detailed.jpg" target="_blank">Лист результата 3×3</a>
+            </div>
+            <div class="verdict">Траектория ← точная, София хорошо различима в кабине всю сцену (включая спину и красную косынку в f350). Но без LoRA на 25 шагах заметно проступила гладкая 3D/CGI-стилизация: кроны сосен, скалы и крупная фигура Бендера (в f90 поднял обе руки вверх) выглядят более игрушечными, чем в base25_cubes_color и v4fl_detailed.</div>
+          </td>
+        </tr>
+        <tr class="filterable-1344" data-tags="base25 cubes_gray">
+          <td>
+            <div class="left-src-label meta-line" style="margin-top:0;margin-bottom:6px;">Исходный превиз (previz_chase_cubes_gray_362.mp4)</div>
+            <video class="vframe left-video" preload="metadata" muted playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_cubes_gray_362.mp4" data-mode="full" data-full-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/previz_chase_cubes_gray_362.mp4" data-guide-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/guide_cubes_gray_336x144_362.mp4" data-full-label="Исходный превиз (previz_chase_cubes_gray_362.mp4)" data-guide-label="1/4 гайд 336×144 (guide_cubes_gray_336x144_362.mp4)"></video>
+            <div class="err-note">Видео на V: недоступно. См. лист <a href="05_15s_cubes_gray.jpg">3×3 превиза</a>.</div>
+            <div class="ctrl-row">
+              <button type="button" class="btn" data-action="toggle-left" data-label-full="Показать 336×144 гайд" data-label-guide="Показать исходный превиз">Показать 336×144 гайд</button>
+              <a class="btn" href="05_15s_cubes_gray.jpg" target="_blank">Лист превиза 3×3</a>
+            </div>
+            <div class="verdict" style="font-size:12.5px;color:#cbd5e1;">Cubes Gray: нейтрально-серые кубы + палочка взмаха на фоне серых скал. Гайд: 336×144.</div>
+          </td>
+          <td>
+            <div><span class="badge b-warn">Остался серый куб</span> <strong>base25_cubes_gray · Без LoRA (Base 25 Ref2VA, 25 шагов)</strong></div>
+            <div class="meta-line">1344×576 · 362f · 15.27 MB (16,009,192 B) · guide_ms=797.8 · enc=2.12s · dit=1681.52s · vae=16.93s · total=1702.16s · wall=1758.36s · streamed=20/50 · peak=16858 MiB</div>
+            <div style="margin-top:8px;">
+              <video class="vframe right-video" preload="metadata" playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/takes_1344/base25_cubes_gray_1344.mp4"></video>
+              <div class="err-note">Видео на V: недоступно. См. лист <a href="19_1344_base25_cubes_gray.jpg">3×3 результата</a>.</div>
+            </div>
+            <div class="ctrl-row">
+              <button type="button" class="btn play" data-action="play-sync">▶ Играть пару синхронно</button>
+              <button type="button" class="btn" data-action="pause-sync">Пауза</button>
+              <button type="button" class="btn" data-action="rate-toggle">Скорость: 1x</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="-1">−1 кадр</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="1">+1 кадр</button>
+              <a class="btn" href="19_1344_base25_cubes_gray.jpg" target="_blank">Лист результата 3×3</a>
+            </div>
+            <div class="verdict">Чёткая ← траектория, фотореалистичный фон, деревянная рампа и ровный прыжок. Но без цветовой привязки Base 25 снова оставил серый ящик с тонкой антенной в задней части кабриолета (f0–f350) и мелкий светло-серый маркер на крыше меха — прямое доказательство пользы цветного превиза без надписей.</div>
+          </td>
+        </tr></tbody>
+    </table>
+  </section>
+
+  <section id="stage2k" class="section">
+    <h2>4. Этап 2 · <code>Open H3 Regenerate 2K</code> (<code>2688×1152</code>, <code>360f</code>) на <code>v4fl_marked</code></h2>
+    <div class="grid-2" style="margin-bottom:12px;">
+      <div class="card">
+        <strong>Нативный экспорт черновика и паритет бинарников (<code>v0.5.18</code> vs <code>v0.5.20</code>):</strong>
+        <ul style="margin:6px 0 0;padding-left:18px;">
+          <li>Латент <code>draft.safetensors</code> (<code>29.62 MB</code>, ключ <code>video</code>, форма <code>(1, 24, 107, 36, 84)</code>) экспортирован через <code>bin/h3_thermal.dll</code> (<code>v0.5.18</code>, <code>seed=24107</code>, <code>draft.mp4</code> обрезан до <code>[:360]</code> = <code>26.37 MB</code>; <code>enc=203.20s</code>, <code>dit=409.69s</code>, <code>vae=15.07s</code>, <code>total=630.01s</code>, <code>wall=743.98s</code>, <code>peak=16879 MiB</code>, <code>streamed=22/50</code>, <code>text_evictions=1</code>).</li>
+          <li>Паритет с CLI <code>tela_thermal.exe</code> (<code>v0.5.20</code>, <code>v4fl_marked_1344.mp4</code>): <code>MEAN_MAE_RGB = 35.1328</code> (<code>f0=40.69</code>, <code>f45=45.41</code>, <code>f90=35.36</code>, <code>f135=32.84</code>, <code>f180=30.07</code>, <code>f200=31.01</code>, <code>f245=41.16</code>, <code>f285=31.64</code>, <code>f359=28.01</code>) — визуально та же постановка и тайминги, расхождение вызвано разницей сборок ядра <code>0.5.18</code>/<code>0.5.20</code>.</li>
+          <li>Для стабильного запуска на Windows: стейджинг <code>--output</code> в <code>V:\Tela_Cache	mp\</code> (защита от <code>ERROR_NO_UNICODE_TRANSLATION</code>), ленивый импорт <code>torch</code>, снятие <code>TELA_VRAM_BUDGET</code>.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <strong>Практический выбор <code>--start-sigma</code> при 2K Regenerate (поверх 3D-превизных черновиков):</strong>
+        <div class="mini-grid">
+          <div class="kv-box"><strong><code>IC hf8</code> (8 шагов, <code>σ=1.0</code>):</strong><br><code>wall=4348s</code> · <code>seam=0.0670</code> · мягче свет, полностью вычищает ореолы (пальцы Бендера в <code>f45</code>), но не принимает внешний видео-гайд.</div>
+          <div class="kv-box"><strong><code>Classic</code> (5 шагов, <code>σ=0.48</code>):</strong><br><code>wall=1847s</code> (в 2.35× быстрее) · <code>seam=0.0294</code> · резче заклёпки и скалы, видео-гайд <code>336×144</code> почти не влияет (<code>MAE=3.13</code>).</div>
+          <div class="kv-box"><strong><code>σ = 0.32..0.38</code>:</strong><br>Для сверхбыстрой полировки без пересборки композиции; артефакты черновика остаются как есть.</div>
+          <div class="kv-box"><strong>Важное правило Stage 2:</strong><br>Впечённые дефекты Stage 1 (полосы кратера <code>f135–f200</code>, красный колпак на кабине <code>f245–f359</code>) не уходят ни в <code>IC hf8</code>, ни на <code>σ=0.48</code> — убирайте их на этапе превиза (<code>cubes_color</code>) до 2K.</div>
+        </div>
+      </div>
+    </div>
+    <table class="bench">
+      <thead><tr><th>Черновик 1344×576 ↔ Гайд / CLI 0.5.20</th><th>Финал Open H3 Regenerate 2K (<code>2688×1152</code>, <code>360f</code>)</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>
+            <div class="left-src-label meta-line" style="margin-top:0;margin-bottom:6px;">Нативный черновик v0.5.18 (1344×576, 360f)</div>
+            <video class="vframe left-video" preload="metadata" muted playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/regen2k/draft_v4fl_marked_0518_1344.mp4" data-mode="full" data-full-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/regen2k/draft_v4fl_marked_0518_1344.mp4" data-guide-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/guide_marked_336x144_362.mp4" data-full-label="Нативный черновик v0.5.18 (1344×576, 360f)" data-guide-label="1/4 гайд marked 336×144"></video>
+            <div class="err-note">Видео на V: недоступно.</div>
+            <div class="ctrl-row">
+              <button type="button" class="btn" data-action="toggle-left" data-label-full="Показать 336×144 гайд" data-label-guide="Показать Draft v0.5.18">Показать 336×144 гайд</button>
+              <a class="btn" href="23_regen2k_draft_0518.jpg" target="_blank">Лист Draft 3×3</a>
+            </div>
+            <div class="verdict" style="font-size:12.5px;color:#cbd5e1;">Вход: нативный черновик draft.safetensors [1, 24, 107, 36, 84] (h3_thermal.dll v0.5.18) + чистый промт prompt_regen_clean.txt (без маркеров кубов) и 4 фоторефа :1.5mp. Дополнительный видео-реф в IC hf8 архитектурно отключён.</div>
+          </td>
+          <td>
+            <div><span class="badge b-clean">Лучшая зачистка ореолов</span> <strong>ic_hf8_2d · IC hf8 Ref2VA (8 шагов, sigma=1.0, 2D-рефы)</strong></div>
+            <div class="meta-line">2688×1152 · 360f · 89.83 MB (94,196,254 B) · enc=233.64s · dit=3856.89s · vae=61.41s · total=4159.05s · wall=4348.044s · peak=20110 MiB · streamed=31/50 · guide_ms=18.2 · seam_l1=0.0670/0.0847 · MAE vs draft2x=10.7140 · GPU 49–89°C (eff_min=45%)</div>
+            <div style="margin-top:8px;">
+              <video class="vframe right-video" preload="metadata" playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/regen2k/v4fl_marked_ic_hf8_2d_2688.mp4"></video>
+              <div class="err-note">Видео на V: недоступно.</div>
+            </div>
+            <div class="ctrl-row">
+              <button type="button" class="btn play" data-action="play-sync">▶ Играть пару синхронно</button>
+              <button type="button" class="btn" data-action="pause-sync">Пауза</button>
+              <button type="button" class="btn" data-action="rate-toggle">Скорость: 1x</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="-1">−1 кадр</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="1">+1 кадр</button>
+              <a class="btn" href="20_regen2k_ic_hf8_2d.jpg" target="_blank">Лист 2K 3×3</a>
+            </div>
+            <div class="verdict">Самая чистая пластика света и поверхности в группе: полностью ушёл голубоватый ореол вокруг пальцев Бендера (f45), аккуратная надпись KÄRCHER, естественная фактура скал, балюстрады и кабриолета, ровные переходы между 4 окнами. Унаследованные от черновика жёлто-чёрные полосы по краю трамплина (f135–f200) и красный маячок на крыше кабины (f245–f359) сохранились; в f359 небольшая струя воды от пистолета.</div>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <div class="left-src-label meta-line" style="margin-top:0;margin-bottom:6px;">Нативный черновик v0.5.18 (1344×576, 360f)</div>
+            <video class="vframe left-video" preload="metadata" muted playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/regen2k/draft_v4fl_marked_0518_1344.mp4" data-mode="full" data-full-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/regen2k/draft_v4fl_marked_0518_1344.mp4" data-guide-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/takes_1344/v4fl_marked_1344.mp4" data-full-label="Нативный черновик v0.5.18 (1344×576, 360f)" data-guide-label="CLI 0.5.20: v4fl_marked_1344.mp4"></video>
+            <div class="err-note">Видео на V: недоступно.</div>
+            <div class="ctrl-row">
+              <button type="button" class="btn" data-action="toggle-left" data-label-full="Показать CLI v0.5.20" data-label-guide="Показать Draft v0.5.18">Показать CLI v0.5.20</button>
+              <a class="btn" href="23_regen2k_draft_0518.jpg" target="_blank">Лист Draft 3×3</a>
+            </div>
+            <div class="verdict" style="font-size:12.5px;color:#cbd5e1;">Вход: 3D-апскейл нативного латента draft.safetensors + 4 фоторефа (:1.5mp) + чистый промт prompt_regen_clean.txt без видео-гайда.</div>
+          </td>
+          <td>
+            <div><span class="badge b-default">★ Оптимум скорость / стыки / деталь</span> <strong>std_s048_2d · Classic 5 шагов (sigma=0.48, только 2D-рефы)</strong></div>
+            <div class="meta-line">2688×1152 · 360f · 91.90 MB (96,365,578 B) · enc=108.09s · dit=1484.53s · vae=54.04s · total=1653.08s · wall=1846.958s · peak=21161 MiB · streamed=24/50 · seam_l1=0.0294/0.0374 · MAE vs draft2x=11.2894 · GPU 47–89°C (eff_min=45%)</div>
+            <div style="margin-top:8px;">
+              <video class="vframe right-video" preload="metadata" playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/regen2k/v4fl_marked_std_s048_2d_2688.mp4"></video>
+              <div class="err-note">Видео на V: недоступно.</div>
+            </div>
+            <div class="ctrl-row">
+              <button type="button" class="btn play" data-action="play-sync">▶ Играть пару синхронно</button>
+              <button type="button" class="btn" data-action="pause-sync">Пауза</button>
+              <button type="button" class="btn" data-action="rate-toggle">Скорость: 1x</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="-1">−1 кадр</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="1">+1 кадр</button>
+              <a class="btn" href="21_regen2k_std_s048_2d.jpg" target="_blank">Лист 2K 3×3</a>
+            </div>
+            <div class="verdict">В 2.35× быстрее ic_hf8_2d и с вдвое меньшей ошибкой стыков (0.0294 против 0.0670). Микродетализация скал, трещин асфальта, дерева трамплина и заклёпок корпуса меха жёстче и контрастнее, чем в ic_hf8_2d (MAE между ними = 13.8261). На sigma=0.48 унаследованы жёлто-чёрные полосы края трамплина (f135–f200), красный колпак на кабине (f245–f359) и лёгкий циановый отлив у пальцев Бендера (f45).</div>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            <div class="left-src-label meta-line" style="margin-top:0;margin-bottom:6px;">Нативный черновик v0.5.18 (1344×576, 360f)</div>
+            <video class="vframe left-video" preload="metadata" muted playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/regen2k/draft_v4fl_marked_0518_1344.mp4" data-mode="full" data-full-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/regen2k/draft_v4fl_marked_0518_1344.mp4" data-guide-src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/previz/guide_marked_336x144_362.mp4" data-full-label="Нативный черновик v0.5.18 (1344×576, 360f)" data-guide-label="1/4 гайд marked 336×144"></video>
+            <div class="err-note">Видео на V: недоступно.</div>
+            <div class="ctrl-row">
+              <button type="button" class="btn" data-action="toggle-left" data-label-full="Показать 336×144 гайд" data-label-guide="Показать Draft v0.5.18">Показать 336×144 гайд</button>
+              <a class="btn" href="23_regen2k_draft_0518.jpg" target="_blank">Лист Draft 3×3</a>
+            </div>
+            <div class="verdict" style="font-size:12.5px;color:#cbd5e1;">Тот же 2K-канвас из draft.safetensors + 4 фоторефа :1.5mp + видео-гайд guide_marked_336x144_362.mp4 (:0.046142578125mp) и полный промт разметки prompt_direct_marked_color.txt.</div>
+          </td>
+          <td>
+            <div><span class="badge b-info">MAE vs std_s048_2d = 3.1331</span> <strong>std_s048_vid · Classic 5 шагов (sigma=0.48 + Ref-VAE 336×144)</strong></div>
+            <div class="meta-line">2688×1152 · 360f · 90.16 MB (94,538,855 B) · enc=82.06s · dit=1532.72s · vae=59.42s · total=1679.88s · wall=1802.243s · peak=21292 MiB · streamed=24/50 · guide_ms=1612.4 · seam_l1=0.0296/0.0381 · MAE vs draft2x=11.2871 · GPU 52–89°C</div>
+            <div style="margin-top:8px;">
+              <video class="vframe right-video" preload="metadata" playsinline controls src="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/regen2k/v4fl_marked_std_s048_vid_2688.mp4"></video>
+              <div class="err-note">Видео на V: недоступно.</div>
+            </div>
+            <div class="ctrl-row">
+              <button type="button" class="btn play" data-action="play-sync">▶ Играть пару синхронно</button>
+              <button type="button" class="btn" data-action="pause-sync">Пауза</button>
+              <button type="button" class="btn" data-action="rate-toggle">Скорость: 1x</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="-1">−1 кадр</button>
+              <button type="button" class="btn" data-action="step-frame" data-delta="1">+1 кадр</button>
+              <a class="btn" href="22_regen2k_std_s048_vid.jpg" target="_blank">Лист 2K 3×3</a>
+            </div>
+            <div class="verdict">Визуально и структурно практически совпадает с std_s048_2d (MAE=3.1331 — лишь локальный сдвиг микрозерна), без регрессии в маркерные цвета кубов. На sigma=0.48 дополнительный 1/4 видео-гайд не нужен: структуру жёстко задаёт canvas.safetensors.</div>
+          </td>
+        </tr></tbody>
+    </table>
+    <div class="card" style="margin-top:10px;">
+      <h3>Кропы 1:1 <code>v4fl_marked</code> (<code>Draft 2×</code> vs <code>IC hf8</code> vs <code>Std s0.48 2D</code> vs <code>Std s0.48 + Vid</code>)</h3>
+      <img src="24_regen2k_crops_1to1.jpg" alt="Кропы 1:1 Regenerate 2K">
+      <div class="meta-line">Примечание по честности проверки: на кропе <code>f0</code> окно <code>crop=480:360:1710:50</code> заканчивается на <code>x=2190</code>, слегка обрезая лицо Софии справа в кадре; лицо в <code>f0</code> в 2K остаётся стилизованным, поскольку сам мех и пилот занимают малую площадь (высота головы ~60–75 px в 2K и ~30–35 px в 1344×576).</div>
+    </div>
+  </section>
+
+  <section id="prompting" class="section">
+    <h2>5. Система промптинга и гигиена референсов (почему не восстановилось лицо Софии)</h2>
+    <div class="swatch-grid">
+      <div class="swatch"><div class="chip" style="background:#22C55E;">P1</div><strong>#22C55E (мех)</strong><br>Куб <code>&lt;Subject 1&gt;</code></div>
+      <div class="swatch"><div class="chip" style="background:#EF4444;">P2</div><strong>#EF4444 (София)</strong><br>Куб <code>&lt;Subject 2&gt;</code></div>
+      <div class="swatch"><div class="chip" style="background:#2563EB;">P3</div><strong>#2563EB (Бендер)</strong><br>Куб + рука <code>#3B82F6</code></div>
+      <div class="swatch"><div class="chip" style="background:#C026D3;">CAR</div><strong>#C026D3 (авто)</strong><br>Куб кабриолета</div>
+      <div class="swatch"><div class="chip" style="background:#F97316;">&gt;&gt;&gt; RAMP</div><strong>#F97316 (помост)</strong><br>Оранжевый в <code>marked</code>; серый в <code>cubes_color</code></div>
+      <div class="swatch"><div class="chip hazard">GAP</div><strong>#FACC15 / #111</strong><br>Полосы в <code>marked</code>; без полос в <code>cubes_color</code></div>
+    </div>
+
+    <div class="grid-2" style="margin-top:10px;">
+      <div class="card warn">
+        <h3>Аудит <code>ref_02_sofia_portrait.png</code> — почему лицо Софии не восстановилось</h3>
+        <div style="display:grid;grid-template-columns:180px 1fr;gap:12px;align-items:start;">
+          <img src="25_ref02_sofia_face_crop.png" alt="Кроп лица из ref_02_sofia_portrait.png" style="margin:0;">
+          <div>
+            <p style="margin:0 0 6px;">Точный разбор причины по фактическому входному файлу <code>inputs/ref_02_sofia_portrait.png</code> (<code>736×2048</code>, соотношение <code>1:2.78</code>, идентичен <code>03_sofia_face.png</code> во всех 9 прогонах 1344 и всех 3 прогонах 2K):</p>
+            <ul style="margin:0;padding-left:18px;">
+              <li><strong>Не фотопортрет, а стилизованный плакат:</strong> <code>ref_02</code> — узкая ростовая пин-ап иллюстрация с чужим текстом <code>SEI / E KIT</code> в левом верхнем углу, жемчужными клипсами-шариками (хотя промт требовал золотые кольца <em>gold hoop earrings</em>) и голыми руками (промт просил перчатки <em>tan leather gloves</em>).</li>
+              <li><strong>Потеря разрешения при <code>1:2.78</code>:</strong> при <code>:0.25mp</code> вся вертикальная полоса сжимается примерно до <code>~320×864</code>, и лицо занимает лишь малую долю верхней четверти кадра.</li>
+              <li><strong>Малый размер головы в сцене общего плана:</strong> на <code>1344×576</code> высота головы пилота в кабине меха составляет ~30–35 px (всего ~2 ячейки латента Video VAE при шаге <code>16×</code>!), на <code>2688×1152</code> — ~60–75 px; <code>&lt;Video 1&gt;</code> не передаёт лицо, поэтому для схожести нужен квадратный/крупный фотопортрет уровня <code>03_sofia.png</code> (<code>448×517</code>) без текста и средний план, либо отдельный шот.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="card ok">
+        <h3>Обязательные правила 6-секционных промптов v2.0 (для всех 4 режимов и 2K)</h3>
+        <ul style="margin:4px 0 0;padding-left:18px;">
+          <li><strong>Анти-коллаж для <code>f0</code>:</strong> обязательно добавляйте строку <code>Frame 1 is a full-bleed continuous live-action cinema frame from the first instant (no reference collage, no split-screen, no picture-in-picture inset, no multi-view turnaround sheet)</code> и не ставьте 3-видовой лист turnaround на <code>&lt;Picture 1&gt;</code>, если на старте вылезает врезка.</li>
+          <li><strong>Явное направление по экрану:</strong> дублируйте <code>strictly right-to-left (from screen right toward screen left)</code> или <code>left-to-right</code> и пофазное положение до и после облёта <code>192°</code>.</li>
+          <li><strong>Для <code>marked</code> vs <code>cubes_color</code>:</strong> в <code>marked</code> отрицайте все 6 цветов + буквы <code>P1/P2/P3/CAR/RAMP</code> и полосы <code>GAP</code>; в <code>cubes_color</code> описывайте только 4 цвета актёров + палочку взмаха, а рампу и кратер указывайте нейтрально-серыми.</li>
+          <li><strong>Для Stage 2 <code>Open H3 Regenerate 2K</code>:</strong> для <code>IC hf8</code> и <code>Std σ=0.48</code> 2D-only используйте <strong>очищенный промт</strong> без блока <code>&lt;Video 1&gt;</code> и без слов про цветные кубы, чтобы <code>Qwen3-VL</code> не возвращал маркеры.</li>
+        </ul>
+      </div>
+    </div>
+
+    <details>
+      <summary>Показать рабочий промпт для режима по умолчанию marked (prompt_direct_marked_color.txt)</summary>
+      <pre class="prompt-pre">subject_definitions:
+&lt;Subject 1&gt; is the 3.5-meter weathered industrial olive-drab walking crane mech from &lt;Picture 1&gt;, preserving its rounded riveted steel hull, bold horizontal yellow stripe with crisp black KÄRCHER stencil and large white K on the chest, slender open curved tubular steel roll cage (replacing the male operator with &lt;Subject 2&gt;), overhead articulated crane boom with dangling iron hook, thick black hydraulic hoses, spinning circular steel saw on its left arm, stowed steel lance on its right arm, and heavy articulated hydraulic legs with wide steel feet.
+&lt;Subject 2&gt; is Sofia from &lt;Picture 2&gt;, the real adult Italian woman with dark voluminous curls, red white-polka-dot headscarf, gold hoop earrings, arched brows, winged eyeliner, bright red lipstick, ivory fitted short-sleeve knit blouse, high-waisted red trousers, and tan leather gloves, piloting upright inside &lt;Subject 1&gt;&#x27;s open cockpit.
+&lt;Subject 3&gt; is the single articulated silver robot Bender from &lt;Picture 3&gt;, keeping his cylindrical metallic head and torso, projecting rectangular visor with twin round eyes, clenched teeth, white sailor cap, matte charcoal scarf, and jointed silver arms, driving a sleek curved glossy ivory 1960s Italian open-top convertible (curved chrome bumper, contoured sculpted fenders, wire-spoke wheels, open windshield frame).
+&lt;Subject 4&gt; is the sun-drenched Italian Riviera winding mountain-coastal road from &lt;Picture 4&gt;, expanding along steep undulating seaside cliffs with pale limestone balustrade parapet on the sea drop-off, weathered terracotta-and-pastel hilltop villas, dark cypresses and Italian umbrella pines, rocky inland cliff faces, and the deep turquoise cove far below.
+&lt;Video 1&gt; is a synthetic spatial tracking map ONLY, specifying camera orbit, screen direction, object positions, and jump timing. Its flat synthetic colors are spatial object IDs only, not target materials:
+- Large green rear block stenciled &quot;P1&quot; marks ONLY the 3D position and jumping path of &lt;Subject 1&gt; (the olive-drab crane mech).
+- Small red cube atop the green block stenciled &quot;P2&quot; marks ONLY the cockpit position of &lt;Subject 2&gt; (Sofia).
+- Front lower magenta box stenciled &quot;CAR&quot; marks ONLY the position and arc of the glossy ivory 1960s convertible.
+- Small blue cube atop the magenta box stenciled &quot;P3&quot; (with thin blue rising bar around 1.8-2.4 seconds) marks ONLY the position and wave beat of &lt;Subject 3&gt; (Bender).
+- Orange inclined wedge stenciled &quot;RAMP&quot; with left-pointing chevrons marks ONLY the location and right-to-left launch direction of a weathered wooden plank-and-steel jump ramp.
+- Yellow-and-black hazard-striped rim framing the dark pit marks ONLY the jagged fractured asphalt lips of a soot-charred explosion crater chasm.
+- Monochrome gray cliffs, trees, villas, balustrade, and road mark ONLY the terrain layout of &lt;Subject 4&gt;.
+Frame 1 is a full-bleed continuous live-action cinema frame from the first instant (no reference collage, no split-screen, no picture-in-picture inset, no multi-view turnaround sheet). All real-world colors, curved bodywork, human/robot anatomy, textures, and sunlit scenery come strictly from &lt;Picture 1&gt;, &lt;Picture 2&gt;, &lt;Picture 3&gt;, &lt;Picture 4&gt;, and the written scene.
+
+summary:
+[reference generation] A 15-second photorealistic 35 mm anamorphic live-action high-speed chase down the undulating winding coastal mountain road &lt;Subject 4&gt;, converting the spatial map, object placement, jump timing, and continuous 192-degree camera orbit of &lt;Video 1&gt; into authentic cinema built strictly from &lt;Picture 1..4&gt;.
+
+retention_analysis:
+&lt;Subject 1&gt; (tracked at P1 throughout [Shot 1]): fully_preserved - render the authentic weathered olive-drab crane mech with rounded riveted hull, yellow KÄRCHER chest stripe, bold white K, slender open roll cage, overhead crane boom with hook, circular saw, stowed lance, and articulated hydraulic legs directly from &lt;Picture 1&gt;.
+&lt;Subject 2&gt; (tracked at P2 throughout [Shot 1]): fully_preserved - retain &lt;Picture 2&gt;&#x27;s exact face, curls, red white-polka-dot headscarf, gold hoop earrings, winged eyeliner, red lipstick, ivory knit blouse, and tan driving gloves piloting inside &lt;Subject 1&gt;.
+&lt;Subject 3&gt; (tracked at P3) and convertible (tracked at CAR): fully_preserved - single articulated silver robot from &lt;Picture 3&gt; in white sailor cap and matte charcoal scarf driving and waving from the curved glossy ivory 1960s convertible.
+&lt;Subject 4&gt; (coastal highway, timber ramp at RAMP, blast crater): partially_preserved - expand the sunlit Italian Riviera coastal highway, limestone balustrade, cypresses, umbrella pines, hilltop villas, and turquoise cove from &lt;Picture 4&gt; into mountain cliffs broken mid-course by a jagged soot-blackened concrete blast crater bridged by a splintered timber-and-steel ramp.
+&lt;Video 1&gt; (spatial tracking map and choreography): weak_reference - transfer exact camera orbit, screen direction, spatial placement, wave timing, and jump arcs from &lt;Video 1&gt;; completely discard all flat ID marker colors (green, red, blue, magenta, orange, yellow-black stripes), dark box outlines, chevron arrows, stenciled labels (&quot;P1&quot;, &quot;P2&quot;, &quot;P3&quot;, &quot;CAR&quot;, &quot;RAMP&quot;), and blocky CG shading.
+
+detailed_description:
+Shot on photorealistic 35 mm anamorphic live-action cinema film in crisp late-afternoon Mediterranean sunlight, with sharp weathered painted steel, gleaming chrome, ivory automotive lacquer, warm timber planks, dusty tarmac, real suspension travel, gravel spray, and natural coastal haze.
+[Shot 1] One continuous unbroken tracking and orbiting live-action cinema take racing down the sunlit undulating Riviera mountain highway &lt;Subject 4&gt;. The opening frame is already full-bleed motion on the highway—never a reference collage, split-screen, or turnaround sheet. From the very first frame, zero synthetic tracking boxes, flat fill colors, outlines, chevrons, or letters remain anywhere in the image.
+From 0.0 to 3.5 seconds, the chase tears strictly right-to-left (moving from screen right toward screen left) down the winding coastal road: on screen left with its nose pointed toward screen left, the sleek ivory 1960s convertible speeds ahead with &lt;Subject 3&gt; at the wheel, who around 1.8-2.4 seconds glances back right and raises one jointed silver arm cleanly upward in a brisk playful wave/taunt; right behind on screen right, &lt;Subject 1&gt; piloted upright inside its open roll cage by &lt;Subject 2&gt; charges hard toward screen left on pounding hydraulic legs that kick up puffs of road grit while its spinning circular saw glints in the sun.
+From 3.5 to 6.8 seconds, the camera rises smoothly and orbits toward an elevated side-three-quarter vantage over the curving cliff road, bringing the inclined wooden plank-and-steel jump ramp into view on screen left at the edge of a massive jagged explosion crater severing the highway, as the ivory convertible approaches from screen right driving toward screen left onto the ramp.
+From 6.8 to 9.5 seconds, with the open abyss centered and the weathered timber ramp anchored on screen right, the convertible accelerates hard up the ramp and launches cleanly around 7.1 seconds, soaring nose-up right-to-left across the chasm (reaching peak mid-air apex around 7.9 seconds while flying horizontally toward screen left above the sunlit sea cove) before slamming onto the far tarmac on screen left around 8.9 seconds with compressed coil springs and a dramatic burst of ochre dust as it accelerates onward toward screen left.
+From 9.5 to 12.6 seconds, right behind in relentless pursuit, &lt;Subject 1&gt; sprints onto the creaking wooden ramp on screen right, gathers power, and launches right-to-left around 10.3 seconds into a huge bipedal leap across the chasm—articulated steel legs tucked mid-air around peak apex at 11.0 seconds while its crane boom, iron hook, circular saw arm, and &lt;Subject 2&gt; braced inside the open roll cage hold balance against the coastal mountains—before crashing down in a heavy shock-absorbing crouch onto the far road around 12.0 seconds amid sparks and flying pebbles as the camera swings behind the mech and the convertible continues along the far road on screen left.
+From 12.6 to 15.08 seconds, the camera completes its continuous 192-degree orbit behind &lt;Subject 1&gt;, which is now framed on screen left in rear three-quarter view as it surges upright back into pounding pursuit strides chasing the receding ivory convertible curving away ahead toward screen right along the climbing mountain highway.
+
+overall_soundscape:
+Roaring vintage 1960s Italian convertible engine revving over undulating tarmac, loud wooden plank rattle under ramp takeoff, open wind rush over the chasm, screeching tire suspension slam and gravel spray on landing, followed by whining hydraulic rams and heavy metallic footfalls as the crane mech leaps and impacts asphalt, plus coastal breeze and distant sea waves. No speech.
+
+non_diegetic_music:
+N/A</pre>
+    </details>
+    <details>
+      <summary>Показать рабочий промпт для чистого цветного варианта cubes_color (prompt_direct_cubes_color.txt)</summary>
+      <pre class="prompt-pre">subject_definitions:
+&lt;Subject 1&gt; is the 3.5-meter weathered industrial olive-drab walking crane mech from &lt;Picture 1&gt;, preserving its rounded riveted steel hull, bold horizontal yellow stripe with crisp black KÄRCHER stencil and large white K on the chest, slender open curved tubular steel roll cage (replacing the male operator with &lt;Subject 2&gt;), overhead articulated crane boom with dangling iron hook, thick black hydraulic hoses, spinning circular steel saw on its left arm, stowed steel lance on its right arm, and heavy articulated hydraulic legs with wide steel feet.
+&lt;Subject 2&gt; is Sofia from &lt;Picture 2&gt;, the real adult Italian woman with dark voluminous curls, red white-polka-dot headscarf, gold hoop earrings, arched brows, winged eyeliner, bright red lipstick, ivory fitted short-sleeve knit blouse, high-waisted red trousers, and tan leather gloves, piloting upright inside &lt;Subject 1&gt;&#x27;s open cockpit.
+&lt;Subject 3&gt; is the single articulated silver robot Bender from &lt;Picture 3&gt;, keeping his cylindrical metallic head and torso, projecting rectangular visor with twin round eyes, clenched teeth, white sailor cap, matte charcoal scarf, and jointed silver arms, driving a sleek curved glossy ivory 1960s Italian open-top convertible (curved chrome bumper, contoured sculpted fenders, wire-spoke wheels, open windshield frame).
+&lt;Subject 4&gt; is the sun-drenched Italian Riviera winding mountain-coastal road from &lt;Picture 4&gt;, expanding along steep undulating seaside cliffs with pale limestone balustrade parapet on the sea drop-off, weathered terracotta-and-pastel hilltop villas, dark cypresses and Italian umbrella pines, rocky inland cliff faces, and the deep turquoise cove far below.
+&lt;Video 1&gt; is a clean synthetic bounding-box spatial guide specifying camera orbit, screen direction, object positions, and jump timing. Its flat synthetic colors are spatial object IDs only, not target materials:
+- Large solid green rear block represents &lt;Subject 1&gt; (the olive-drab KÄRCHER crane mech).
+- Small solid red cube atop the rear block represents &lt;Subject 2&gt; (Sofia in the open cockpit).
+- Front lower elongated solid magenta box represents the sleek curved glossy ivory 1960s convertible.
+- Small solid blue cube atop the front box (with thin angled blue rising bar around 1.8-2.4 seconds) represents &lt;Subject 3&gt; (Bender and his wave beat).
+- Neutral gray planked inclined wedge ramp on the crater lip represents a weathered wooden plank-and-steel jump ramp.
+- Dark jagged chasm and monochrome gray cliffs, road, balustrade, trees, and villas represent the soot-charred explosion crater and &lt;Subject 4&gt;.
+Frame 1 is a full-bleed continuous live-action cinema frame from the first instant (no reference collage, no split-screen, no picture-in-picture inset, no multi-view turnaround sheet). All real-world colors, curved bodywork, human/robot anatomy, textures, and sunlit Mediterranean scenery come strictly from &lt;Picture 1&gt;, &lt;Picture 2&gt;, &lt;Picture 3&gt;, &lt;Picture 4&gt;, and the written scene.
+
+summary:
+[reference generation] A 15-second photorealistic 35 mm anamorphic live-action high-speed chase down the undulating winding coastal mountain road &lt;Subject 4&gt;, converting the spatial block trajectories, jump timing, and continuous 192-degree camera orbit of &lt;Video 1&gt; into authentic cinema built strictly from &lt;Picture 1..4&gt;.
+
+retention_analysis:
+&lt;Subject 1&gt; (appears throughout [Shot 1]): fully_preserved - build the complete weathered olive-drab crane mech with rounded riveted hull, yellow KÄRCHER chest stripe, bold white K, slender open roll cage, crane boom with hook, circular saw, stowed lance, and articulated hydraulic legs directly from &lt;Picture 1&gt;.
+&lt;Subject 2&gt; (appears throughout [Shot 1]): fully_preserved - retain &lt;Picture 2&gt;&#x27;s exact face, curls, red white-polka-dot headscarf, gold hoop earrings, winged eyeliner, red lipstick, ivory knit blouse, and tan driving gloves piloting inside &lt;Subject 1&gt;.
+&lt;Subject 3&gt; (appears throughout [Shot 1]): fully_preserved - single articulated silver robot from &lt;Picture 3&gt; in white sailor cap and matte charcoal scarf driving and waving from the curved glossy ivory 1960s convertible.
+&lt;Subject 4&gt; (appears throughout [Shot 1]): partially_preserved - expand the sunlit Italian Riviera coastal highway, limestone balustrade, cypresses, umbrella pines, hilltop villas, and turquoise cove from &lt;Picture 4&gt; along mountain cliffs broken mid-course by a jagged soot-charred blast crater and wooden-and-steel jump ramp.
+&lt;Video 1&gt; (camera orbit, screen direction, and spatial block guide): weak_reference - transfer exact camera orbit, screen-left/screen-right placement, travel direction, jump launch/landing timing, and wave beat from &lt;Video 1&gt;; completely discard all flat ID marker colors (green, red, blue, magenta), rectangular box corners, and blocky CG shading.
+
+detailed_description:
+Shot on photorealistic 35 mm anamorphic live-action cinema film in crisp late-afternoon Mediterranean sunlight, with sharp weathered painted steel, gleaming chrome, ivory automotive lacquer, warm timber planks, dusty tarmac, real suspension travel, gravel spray, and natural coastal haze.
+[Shot 1] One continuous unbroken tracking and orbiting live-action cinema take racing down the sunlit undulating Riviera mountain highway &lt;Subject 4&gt;. The opening frame is already full-bleed motion on the highway—never a reference collage, split-screen, or turnaround sheet. From the very first frame, every boxy proxy volume in &lt;Video 1&gt; is replaced cleanly by authentic live-action photography matching &lt;Picture 1..4&gt;.
+From 0.0 to 3.5 seconds, the chase tears strictly right-to-left (moving from screen right toward screen left) down the winding coastal road: on screen left with its nose pointed toward screen left, the sleek ivory 1960s convertible speeds ahead with &lt;Subject 3&gt; at the wheel, who around 1.8-2.4 seconds glances back right and raises one jointed silver arm cleanly upward in a brisk playful wave/taunt; right behind on screen right, &lt;Subject 1&gt; piloted upright inside its open roll cage by &lt;Subject 2&gt; charges hard toward screen left on pounding hydraulic legs that kick up puffs of road grit while its spinning circular saw glints in the sun.
+From 3.5 to 6.8 seconds, the camera rises smoothly and orbits toward an elevated side-three-quarter vantage over the curving cliff road, bringing the inclined wooden plank-and-steel jump ramp into view on screen left at the edge of a massive jagged explosion crater severing the highway, as the ivory convertible approaches from screen right driving toward screen left onto the ramp.
+From 6.8 to 9.5 seconds, with the open abyss centered and the weathered timber ramp anchored on screen right, the convertible accelerates hard up the ramp and launches cleanly around 7.1 seconds, soaring nose-up right-to-left across the chasm (reaching peak mid-air apex around 7.9 seconds while flying horizontally toward screen left above the sunlit sea cove) before slamming onto the far tarmac on screen left around 8.9 seconds with compressed coil springs and a dramatic burst of ochre dust as it accelerates onward toward screen left.
+From 9.5 to 12.6 seconds, right behind in relentless pursuit, &lt;Subject 1&gt; sprints onto the creaking wooden ramp on screen right, gathers power, and launches right-to-left around 10.3 seconds into a huge bipedal leap across the chasm—articulated steel legs tucked mid-air around peak apex at 11.0 seconds while its crane boom, iron hook, circular saw arm, and &lt;Subject 2&gt; braced inside the open roll cage hold balance against the coastal mountains—before crashing down in a heavy shock-absorbing crouch onto the far road around 12.0 seconds amid sparks and flying pebbles as the camera swings behind the mech and the convertible continues along the far road on screen left.
+From 12.6 to 15.08 seconds, the camera completes its continuous 192-degree orbit behind &lt;Subject 1&gt;, which is now framed on screen left in rear three-quarter view as it surges upright back into pounding pursuit strides chasing the receding ivory convertible curving away ahead toward screen right along the climbing mountain highway.
+
+overall_soundscape:
+Roaring vintage 1960s Italian convertible engine revving over undulating asphalt, loud wooden plank clatter under ramp launch, open wind rush across the chasm, tire suspension slam and gravel spray on landing, followed by whining hydraulic actuators and booming metallic footfalls as the crane mech leaps and crashes down, plus coastal wind and distant waves. No speech.
+
+non_diegetic_music:
+N/A</pre>
+    </details>
+    <details>
+      <summary>Показать очищенный промпт Stage 2 Open H3 Regenerate 2K (prompt_regen_clean.txt)</summary>
+      <pre class="prompt-pre">subject_definitions:
+&lt;Subject 1&gt; is the 3.5-meter weathered industrial olive-drab walking crane mech from &lt;Picture 1&gt;, preserving its rounded riveted steel hull, bold horizontal yellow stripe with crisp black KÄRCHER stencil and large white K on the chest, slender open curved tubular steel roll cage (replacing the male operator with &lt;Subject 2&gt;), overhead articulated crane boom with dangling iron hook, thick black hydraulic hoses, spinning circular steel saw on its left arm, stowed steel lance on its right arm, and heavy articulated hydraulic legs with wide steel feet.
+&lt;Subject 2&gt; is Sofia from &lt;Picture 2&gt;, the real adult Italian woman with dark voluminous curls, red white-polka-dot headscarf, gold hoop earrings, arched brows, winged eyeliner, bright red lipstick, ivory fitted short-sleeve knit blouse, high-waisted red trousers, and tan leather gloves, piloting upright inside &lt;Subject 1&gt;&#x27;s open cockpit.
+&lt;Subject 3&gt; is the single articulated silver robot Bender from &lt;Picture 3&gt;, keeping his cylindrical metallic head and torso, projecting rectangular visor with twin round eyes, clenched teeth, white sailor cap, matte charcoal scarf, and jointed silver arms, driving a sleek curved glossy ivory 1960s Italian open-top convertible (curved chrome bumper, contoured sculpted fenders, wire-spoke wheels, open windshield frame).
+&lt;Subject 4&gt; is the sun-drenched Italian Riviera winding mountain-coastal road from &lt;Picture 4&gt;, expanding along steep undulating seaside cliffs with pale limestone balustrade parapet on the sea drop-off, weathered terracotta-and-pastel hilltop villas, dark cypresses and Italian umbrella pines, rocky inland cliff faces, and the deep turquoise cove far below.
+Frame 1 is a full-bleed continuous live-action cinema frame from the first instant (no reference collage, no split-screen, no picture-in-picture inset, no multi-view turnaround sheet). All real-world colors, curved bodywork, human/robot anatomy, textures, and sunlit scenery come strictly from &lt;Picture 1&gt;, &lt;Picture 2&gt;, &lt;Picture 3&gt;, &lt;Picture 4&gt;, and the written scene, depicting a realistic weathered timber-and-steel jump ramp and a raw soot-charred fractured rock and asphalt blast crater cleanly integrated into the coastal highway.
+
+summary:
+A 15-second photorealistic 35 mm anamorphic live-action high-speed chase down the undulating winding coastal mountain road &lt;Subject 4&gt;, preserving exact continuous motion, 192-degree camera orbit, object placement, and jump timing with authentic cinema materials built from &lt;Picture 1..4&gt;.
+
+retention_analysis:
+&lt;Subject 1&gt; (olive-drab crane mech): fully_preserved - render the authentic weathered olive-drab crane mech with rounded riveted hull, yellow KÄRCHER chest stripe, bold white K, slender open roll cage, overhead crane boom with hook, circular saw, stowed lance, and articulated hydraulic legs directly from &lt;Picture 1&gt;.
+&lt;Subject 2&gt; (Sofia piloting inside the crane mech cockpit): fully_preserved - retain &lt;Picture 2&gt;&#x27;s exact face, curls, red white-polka-dot headscarf, gold hoop earrings, winged eyeliner, red lipstick, ivory knit blouse, and tan driving gloves piloting inside &lt;Subject 1&gt;.
+&lt;Subject 3&gt; (Bender) and the glossy ivory 1960s convertible: fully_preserved - single articulated silver robot from &lt;Picture 3&gt; in white sailor cap and matte charcoal scarf driving and waving from the curved glossy ivory 1960s convertible.
+&lt;Subject 4&gt; (coastal highway, weathered timber-and-steel ramp, soot-charred blast crater): partially_preserved - expand the sunlit Italian Riviera coastal highway, limestone balustrade, cypresses, umbrella pines, hilltop villas, and turquoise cove from &lt;Picture 4&gt; into mountain cliffs broken mid-course by a raw soot-charred fractured rock and jagged asphalt blast crater bridged by a natural weathered timber plank-and-steel jump ramp.
+
+detailed_description:
+Shot on photorealistic 35 mm anamorphic live-action cinema film in crisp late-afternoon Mediterranean sunlight, with sharp weathered painted steel, gleaming chrome, ivory automotive lacquer, warm natural timber planks, dusty tarmac, soot-charred fractured stone, real suspension travel, gravel spray, and natural coastal haze.
+[Shot 1] One continuous unbroken tracking and orbiting live-action cinema take racing down the sunlit undulating Riviera mountain highway &lt;Subject 4&gt;. The opening frame is already full-bleed motion on the highway—never a reference collage, split-screen, or turnaround sheet.
+From 0.0 to 3.5 seconds, the chase tears strictly right-to-left (moving from screen right toward screen left) down the winding coastal road: on screen left with its nose pointed toward screen left, the sleek ivory 1960s convertible speeds ahead with &lt;Subject 3&gt; at the wheel, who around 1.8-2.4 seconds glances back right and raises one jointed silver arm cleanly upward in a brisk playful wave/taunt; right behind on screen right, &lt;Subject 1&gt; piloted upright inside its open roll cage by &lt;Subject 2&gt; charges hard toward screen left on pounding hydraulic legs that kick up puffs of road grit while its spinning circular saw glints in the sun.
+From 3.5 to 6.8 seconds, the camera rises smoothly and orbits toward an elevated side-three-quarter vantage over the curving cliff road, bringing the natural weathered timber plank-and-steel jump ramp into view on screen left at the rim of a massive raw soot-charred fractured rock blast crater severing the highway, as the ivory convertible approaches from screen right driving toward screen left onto the ramp.
+From 6.8 to 9.5 seconds, with the open abyss centered and the weathered timber ramp anchored on screen right, the convertible accelerates hard up the ramp and launches cleanly around 7.1 seconds, soaring nose-up right-to-left across the chasm (reaching peak mid-air apex around 7.9 seconds while flying horizontally toward screen left above the sunlit sea cove) before slamming onto the far tarmac on screen left around 8.9 seconds with compressed coil springs and a dramatic burst of ochre dust as it accelerates onward toward screen left.
+From 9.5 to 12.6 seconds, right behind in relentless pursuit, &lt;Subject 1&gt; sprints onto the creaking wooden ramp on screen right, gathers power, and launches right-to-left around 10.3 seconds into a huge bipedal leap across the chasm—articulated steel legs tucked mid-air around peak apex at 11.0 seconds while its crane boom, iron hook, circular saw arm, and &lt;Subject 2&gt; braced inside the open roll cage hold balance against the coastal mountains—before crashing down in a heavy shock-absorbing crouch onto the far road around 12.0 seconds amid sparks and flying pebbles as the camera swings behind the mech and the convertible continues along the far road on screen left.
+From 12.6 to 15.0 seconds, the camera completes its continuous 192-degree orbit behind &lt;Subject 1&gt;, which is now framed on screen left in rear three-quarter view as it surges upright back into pounding pursuit strides chasing the receding ivory convertible curving away ahead toward screen right along the climbing mountain highway.
+
+overall_soundscape:
+Roaring vintage 1960s Italian convertible engine revving over undulating tarmac, loud wooden plank rattle under ramp takeoff, open wind rush over the chasm, screeching tire suspension slam and gravel spray on landing, followed by whining hydraulic rams and heavy metallic footfalls as the crane mech leaps and impacts asphalt, plus coastal breeze and distant sea waves. No speech.
+
+non_diegetic_music:
+N/A</pre>
+    </details>
+  </section>
+
+  <section id="matrix" class="section">
+    <h2>6. Матрица выбора конфигураций и шаблонов Tela Flow (все варианты открыты)</h2>
+    <p>Базовый превиз-шаблон в Tela Flow — <strong><code>tela_previz_v4fl_marked</code></strong> (общие дефолты Open H3 <code>#10</code> для обычных генераций без превиза, <code>CodecOPSD OFF</code> и политика <code>Spark OFF</code> на черновиках сохранены без изменений).</p>
+    <div class="grid-3">
+      <div class="card ok">
+        <div><span class="badge b-default">По умолчанию для превиза</span></div>
+        <h3><code>tela_previz_v4fl_marked</code></h3>
+        <div class="meta-line"><code>1/4</code> Ref-VAE (<code>336×144</code> <code>:0.046142578125mp</code>) + <code>FL2VA INT8</code> + <code>Turbo v4</code> (<code>:1:fold</code> + <code>:1:branch</code>, 6 шагов), рефы <code>:0.25mp</code>, без ControlNet. Лучший баланс скорости (~9.7 мин на 15с <code>1344×576</code>) и точного удержания ролей/траекторий. Подходит ко всем 4 превизам (<code>marked</code>, <code>cubes_color</code>, <code>cubes_gray</code>, <code>detailed</code>).</div>
+      </div>
+      <div class="card">
+        <div><span class="badge b-clean">Выбор без LoRA / Ref2VA</span></div>
+        <h3><code>tela_previz_v4ref_direct</code> / <code>tela_previz_base25_direct</code></h3>
+        <div class="meta-line"><code>base25_direct</code> (25 шагов без LoRA) в паре с <code>cubes_color</code> дал самую чистую картинку без полос кратера и лишних знаков, но ~3× медленнее (<code>26–33 мин</code> на 15с). <code>v4ref_direct</code> — альтернатива на Ref2VA + Turbo v4 (6 шагов).</div>
+      </div>
+      <div class="card">
+        <div><span class="badge b-info">Классика :prompt + Depth A–D</span></div>
+        <h3><code>tela_blocking_controlnet_prompt</code> (B) и <code>preset_a/c/d</code></h3>
+        <div class="meta-line">Режим с кнопкой <code>T (:prompt)</code> на видео-превизе и картой глубины <code>ControlNet Union 2.0 INT8</code> (2–4 из 8 шагов в зоне B–C). Полезен, когда нужно жёстко держать 3D-перспективу по Depth без подачи RGB-кадров в Ref-VAE.</div>
+      </div>
+    </div>
+  </section>
+</div>
+<script>
+(function () {
+  function syncToggleLabel(btn, showingGuide) {
+    const labelA = btn.dataset.labelFull || "Показать 1/4 гайд";
+    const labelB = btn.dataset.labelGuide || "Показать исходный превиз";
+    btn.textContent = showingGuide ? labelB : labelA;
+    btn.classList.toggle("active", showingGuide);
+  }
+
+  document.addEventListener("click", async function (ev) {
+    const btn = ev.target.closest("button[data-action]");
+    if (!btn) return;
+    const tr = btn.closest("tr");
+    if (!tr) return;
+    const lv = tr.querySelector("video.left-video");
+    const rv = tr.querySelector("video.right-video");
+    const action = btn.dataset.action;
+
+    if (action === "toggle-left") {
+      if (!lv) return;
+      const guideSrc = lv.dataset.guideSrc;
+      const fullSrc = lv.dataset.fullSrc;
+      if (!guideSrc || !fullSrc) return;
+      const t = lv.currentTime || 0;
+      const wasPlaying = !lv.paused;
+      const nextGuide = lv.dataset.mode !== "guide";
+      lv.dataset.mode = nextGuide ? "guide" : "full";
+      lv.src = nextGuide ? guideSrc : fullSrc;
+      lv.load();
+      lv.onloadedmetadata = function () {
+        try { lv.currentTime = Math.min(t, lv.duration || t); } catch (_) {}
+        if (wasPlaying) lv.play().catch(function () {});
+      };
+      syncToggleLabel(btn, nextGuide);
+      const badgeEl = tr.querySelector(".left-src-label");
+      if (badgeEl) {
+        badgeEl.textContent = nextGuide ? (lv.dataset.guideLabel || "Гайд 1/4") : (lv.dataset.fullLabel || "Исходный превиз");
+      }
+      return;
+    }
+
+    if (!lv || !rv) return;
+
+    if (action === "play-sync") {
+      try {
+        lv.pause();
+        rv.pause();
+        const rate = parseFloat(btn.dataset.rate || "1") || 1;
+        lv.playbackRate = rate;
+        rv.playbackRate = rate;
+        lv.currentTime = 0;
+        rv.currentTime = 0;
+        await Promise.all([lv.play(), rv.play()]);
+      } catch (_) {}
+      return;
+    }
+
+    if (action === "pause-sync") {
+      lv.pause();
+      rv.pause();
+      return;
+    }
+
+    if (action === "rate-toggle") {
+      const nextRate = rv.playbackRate < 0.9 ? 1.0 : 0.5;
+      lv.playbackRate = nextRate;
+      rv.playbackRate = nextRate;
+      btn.textContent = nextRate === 0.5 ? "Скорость: 0.5x" : "Скорость: 1x";
+      btn.classList.toggle("active", nextRate === 0.5);
+      return;
+    }
+
+    if (action === "step-frame") {
+      const delta = parseInt(btn.dataset.delta || "1", 10) / 24.0;
+      lv.pause();
+      rv.pause();
+      const target = Math.max(0, (rv.currentTime || 0) + delta);
+      lv.currentTime = Math.min(target, lv.duration || target);
+      rv.currentTime = Math.min(target, rv.duration || target);
+      return;
+    }
+  });
+
+  document.querySelectorAll("button[data-filter]").forEach(function (fbtn) {
+    fbtn.addEventListener("click", function () {
+      const key = fbtn.dataset.filter;
+      document.querySelectorAll("button[data-filter]").forEach(function (b) {
+        b.classList.toggle("active", b === fbtn);
+      });
+      document.querySelectorAll("tr.filterable-1344").forEach(function (row) {
+        const tags = (row.dataset.tags || "").split(/\s+/);
+        const show = key === "all" || tags.indexOf(key) !== -1;
+        row.classList.toggle("hidden-row", !show);
+      });
+    });
+  });
+
+  document.querySelectorAll("video.vframe").forEach(function (v) {
+    v.addEventListener("error", function () {
+      const note = v.parentElement && v.parentElement.querySelector(".err-note");
+      if (note) note.style.display = "block";
+    });
+  });
+})();
+</script>
+</body>
+</html>

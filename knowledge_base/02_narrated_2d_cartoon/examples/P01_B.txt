@@ -1,0 +1,20 @@
+subject_definitions:
+<Subject 1> is the seated father with folded white wings, brown handlebar moustache hiding the mouth, broad round face and golden halo in <Picture 1>.
+<Subject 2> is the still life in <Picture 1>: the ceramic jug, the desk globe with the Americas towards us, and the baby portrait on the gravestone.
+
+summary:
+[reference generation] A close branch slides aside to disclose a completely motionless thinker under an oak. One four-second full-bleed camera move toward <Subject 1> and <Subject 2> in <Picture 1>.
+
+retention_analysis:
+<Subject 1> (appears in [Shot 1]): fully_preserved - lock his seated pose, wing shape, face and closed jaw to <Picture 1> throughout.
+<Subject 2> (appears in [Shot 1]): fully_preserved - keep their exact forms and placement.
+
+detailed_description:
+Classic hand-inked 1940s theatrical cel animation with warm sunlit gouache backgrounds, amber rims, turquoise shade and firm tapered outlines. Multiplane photography.
+[Shot 1] The camera glides to the right from behind a few out-of-focus oak leaves which wipe off the left of the screen. The near jug travels left faster than the distant hills. At 1.00 the view is clear, matching <Picture 1>. <Subject 1> has been sitting very still all along, both hands resting flat on bent knees, feet planted, head down and jaw locked, his thick furry moustache covering his entire mouth. Hold the same unmoving drawing of the seated body and face from the first frame to the last. Only the pupils shift downward toward <Subject 2> at 1.65. The camera finishes with a slight push toward his eyes. A golden speck catches the rim of the globe. Daisies sway softly as he studies the objects. Keep the entire picture free of cuts, words and lettering.
+
+overall_soundscape:
+Only light rustling leaves, distant chirps and wind.
+
+non_diegetic_music:
+N/A

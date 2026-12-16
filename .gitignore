@@ -1,9 +1,35 @@
+# Build & binary artifacts
+_build/
+build*/
+bin/
+bin_backup_v0.5.8/
+lib/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.obj
+*.o
+*.a
+*.so
+
+# Model weights, media & caches
 work/
+_tmp/
 *.safetensors
 *.mp4
 *.npy
 *.pt
-build*/
-__pycache__/
+*.ckpt
+*.onnx
 
+# Local config, secrets & runtime history
 .env
+studio_config.json
+studio_task_history.json
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Режиссёр-аниматор Tela"
+  short_description: "Постановка и монтаж рисованного фильма под фонограмму"
+  default_prompt: "Используй $tela-animation-director для постановки сцен, сборки аниматика и проверки комических акцентов."

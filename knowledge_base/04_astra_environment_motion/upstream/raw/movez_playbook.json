@@ -1,0 +1,826 @@
+{
+  "post": "https://x.com/0xMovez/status/2132862813362131384",
+  "handle": "0xMovez",
+  "intro": [
+    "this week my timeline filled up with things nobody used to make alone: a rain-soaked Tokyo alley in 33 minutes, a Kowloon Walled City film where even the music is code, an open-world racer from two prompts. all of them made with Astra 6.3, mostly without a video model.",
+    "i went through the posts, the replies and the repos behind them and wrote down the jobs they hand to the agent. that became the 12 chapters below, each with a prompt you can paste.",
+    "the short version: get five seconds rendering first, write the brief like a location scout, put stills on the music before anything moves, and steer every round like an editor. the agent does the building; you keep the taste.",
+    "pick a mode at the top and paste the skill into Astra with your brief. \"storyboard first\" is the one to use before you spend hours of renders or credits on generations."
+  ],
+  "chapters": [
+    {
+      "id": "setup",
+      "nav": "The setup",
+      "head": "prove the pipeline in five seconds.",
+      "body": [
+        "before you describe a single neon sign, make the agent render five seconds of anything. a grey cube turning on a floor, encoded to MP4, played back. if that loop works, every later problem is a creative one.",
+        "open a project folder in an Astra workspace (Codex or ChatGPT with file access) that can read and write files and run commands. the usual kit is Blender for shots and loops, Node with Three.js for walkable scenes, Python with NumPy for frame-by-frame graphics, and FFmpeg plus ffprobe for every export.",
+        "ask it to list what is installed and what is missing before it installs anything. then ask it to prove the round trip: script in, frames out, video encoded, file decoded and checked. the first time a render silently comes out black, you will be glad it was a five-second cube and not a forty-minute city."
+      ],
+      "ex": [
+        {
+          "id": "2132582651802628355",
+          "cap": "the Blender loops skill asks for a low-res motion test before any final render",
+          "h": "AmirMushich",
+          "url": "https://x.com/AmirMushich/status/2132582651802628355",
+          "video": "https://video.twimg.com/amplify_video/2132575590779588609/vid/avc1/1280x720/WSAux7StIcY62k1I.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132575590779588609/img/MthQrYV-Z9QaSqox.jpg",
+          "dur": 18,
+          "title": "Blender cinematic loops skill"
+        }
+      ],
+      "ptitle": "Test the motion pipeline",
+      "prompt": "Use $astra-motion-video. Before we design anything, prove the pipeline.\n1. List the tools you can run here: blender, python3 (+numpy, pillow), node, ffmpeg, ffprobe. Tell me what is missing and how you'd install it. Install nothing yet.\n2. Make a 5-second 1920x1080 test at 24 fps: a grey cube rotating once on a floor with one soft light. Use the tool that fits best (Blender if available, otherwise Three.js or Python).\n3. Encode it with FFmpeg (H.264, yuv420p, +faststart), then decode it with ffprobe and report duration, frame count, fps and resolution.\n4. Save the scene file, the script and the MP4 in /test. Show me frame 1 and frame 60 as stills."
+    },
+    {
+      "id": "brief",
+      "nav": "The brief",
+      "head": "one place, one moment, one strange thing.",
+      "body": [
+        "the strongest prompts in this collection all read like a location scout's notes. not \"a cool city\" but a narrow lane right after rain, two-storey houses, block walls, a tangle of wires overhead and one car waiting at the far bend with its headlights on.",
+        "write the brief in five blocks: the stage, the materials, the light, the camera, and the way of working. list at least ten props at walking height and say how each one is worn: rust, moss, cracked asphalt, peeling paint. say which surfaces are mirrors and which are matte, because that contrast is what makes a frame read as real.",
+        "end with the quality bar in plain words. no placeholders, no pre-rendered backgrounds, no fake gameplay. measure the frame rate and report it. the agent will hold itself to whatever you write last."
+      ],
+      "ex": [
+        {
+          "id": "2132064425373016086",
+          "cap": "@norio published a five-block brief like this one with the post: 33 minutes, one prompt",
+          "h": "norio",
+          "url": "https://x.com/norio/status/2132064425373016086",
+          "video": "https://video.twimg.com/amplify_video/2132063135528067072/vid/avc1/1280x720/9bQvX1YKnyF4uxJ-.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132063135528067072/img/3A7yzac1Gmggk3lf.jpg",
+          "dur": 20,
+          "title": "Rain-soaked Tokyo alley at magic hour"
+        },
+        {
+          "id": "2132485780388073814",
+          "cap": "the same structure, a new location and one reference photo",
+          "h": "norio",
+          "url": "https://x.com/norio/status/2132485780388073814",
+          "video": "https://video.twimg.com/amplify_video/2132484983600414721/vid/avc1/1280x720/LujO_URcNS56Es-8.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132484983600414721/img/9GVjvLpqvbUAj5ll.jpg",
+          "dur": 20,
+          "title": "Enoden railway crossing by the sea"
+        }
+      ],
+      "ptitle": "Write the five-block brief",
+      "prompt": "Use $astra-motion-video. Help me turn this idea into a five-block brief: [one sentence idea].\nWrite it as:\nSTAGE: one specific place at one specific moment, 10+ props at walking height and the wear on each.\nMATERIALS: which surfaces are mirror-like, which are matte, and what light makes the difference visible.\nLIGHT: time of day, key direction, sky colours, practical lights and their colour temperature, haze.\nCAMERA: eye height, lens, movement, exposure, grain. Duration, fps and aspect for the final video.\nWORKFLOW: run it, capture named angles, compare, fix the biggest mismatch, repeat. Sub-agents allowed by layer.\nFinish with: no placeholders, no pre-rendered backgrounds, no fake gameplay, measure performance.\nAsk me at most three questions if something important is missing."
+    },
+    {
+      "id": "concept",
+      "nav": "The concept",
+      "head": "give the camera something to discover.",
+      "body": [
+        "a beautiful place is a wallpaper. a beautiful place where something changes is a video. decide what the viewer will see in the last seconds that they could not see in the first.",
+        "it can be a reveal of the craft itself: a perfectly lit street that turns out to be grey clay and wireframe. it can be a switch: press one key and the same station is a hundred years older. it can be scale: the camera rises and the alley you walked through is one of a thousand in the block.",
+        "write the change as one sentence and put it in the brief. then every other choice (light, lens, pace) has a job: set up that moment and get out of its way."
+      ],
+      "ex": [
+        {
+          "id": "2131902869825888407",
+          "cap": "Kowloon, 1987: fourteen cuts in Blender, ending on a moment that shows it is all CG",
+          "h": "mizugame_22",
+          "url": "https://x.com/mizugame_22/status/2131902869825888407",
+          "video": "https://video.twimg.com/amplify_video/2131900784879296512/vid/avc1/1280x720/UCCl2OCyWnuWvaVK.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2131900784879296512/img/3WecHiSYIYO5ELnF.jpg",
+          "dur": 50,
+          "title": "Kowloon Walled City, 1987"
+        },
+        {
+          "id": "2131837319884013804",
+          "cap": "Kōenji Station: one key jumps the platform from 2026 to 2126",
+          "h": "norio",
+          "url": "https://x.com/norio/status/2131837319884013804",
+          "video": "https://video.twimg.com/amplify_video/2131836857478742016/vid/avc1/1280x720/igB7kMhw_L7DDrL2.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2131836857478742016/img/A6WqJW8BttU97Gr4.jpg",
+          "dur": 48,
+          "title": "Kōenji Station, 2026 / 2126"
+        }
+      ],
+      "ptitle": "Find the change",
+      "prompt": "Use $astra-motion-video. Here is my brief: [paste]. Pitch me five concepts for a [duration]-second video.\nFor each: the opening frame, the one thing that changes, the final frame, and why someone would watch to the end.\nInclude at least one craft reveal (final -> clay -> wireframe), one time or season switch and one scale reveal.\nRecommend one and say what it costs in render time compared with the others."
+    },
+    {
+      "id": "references",
+      "nav": "References",
+      "head": "make a visual target before code.",
+      "body": [
+        "agents are excellent at closing a gap they can see. so show them the target. attach the photo of the real crossing. or ask Astra to generate an original concept frame first, then build until the real-time capture matches it.",
+        "give every reference one job. one image for the light, one for the materials, one for the composition. if you drop five images with no notes, the agent averages them into mush.",
+        "keep the references in the repo with a short note next to each, and make the comparison part of the loop: capture from the same angle, put both side by side, list the three biggest differences."
+      ],
+      "ex": [
+        {
+          "id": "2131820088084906209",
+          "cap": "the brief asked for an original visual target first, then gameplay captures compared against it",
+          "h": "max7dev",
+          "url": "https://x.com/max7dev/status/2131820088084906209",
+          "video": "https://video.twimg.com/amplify_video/2131813452133834752/vid/avc1/1280x720/XqKZ5-Wc0ag0ig_G.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2131813452133834752/img/N72mvudDBmUVrQl6.jpg",
+          "dur": 20,
+          "title": "Abandoned rail terminal, reclaimed by nature"
+        }
+      ],
+      "ptitle": "Build the reference board",
+      "prompt": "Use $astra-motion-video. Make a reference board for this brief: [paste].\n1. Generate (or collect, if I attached them) 4 images: LIGHT, MATERIALS, COMPOSITION, DETAIL. Give each a one-line note on what to copy from it and what to ignore.\n2. Write the 5 camera angles we will compare against during look-dev, with lens and height.\n3. Save everything in /refs with a README. Only use images I own, generated images, or ones with a clear licence, and record the source of each."
+    },
+    {
+      "id": "storyboard",
+      "nav": "The storyboard",
+      "head": "put the stills on the beat.",
+      "body": [
+        "before anything moves, watch the video as stills. block the scene with simple shapes, render one frame per shot and cut them on the actual music. it costs minutes and it tells you whether the reveal lands at second 12 or drags to second 20.",
+        "map every key pose, reveal and resting point to a frame number. name every shot (S01_alley_wide, S02_puddle_close) and keep the names from the board to the final edit, so a note like \"S04 is too long\" means one thing.",
+        "this is the place to change your mind. a new camera angle here costs one still. after look-dev it costs a night of rendering."
+      ],
+      "ex": [
+        {
+          "id": "2132567097574359326",
+          "cap": "the anime builder skill insists on the first playable camera frame before the neighbourhood grows",
+          "h": "AmirMushich",
+          "url": "https://x.com/AmirMushich/status/2132567097574359326",
+          "video": "https://video.twimg.com/amplify_video/2132564444794224640/vid/avc1/1196x720/g_kEpZoJvmDU03GK.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132564444794224640/img/xwEuxy4patX64z1f.jpg",
+          "dur": 41,
+          "title": "Anime game builder skill"
+        }
+      ],
+      "ptitle": "Cut the animatic to music",
+      "prompt": "Use $astra-motion-video in storyboard mode. Concept: [paste]. Music: [attached file, or \"none yet, use a 100 bpm click\"].\n1. Write a shot list with names (S01_...), duration, camera, action and the frame number of each key pose.\n2. Block each shot with simple shapes in the real scene scale and render one still per shot.\n3. Cut the stills to the music into an animatic MP4 with shot names burned in the corner.\n4. Tell me where the reveal lands in seconds and what you would cut if we need 15% shorter. Do not render anything final."
+    },
+    {
+      "id": "build",
+      "nav": "Building the world",
+      "head": "split the world into layers.",
+      "body": [
+        "big scenes come from many small builds running at once. ask Astra to split the work by layer: the renderer and sky, the architecture, the props, the textures. sub-agents can build each one in parallel while the main agent owns the scene file.",
+        "assets can be made entirely in code: procedural buildings, Python scripts that author Blender files, textures generated by an image model and then worn down with noise. for characters, vehicles and rigs, a 3D-generation API saves hours. record every external asset and its licence as you go.",
+        "two prompts can go a surprisingly long way. the first builds the thing. the second is a polish pass: replace every placeholder, push density and detail, take as long as needed, no shortcuts."
+      ],
+      "ex": [
+        {
+          "id": "2132062028676112460",
+          "cap": "@TokenGremlin: two prompts, 1 hour 2 minutes, ten Blender projects generated by script",
+          "h": "TokenGremlin",
+          "url": "https://x.com/TokenGremlin/status/2132062028676112460",
+          "video": "https://video.twimg.com/amplify_video/2132060914308296704/vid/avc1/1280x720/mqBURlY_DOMUGYcd.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132060914308296704/img/q8YVMCaWcyeIChzf.jpg",
+          "dur": 47,
+          "title": "Cyberpunk open-world racer in two prompts"
+        },
+        {
+          "id": "2131676819099361417",
+          "cap": "Afterlight: every model in code, textures from an image model, wear added procedurally",
+          "h": "Dimillian",
+          "url": "https://x.com/Dimillian/status/2131676819099361417",
+          "video": "https://video.twimg.com/amplify_video/2131676259318939648/vid/avc1/1280x720/LtcVY__GzWEGW9qk.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2131676259318939648/img/QWalpnq3MUB8JRuK.jpg",
+          "dur": 30,
+          "title": "Afterlight — custom global illumination"
+        }
+      ],
+      "ptitle": "Build it in parallel layers",
+      "prompt": "Use $astra-motion-video. Build the scene from our brief and animatic.\nSplit the work into sub-agents: (1) renderer, sky and post, (2) architecture and ground, (3) props at walking height, (4) original textures and roughness maps. You own the main scene and merge their work.\nNo external assets unless I approve them; log every generated or downloaded asset with its source and licence in ASSETS.md.\nWhen the first full pass runs, capture our 5 reference angles and show them to me next to the targets."
+    },
+    {
+      "id": "lookdev",
+      "nav": "Light & materials",
+      "head": "light decides what looks real.",
+      "body": [
+        "most \"CG look\" comes from flat roughness and light with no direction. give every surface a reason to read differently: puddles as mirrors next to dry mortar, glossy train paint next to dusty ballast, chrome edges with a bevel to catch a glint.",
+        "shape light like a cinematographer: one strong key, a cooler sky fill, warm practicals for contrast, a little haze so light has something to hit. if the engine allows it, bake global illumination offline and combine it with real-time sun and reflections.",
+        "then let the agent look. capture the same angles every round, check for blown highlights, crushed shadows, floating objects and wrong scale, fix the biggest problem first. check the ungraded image before adding bloom and grain."
+      ],
+      "ex": [
+        {
+          "id": "2131820088084906209",
+          "cap": "an offline C++ path tracer bakes the GI; real-time sun, SSAO and volumetrics on top",
+          "h": "max7dev",
+          "url": "https://x.com/max7dev/status/2131820088084906209",
+          "video": "https://video.twimg.com/amplify_video/2131813452133834752/vid/avc1/1280x720/XqKZ5-Wc0ag0ig_G.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2131813452133834752/img/N72mvudDBmUVrQl6.jpg",
+          "dur": 20,
+          "title": "Abandoned rail terminal, reclaimed by nature"
+        },
+        {
+          "id": "2132064425373016086",
+          "cap": "wet asphalt as a mirror against matte walls carries the whole frame",
+          "h": "norio",
+          "url": "https://x.com/norio/status/2132064425373016086",
+          "video": "https://video.twimg.com/amplify_video/2132063135528067072/vid/avc1/1280x720/9bQvX1YKnyF4uxJ-.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132063135528067072/img/3A7yzac1Gmggk3lf.jpg",
+          "dur": 20,
+          "title": "Rain-soaked Tokyo alley at magic hour"
+        }
+      ],
+      "ptitle": "Run a look-dev round",
+      "prompt": "Use $astra-motion-video. Run one look-dev round on the current scene.\n1. Capture our 5 named angles, ungraded and graded.\n2. For each, list the 3 biggest differences from the reference: exposure, colour temperature, roughness contrast, scale, floating or intersecting objects.\n3. Fix the single biggest problem across all angles, re-capture and show before/after side by side.\n4. Report the frame rate at 1080p and what the fix cost in performance."
+    },
+    {
+      "id": "camera",
+      "nav": "Camera & motion",
+      "head": "every move needs a reason.",
+      "body": [
+        "a camera that moves all the time says nothing. couple each move to an event: push in because something is about to change, rise because the scale is the point, hold still so the eye can rest after the reveal.",
+        "for a walk-through, sell the body: eye height, a slight head bob, a wide lens, auto exposure catching up as you step out of shade. for a loop, do the maths: N frames = seconds × fps, author one extra frame, export N, and compare the first and the extra frame for position, speed, light and particles.",
+        "keep a sharp point of interest even in fast motion. if the subject smears into the background at phone size, change the lens or the pose, not the motion blur."
+      ],
+      "ex": [
+        {
+          "id": "2132582651802628355",
+          "cap": "a looping Blender shot: tracking, wireframe and lighting passes over the same six seconds",
+          "h": "AmirMushich",
+          "url": "https://x.com/AmirMushich/status/2132582651802628355",
+          "video": "https://video.twimg.com/amplify_video/2132575590779588609/vid/avc1/1280x720/WSAux7StIcY62k1I.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132575590779588609/img/MthQrYV-Z9QaSqox.jpg",
+          "dur": 18,
+          "title": "Blender cinematic loops skill"
+        },
+        {
+          "id": "2131870709098107222",
+          "cap": "swing physics and camera feel took many rounds of specific playtest notes",
+          "h": "earthtojake",
+          "url": "https://x.com/earthtojake/status/2131870709098107222",
+          "video": "https://video.twimg.com/amplify_video/2131869786107748352/vid/avc1/1280x720/dpoPxcD1oezsca3R.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2131869786107748352/img/g8iJ6e3PDicT60cV.jpg",
+          "dur": 30,
+          "title": "Swingverse — painterly rope-swinging city"
+        }
+      ],
+      "ptitle": "Direct the camera",
+      "prompt": "Use $astra-motion-video. Direct the camera for [shot names].\nFor each shot write: the event it follows, start and end position, lens, speed curve and where the eye rests.\nIf it loops: N = [seconds] x [fps]; author frame N+1, export 1..N, and show me frame 1 next to frame N+1 with a list of any differences.\nRender a low-res motion test of the camera alone (proxy geometry is fine) and check the subject's silhouette at 360px wide."
+    },
+    {
+      "id": "graphics",
+      "nav": "Motion graphics",
+      "head": "type is a layer you can still edit.",
+      "body": [
+        "a launch film is mostly typography, UI and timing. you do not need an editor for it: Python can draw every frame, a small renderer can shade a 3D room, and FFmpeg encodes the result. the whole film becomes a config file and a script.",
+        "keep every word in one place (a scene.json) so changing \"build\" to \"create\" is an edit, not a re-animation. give the type its own timing cues, and let the background change underneath it as much as you like.",
+        "always ask for preview stills of specific frames before the full render. six stills at the beats tell you more than a 30-second encode you have to scrub."
+      ],
+      "ex": [],
+      "repo": [
+        "MaksZeD/motion-remix",
+        "https://github.com/MaksZeD/motion-remix",
+        "a 29.48-second motion sequence where Python draws every frame: kinetic type, glass search bar, prints and gradient outro, all driven by scene.json"
+      ],
+      "ptitle": "Build the motion-graphics pass",
+      "prompt": "Use $astra-motion-video. Build a [duration]-second 1920x1080 25 fps motion-graphics film where Python draws every frame and FFmpeg encodes.\nPut every word, colour and timing cue in scene.json. Beats: [list beats with seconds].\nUse my real UI screenshots from /media and my fonts from /fonts; keep all text editable.\nBefore the full render, export preview stills at frames [list] and wait for my OK.\nDeliver the MP4, scene.json, the script and the exact command to re-render."
+    },
+    {
+      "id": "revisions",
+      "nav": "Revisions",
+      "head": "steer it like an editor.",
+      "body": [
+        "almost nothing here was one-shot. the swinging-city game took about 68 prompts over 23 hours, with two restarts. the people who get great results are the ones who play the build and send specific notes.",
+        "a good note names the shot, the problem and what must not move: \"S06 feels slow, cut 12 frames before the jump, keep the music hit where it is.\" a weak note is \"make it better\". ask the agent to say what it can fix with the current material and what needs a new render.",
+        "a second model can be a useful critic. have it watch the capture and list problems, then hand that list back to Astra to fix. and keep every approved version, so a bad round can be undone in one step."
+      ],
+      "ex": [
+        {
+          "id": "2131870709098107222",
+          "cap": "~68 prompts over 23 hours and two restarts, because a human kept steering",
+          "h": "earthtojake",
+          "url": "https://x.com/earthtojake/status/2131870709098107222",
+          "video": "https://video.twimg.com/amplify_video/2131869786107748352/vid/avc1/1280x720/dpoPxcD1oezsca3R.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2131869786107748352/img/g8iJ6e3PDicT60cV.jpg",
+          "dur": 30,
+          "title": "Swingverse — painterly rope-swinging city"
+        },
+        {
+          "id": "2132331944327156138",
+          "cap": "five iterations; a second model reviewed the gameplay and Astra fixed what it found",
+          "h": "oguzsai",
+          "url": "https://x.com/oguzsai/status/2132331944327156138",
+          "video": "https://video.twimg.com/amplify_video/2132323685864235008/vid/avc1/1280x720/sjbIezrjPZSG9Wqh.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132323685864235008/img/CAFAZ1RpbD7Zkwdl.jpg",
+          "dur": 72,
+          "title": "Endless runner in one HTML file"
+        }
+      ],
+      "ptitle": "Apply a round of notes",
+      "prompt": "Use $astra-motion-video in fine-tune mode. Current version: [attached file or path]. Notes:\n- [shot name or timecode]: [problem]. Keep: [what must not change].\n- ...\nFor each note, tell me what you will change and whether it needs a re-render. Change only what the notes ask for.\nSave the result as a new version (v[n+1]), keep v[n] untouched, and send me a changelog with timecodes."
+    },
+    {
+      "id": "sound",
+      "nav": "Sound design",
+      "head": "synthesize the sound in code.",
+      "body": [
+        "sound is where a code-made video starts to feel physical. bells, swells, keystrokes, engine hum, rain on metal can all be synthesized in a script, timed to the exact frame of the action that causes them.",
+        "when you need real texture, use recordings you are allowed to use (CC0 libraries are fine) and log each file. keep music, ambience and effects on separate tracks so one change never forces a full remix.",
+        "then check both ways: watch it muted, the story must still read. watch it with sound, every hit should belong to something you can see."
+      ],
+      "ex": [
+        {
+          "id": "2131902869825888407",
+          "cap": "music synthesized in code; street sound built from CC0 recordings",
+          "h": "mizugame_22",
+          "url": "https://x.com/mizugame_22/status/2131902869825888407",
+          "video": "https://video.twimg.com/amplify_video/2131900784879296512/vid/avc1/1280x720/UCCl2OCyWnuWvaVK.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2131900784879296512/img/3WecHiSYIYO5ELnF.jpg",
+          "dur": 50,
+          "title": "Kowloon Walled City, 1987"
+        },
+        {
+          "id": "2132062028676112460",
+          "cap": "engine, rain, waterfalls and passing trains synthesized in real time",
+          "h": "TokenGremlin",
+          "url": "https://x.com/TokenGremlin/status/2132062028676112460",
+          "video": "https://video.twimg.com/amplify_video/2132060914308296704/vid/avc1/1280x720/mqBURlY_DOMUGYcd.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132060914308296704/img/q8YVMCaWcyeIChzf.jpg",
+          "dur": 47,
+          "title": "Cyberpunk open-world racer in two prompts"
+        }
+      ],
+      "ptitle": "Design and mix the sound",
+      "prompt": "Use $astra-motion-video. Design the sound for [file].\n1. Make a cue list: timecode, on-screen action, sound, source (synthesized or file + licence), length.\n2. Synthesize what you can in code; use only CC0 or my own files for the rest.\n3. Keep music, ambience and effects on separate stems and mix around the moment that matters most.\n4. Export the mix, the stems and the cue list, and tell me which cues you'd cut first if it feels busy."
+    },
+    {
+      "id": "export",
+      "nav": "Final export",
+      "head": "ship the master and the breakdown.",
+      "body": [
+        "decode the exact file you are going to post. check duration, frame count, resolution, fps and audio with ffprobe, and look at the first and last frames. then watch it once on your phone, muted.",
+        "export the versions you need: 16:9 for X and YouTube, 4:5 for the feed, 9:16 for vertical. and make the breakdown, because the clay and wireframe passes of the same moment are what people share and ask about.",
+        "save the approved master next to the scene files, the prompts you used, the asset log and the credits. next week you will want to change one word."
+      ],
+      "ex": [
+        {
+          "id": "2132582651802628355",
+          "cap": "the same shot as final, geometry, wireframe and lighting passes",
+          "h": "AmirMushich",
+          "url": "https://x.com/AmirMushich/status/2132582651802628355",
+          "video": "https://video.twimg.com/amplify_video/2132575590779588609/vid/avc1/1280x720/WSAux7StIcY62k1I.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132575590779588609/img/MthQrYV-Z9QaSqox.jpg",
+          "dur": 18,
+          "title": "Blender cinematic loops skill"
+        },
+        {
+          "id": "2131902869825888407",
+          "cap": "the thread that showed final → clay → wireframe of the same frames",
+          "h": "mizugame_22",
+          "url": "https://x.com/mizugame_22/status/2131902869825888407",
+          "video": "https://video.twimg.com/amplify_video/2131900784879296512/vid/avc1/1280x720/UCCl2OCyWnuWvaVK.mp4?tag=29",
+          "thumb": "https://pbs.twimg.com/amplify_video_thumb/2131900784879296512/img/3WecHiSYIYO5ELnF.jpg",
+          "dur": 50,
+          "title": "Kowloon Walled City, 1987"
+        }
+      ],
+      "ptitle": "Check, export and hand over",
+      "prompt": "Use $astra-motion-video. Finalize [master file].\n1. ffprobe the master and report duration, frames, fps, resolution, audio; show the first and last frames.\n2. Export 1920x1080, 1080x1350 and 1080x1920 versions with safe crops (no text cut off).\n3. Make a 10-second breakdown of the hero moment: final -> clay -> wireframe -> final, synced to the music.\n4. Put the masters, project files, prompts used, ASSETS.md and a one-line credit in /delivery and list what was measured vs only eyeballed."
+    }
+  ],
+  "examples": [
+    {
+      "id": "2132064425373016086",
+      "h": "norio",
+      "cat": "three",
+      "title": "Rain-soaked Tokyo alley at magic hour",
+      "stack": "Three.js · HDR GI · Astra 6.3 (max)",
+      "time": "33 min",
+      "what": "A walkable first-person alley after rain: wet asphalt mirrors the sky, warm windows fight a cold blue hour. The author published the full prompt with the post.",
+      "recipe": [
+        "Stage: a narrow residential lane after rain, old two-storey houses, block walls, utility poles with tangled wires, potted plants, AC units, gutters, one car with headlights at the far bend.",
+        "Wear: cracked asphalt, rain streaks, moss, weathering; strong contrast between mirror-like puddles and matte dry surfaces.",
+        "Light: golden hour turning to blue hour, sculpted cumulus clouds, retro street lamps and warm window spill reflected in the puddles.",
+        "Camera: bodycam walk at eye height, head bob, wide lens, auto exposure, slight distortion and film grain.",
+        "Workflow: fetch references, run the scene, screenshot from several angles, fix scale/exposure/floating objects, split work across sub-agents (renderer+sky, architecture, props, textures)."
+      ],
+      "links": [
+        [
+          "Full prompt (Japanese) on X",
+          "https://x.com/norio/status/2132064425373016086"
+        ]
+      ],
+      "video": "https://video.twimg.com/amplify_video/2132063135528067072/vid/avc1/1280x720/9bQvX1YKnyF4uxJ-.mp4?tag=29",
+      "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132063135528067072/img/3A7yzac1Gmggk3lf.jpg",
+      "dur": 20,
+      "url": "https://x.com/norio/status/2132064425373016086"
+    },
+    {
+      "id": "2132485780388073814",
+      "h": "norio",
+      "cat": "three",
+      "title": "Enoden railway crossing by the sea",
+      "stack": "Three.js · HDR GI · reference photo",
+      "time": "38 min",
+      "what": "Same five-block prompt, new location: a famous seaside level crossing at golden hour, with a reference photo attached.",
+      "recipe": [
+        "Stage: a slope down to a single-track railway crossing, a coastal highway and the sea with an island on the horizon.",
+        "Detail: crossing gates and flashing signals, ballast, overhead wires, guardrails, convex mirrors, road markings, a retro green-and-cream train passing.",
+        "Wear: salt rust on metal, worn paint, concrete streaks and moss; matte ballast vs. glittering sea and glossy train paint.",
+        "Light: low backlit sun over the bay, specular sparkle on waves, long shadows, light sea haze, red signal lamps vs. warm sun.",
+        "Camera + workflow: bodycam walk; capture named angles (classic hilltop view, close to the crossing, sea side) and iterate until it matches the reference."
+      ],
+      "links": [
+        [
+          "Full prompt (Japanese) on X",
+          "https://x.com/norio/status/2132485780388073814"
+        ]
+      ],
+      "video": "https://video.twimg.com/amplify_video/2132484983600414721/vid/avc1/1280x720/LujO_URcNS56Es-8.mp4?tag=29",
+      "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132484983600414721/img/9GVjvLpqvbUAj5ll.jpg",
+      "dur": 20,
+      "url": "https://x.com/norio/status/2132485780388073814"
+    },
+    {
+      "id": "2131837319884013804",
+      "h": "norio",
+      "cat": "three",
+      "title": "Kōenji Station, 2026 / 2126",
+      "stack": "Three.js · Vite · open source",
+      "time": "~40 min first pass",
+      "what": "A platform you can walk at sunset, then press T to jump a century ahead. Playable in the browser, source on GitHub.",
+      "recipe": [
+        "One location, two eras: build the present-day station first, then a future version toggled by a key.",
+        "Ship it as a repo with CC0 asset credits and a live demo link.",
+        "Use screen-space vs. planar reflections as a switchable quality option."
+      ],
+      "links": [
+        [
+          "Play the demo",
+          "https://norio.github.io/tokyo-platform/"
+        ],
+        [
+          "GitHub: norio/tokyo-platform",
+          "https://github.com/norio/tokyo-platform"
+        ]
+      ],
+      "video": "https://video.twimg.com/amplify_video/2131836857478742016/vid/avc1/1280x720/igB7kMhw_L7DDrL2.mp4?tag=29",
+      "thumb": "https://pbs.twimg.com/amplify_video_thumb/2131836857478742016/img/A6WqJW8BttU97Gr4.jpg",
+      "dur": 48,
+      "url": "https://x.com/norio/status/2131837319884013804"
+    },
+    {
+      "id": "2131820088084906209",
+      "h": "max7dev",
+      "cat": "three",
+      "title": "Abandoned rail terminal, reclaimed by nature",
+      "stack": "Three.js r185 · custom engine · Devin + Astra 6.3",
+      "time": "60 fps @1080p",
+      "what": "A photoreal first-person terminal with baked GI from a custom C++ path tracer. The full prompt is in the replies.",
+      "recipe": [
+        "Art direction: a lonely post-human railway terminal, morning sun through broken glass, overgrown plants, rusted trains, wet floors, floating dust.",
+        "Tech: Three.js + WebGL2 as a base for a custom engine; seeded procedural geometry, batching, worker-based debris.",
+        "Lighting: offline C++ path tracer bakes lightmaps and volumetric probes; mix with real-time sun, soft shadows, SSAO, volumetrics, planar reflections, TAA, bloom, grading.",
+        "Production: generate a visual target first, build in layers, capture gameplay at eye height, compare and iterate; measure real FPS.",
+        "Deliver: documented repo, reproducible pipelines, tests and a 20-second 4K trailer. No pre-rendered backgrounds or fake gameplay."
+      ],
+      "links": [
+        [
+          "Prompt in the replies",
+          "https://x.com/max7dev/status/2131824568675213817"
+        ]
+      ],
+      "video": "https://video.twimg.com/amplify_video/2131813452133834752/vid/avc1/1280x720/XqKZ5-Wc0ag0ig_G.mp4?tag=29",
+      "thumb": "https://pbs.twimg.com/amplify_video_thumb/2131813452133834752/img/N72mvudDBmUVrQl6.jpg",
+      "dur": 20,
+      "url": "https://x.com/max7dev/status/2131820088084906209"
+    },
+    {
+      "id": "2131676819099361417",
+      "h": "Dimillian",
+      "cat": "three",
+      "title": "Afterlight — custom global illumination",
+      "stack": "three.js base · C++ GI · GLSL BRDF",
+      "time": "3 h persistent job",
+      "what": "Started as a clean-room GI experiment and grew into a full browser demo. Textures generated by an image model, then worn and noised in code; every model built in code.",
+      "recipe": [
+        "Ask for a clean-room implementation of one hard rendering feature (multi-bounce diffuse GI) and let it grow.",
+        "Generate texture maps with an image model, then add wear and noise procedurally.",
+        "Steer a long persistent run with short notes about detail and effects."
+      ],
+      "links": [
+        [
+          "Try Afterlight",
+          "https://afterlight-piscine-des-ormes.openai.chatgpt.site/"
+        ]
+      ],
+      "video": "https://video.twimg.com/amplify_video/2131676259318939648/vid/avc1/1280x720/LtcVY__GzWEGW9qk.mp4?tag=29",
+      "thumb": "https://pbs.twimg.com/amplify_video_thumb/2131676259318939648/img/QWalpnq3MUB8JRuK.jpg",
+      "dur": 30,
+      "url": "https://x.com/Dimillian/status/2131676819099361417"
+    },
+    {
+      "id": "2132062028676112460",
+      "h": "TokenGremlin",
+      "cat": "game",
+      "title": "Cyberpunk open-world racer in two prompts",
+      "stack": "Blender + Three.js + WebGPU · single 9.99 MB HTML",
+      "time": "1 h 2 min",
+      "what": "Prompt 1 builds an open-world racer; prompt 2 is an all-out polish pass that turns the city cyberpunk. Both prompts are in the replies.",
+      "recipe": [
+        "Prompt 1: a photoreal open-world racer in a dense Japanese city — crowds, traffic, storefronts, drivable cars, physics, drifting, weather, wet asphalt, reflections, chase cam, HUD. No external assets; keep testing until it feels AAA.",
+        "Prompt 2: replace every placeholder with detailed Blender models, transform the world (cyberpunk + nature, robotic dragons, waterfalls, wildlife), push PBR, volumetrics and animation; take hours, no shortcuts.",
+        "Result: scripts generate 10 Blender projects, IK driver arms, 120 Hz physics, synthesized audio."
+      ],
+      "links": [
+        [
+          "Both prompts",
+          "https://x.com/TokenGremlin/status/2132063169350615307"
+        ],
+        [
+          "Play it",
+          "https://shuto-edenfall.tokengremlin.chatgpt.site/"
+        ]
+      ],
+      "video": "https://video.twimg.com/amplify_video/2132060914308296704/vid/avc1/1280x720/mqBURlY_DOMUGYcd.mp4?tag=29",
+      "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132060914308296704/img/q8YVMCaWcyeIChzf.jpg",
+      "dur": 47,
+      "url": "https://x.com/TokenGremlin/status/2132062028676112460"
+    },
+    {
+      "id": "2131553197080576035",
+      "h": "TokenGremlin",
+      "cat": "game",
+      "title": "A 3D world in one HTML file",
+      "stack": "Three.js · single HTML <15 MB",
+      "time": "1 h 11 min",
+      "what": "An entire explorable world with zero external assets, running straight in the browser.",
+      "recipe": [
+        "Constrain the output: one self-contained HTML file under a size budget, no external assets.",
+        "Run in max mode and let the agent playtest its own build."
+      ],
+      "links": [
+        [
+          "Play it",
+          "https://sunwind-cycling-h7k9.tokengremlin.chatgpt.site/"
+        ]
+      ],
+      "video": "https://video.twimg.com/amplify_video/2131553070819446785/vid/avc1/1280x720/Rgn_NlEOVj6yCBWQ.mp4?tag=29",
+      "thumb": "https://pbs.twimg.com/amplify_video_thumb/2131553070819446785/img/o0dI1g4WJSqz8Q2_.jpg",
+      "dur": 51,
+      "url": "https://x.com/TokenGremlin/status/2131553197080576035"
+    },
+    {
+      "id": "2131870709098107222",
+      "h": "earthtojake",
+      "cat": "game",
+      "title": "Swingverse — painterly rope-swinging city",
+      "stack": "Three.js · custom shaders · open source",
+      "time": "~68 prompts / 23 h",
+      "what": "A 2.5D painterly Brooklyn at dusk. The author is clear it was not one-shot: many rounds of specific feedback on style and physics, two restarts.",
+      "recipe": [
+        "Name a reference style in words (2.5D painterly animation) and a mechanic you love.",
+        "Playtest every build and give precise notes on feel and look.",
+        "Expect restarts; keep the human steering."
+      ],
+      "links": [
+        [
+          "Play: swingverse",
+          "https://25d.earthtojake.com"
+        ],
+        [
+          "GitHub: earthtojake/2.5d",
+          "https://github.com/earthtojake/2.5d"
+        ]
+      ],
+      "video": "https://video.twimg.com/amplify_video/2131869786107748352/vid/avc1/1280x720/dpoPxcD1oezsca3R.mp4?tag=29",
+      "thumb": "https://pbs.twimg.com/amplify_video_thumb/2131869786107748352/img/g8iJ6e3PDicT60cV.jpg",
+      "dur": 30,
+      "url": "https://x.com/earthtojake/status/2131870709098107222"
+    },
+    {
+      "id": "2132582651802628355",
+      "h": "AmirMushich",
+      "cat": "blender",
+      "title": "Blender cinematic loops skill",
+      "stack": "Blender 5.x · Cycles · Python · FFmpeg",
+      "time": "18 s film",
+      "what": "A free skill that turns the agent into a motion designer: direct a shot, render a seamless loop, then reveal how it was built (wireframe, tracking, lighting passes).",
+      "recipe": [
+        "Brief: subject + action + camera + aspect + duration, e.g. a six-second vertical loop at 24 fps.",
+        "Ask for a low-res motion test before the final render.",
+        "Deliver the editable scene, clean MP4 and a wireframe reveal."
+      ],
+      "links": [
+        [
+          "GitHub: blender-cinematic-loops",
+          "https://github.com/amirmushichge/blender-cinematic-loops"
+        ]
+      ],
+      "video": "https://video.twimg.com/amplify_video/2132575590779588609/vid/avc1/1280x720/WSAux7StIcY62k1I.mp4?tag=29",
+      "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132575590779588609/img/MthQrYV-Z9QaSqox.jpg",
+      "dur": 18,
+      "url": "https://x.com/AmirMushich/status/2132582651802628355"
+    },
+    {
+      "id": "2132567097574359326",
+      "h": "AmirMushich",
+      "cat": "blender",
+      "title": "Anime game builder skill",
+      "stack": "Unity / Three.js / Unreal + Blender",
+      "time": "skill",
+      "what": "A skill for cozy 3D anime towns: cel shading, a walkable first minute, one strange event and a changed return route.",
+      "recipe": [
+        "Brief: a place, a time of day and one strange thing that happens there.",
+        "Ask to see the first playable camera frame before the neighborhood expands.",
+        "Pair with an advanced-assets workflow for hero props."
+      ],
+      "links": [
+        [
+          "GitHub: anime-game-builder",
+          "https://github.com/amirmushichge/anime-game-builder"
+        ]
+      ],
+      "video": "https://video.twimg.com/amplify_video/2132564444794224640/vid/avc1/1196x720/g_kEpZoJvmDU03GK.mp4?tag=29",
+      "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132564444794224640/img/xwEuxy4patX64z1f.jpg",
+      "dur": 41,
+      "url": "https://x.com/AmirMushich/status/2132567097574359326"
+    },
+    {
+      "id": "2131902869825888407",
+      "h": "mizugame_22",
+      "cat": "blender",
+      "title": "Kowloon Walled City, 1987",
+      "stack": "Blender (Cycles) · music synthesized in code",
+      "time": "50 s · 14 cuts",
+      "what": "Picture, people, cars, buildings and the soundtrack all built by the model in Blender scripts and code — no video models. The thread shows final → clay → wireframe.",
+      "recipe": [
+        "Work as three conversations: picture, street sound, music.",
+        "Generate the city procedurally from map outlines and documented heights; use old photos only for comparison.",
+        "Few, targeted correction rounds (4 on picture, 1 each on music and ambience).",
+        "Publish a breakdown of the same frame as final, clay and wireframe."
+      ],
+      "links": [
+        [
+          "Breakdown thread",
+          "https://x.com/mizugame_22/status/2131944257166733476"
+        ]
+      ],
+      "video": "https://video.twimg.com/amplify_video/2131900784879296512/vid/avc1/1280x720/UCCl2OCyWnuWvaVK.mp4?tag=29",
+      "thumb": "https://pbs.twimg.com/amplify_video_thumb/2131900784879296512/img/3WecHiSYIYO5ELnF.jpg",
+      "dur": 50,
+      "url": "https://x.com/mizugame_22/status/2131902869825888407"
+    },
+    {
+      "id": "2132368758350225447",
+      "h": "MengTo",
+      "cat": "blender",
+      "title": "Elden-Ring-style theme park",
+      "stack": "Blender + Tripo3D rigs → Three.js",
+      "time": "30 h persistent",
+      "what": "Characters, scenes and rigs generated over a long persistent run, then brought into a Three.js game.",
+      "recipe": [
+        "Let a persistent run own a big brief for many hours.",
+        "Use a 3D-gen API for characters and auto-rigging; build scenes in Blender for realism."
+      ],
+      "links": [],
+      "video": "https://video.twimg.com/amplify_video/2132364864991657984/vid/avc1/1280x720/2tyEy6rsTHNDq70Y.mp4?tag=29",
+      "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132364864991657984/img/ZxSnwsdro1P3rzbz.jpg",
+      "dur": 91,
+      "url": "https://x.com/MengTo/status/2132368758350225447"
+    },
+    {
+      "id": "2132175187894555069",
+      "h": "dhruvalgolakiya",
+      "cat": "blender",
+      "title": "Scene V1 in two hours",
+      "stack": "Astra 6.3 + Blender + fal",
+      "time": "2 h",
+      "what": "A full scene first pass guided by a single reference video.",
+      "recipe": [
+        "Give one reference video for motion and mood.",
+        "Drive Blender through Python/MCP and pull textures or assets from generation APIs."
+      ],
+      "links": [],
+      "video": "https://video.twimg.com/amplify_video/2132174977638268928/vid/avc1/1280x720/tlqCOnARZZhxuOYx.mp4?tag=29",
+      "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132174977638268928/img/S1znkqnrOompLQnk.jpg",
+      "dur": 19,
+      "url": "https://x.com/dhruvalgolakiya/status/2132175187894555069"
+    },
+    {
+      "id": "2132139799821820360",
+      "h": "kevin_t_ngo",
+      "cat": "engine",
+      "title": "Cinematic gameplay in Unreal",
+      "stack": "Astra 6.3 + Unreal + Blender + fal",
+      "time": "18 h",
+      "what": "All in-engine, no AI video. The rain scene took longest — drops landing on the gun and soaking into the glove.",
+      "recipe": [
+        "Spend detail where the camera goes closest (hands, weapon, fabric).",
+        "Combine an engine, Blender and generation APIs; record real gameplay."
+      ],
+      "links": [],
+      "video": "https://video.twimg.com/amplify_video/2132138580537692160/vid/avc1/1280x720/XRU57SkAwWUwU53P.mp4?tag=29",
+      "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132138580537692160/img/BKkrNxCEnRiDYblZ.jpg",
+      "dur": 130,
+      "url": "https://x.com/kevin_t_ngo/status/2132139799821820360"
+    },
+    {
+      "id": "2132653719141646577",
+      "h": "xikhar",
+      "cat": "engine",
+      "title": "Open-world city on a $200 plan",
+      "stack": "Astra 6.3 + fal + Unreal",
+      "time": "~12 h",
+      "what": "A large open-world prototype with no external 3D assets, built from images, video, 3D-gen and audio models behind one API.",
+      "recipe": [
+        "Stack: images for references and textures, video for animation guidance, 3D-gen for complex assets, audio models for music and SFX.",
+        "Use one gateway (API key or MCP) so the agent can call all models in one workflow."
+      ],
+      "links": [],
+      "video": "https://video.twimg.com/amplify_video/2132649918749986816/vid/avc1/1280x720/-0fsTLoZRJ-lhULk.mp4?tag=29",
+      "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132649918749986816/img/TY6XGEYmoE2FZK_Y.jpg",
+      "dur": 97,
+      "url": "https://x.com/xikhar/status/2132653719141646577"
+    },
+    {
+      "id": "2132331944327156138",
+      "h": "oguzsai",
+      "cat": "game",
+      "title": "Endless runner in one HTML file",
+      "stack": "Three.js · reviewed by a second model",
+      "time": "~3 h · 5 iterations",
+      "what": "Idea to playable runner with 18 mechanics. A second model reviewed the gameplay and flagged issues; Astra fixed them.",
+      "recipe": [
+        "Show examples and explain what you need instead of modeling assets.",
+        "Use a second model as a gameplay reviewer between iterations."
+      ],
+      "links": [],
+      "video": "https://video.twimg.com/amplify_video/2132323685864235008/vid/avc1/1280x720/sjbIezrjPZSG9Wqh.mp4?tag=29",
+      "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132323685864235008/img/CAFAZ1RpbD7Zkwdl.jpg",
+      "dur": 72,
+      "url": "https://x.com/oguzsai/status/2132331944327156138"
+    },
+    {
+      "id": "2132774197252464838",
+      "h": "pradeepXkapoor",
+      "cat": "engine",
+      "title": "Dragon-riding flight game for Windows",
+      "stack": "C# · Direct3D 11 shaders",
+      "time": "~54 fps @1080p",
+      "what": "A native Windows test: fly over a valley, through maple woods and into the clouds. Source in the release ZIP.",
+      "recipe": [
+        "Same workflow outside the browser: a native engine in C# with custom shaders.",
+        "Ship a portable build with clear controls and requirements."
+      ],
+      "links": [
+        [
+          "GitHub: above-the-forgotten-kingdom",
+          "https://github.com/pradeepxkapoor/above-the-forgotten-kingdom"
+        ]
+      ],
+      "video": "https://video.twimg.com/amplify_video/2132773384669069312/vid/avc1/1280x720/EsKijL72xFdXCdXd.mp4?tag=29",
+      "thumb": "https://pbs.twimg.com/amplify_video_thumb/2132773384669069312/img/nemHhtn6gEPmoS7Y.jpg",
+      "dur": 43,
+      "url": "https://x.com/pradeepXkapoor/status/2132774197252464838"
+    }
+  ],
+  "repos": [
+    [
+      "MaksZeD/motion-remix",
+      "https://github.com/MaksZeD/motion-remix",
+      "Python draws every frame of a 29-second launch-style edit (kinetic type, glass search bar, prints, gradient outro); a small C++ renderer and FFmpeg export 1080p. Edit scene.json, drop photos in media/, run film.py."
+    ],
+    [
+      "amirmushichge/blender-cinematic-loops",
+      "https://github.com/amirmushichge/blender-cinematic-loops",
+      "Direct, render and break down seamless Blender loops."
+    ],
+    [
+      "amirmushichge/anime-game-builder",
+      "https://github.com/amirmushichge/anime-game-builder",
+      "Art direction and playtest workflow for 3D anime towns."
+    ],
+    [
+      "norio/tokyo-platform",
+      "https://github.com/norio/tokyo-platform",
+      "Walkable Kōenji Station in Three.js, 2026 and 2126."
+    ],
+    [
+      "earthtojake/2.5d",
+      "https://github.com/earthtojake/2.5d",
+      "Swingverse: painterly open-world swinging in Three.js."
+    ],
+    [
+      "pradeepxkapoor/above-the-forgotten-kingdom",
+      "https://github.com/pradeepxkapoor/above-the-forgotten-kingdom",
+      "Dragon flight game in C# + Direct3D."
+    ]
+  ],
+  "modes": [
+    {
+      "key": "cut",
+      "label": "First cut",
+      "name": "astra-motion-first-cut",
+      "hint": "paste with your brief, references and a track. Astra builds the whole piece and sends a cut you can play.",
+      "skill": "---\nname: astra-motion-first-cut\ndescription: Turn a brief, references and a track into a finished first cut of a code-made motion video (Blender, Three.js or Python+FFmpeg), end to end.\n---\n\n# Astra Motion Video: First cut\n\n## Mode: first cut\n\nGo from brief to a playable first cut in one run.\n1. Prove the pipeline: render a 5-second test, encode it with FFmpeg, check it with ffprobe, and report the tools found.\n2. Turn the user's material into the five-block brief; ask at most three questions, otherwise choose and say what you chose.\n3. Make the shot list and a quick animatic on the music; continue without waiting unless something is blocking.\n4. Build, run one look-dev round, add sound, export the master and the stills.\n5. Send: the cut, what you decided, what you'd change next and what is unverified.\n\nA playbook by @0xMovez for turning one brief into a finished motion piece made with code: a Blender cinematic loop, a photoreal Three.js walk-through, a kinetic-type launch film or a playable trailer. Distilled from public work by @norio, @TokenGremlin, @max7dev, @Dimillian, @earthtojake, @AmirMushich, @mizugame_22, @MaksZeD, @kevin_t_ngo, @xikhar, @dhruvalgolakiya, @MengTo, @oguzsai and @pradeepXkapoor (links in the site's credits).\n\n## 1. Pick the pipeline before writing code\n\n| Want | Pipeline | Deliver |\n| --- | --- | --- |\n| Seamless 3D loop, product shot, \"how it was built\" reveal | Blender (Cycles) driven by Python scripts | .blend, clean MP4, clay/wireframe pass |\n| Walkable photoreal scene or trailer recorded in-engine | Three.js r18x + WebGL2/WebGPU, single HTML or Vite repo | playable link + captured 4K clip |\n| Launch film with kinetic type, UI mockups, photo cards | Python draws every frame (NumPy/Pillow), FFmpeg encodes | 1920×1080 or 1080×1920 MP4, preview stills |\n| Heavy assets (characters, vehicles, rigs) | Blender + a 3D-gen or image-gen API (fal, Tripo, image models) for textures and references | asset list with licenses |\n\nCheck that the tools exist (blender, python3, ffmpeg/ffprobe, node). Say what is missing before installing anything. Never use unlicensed models, music or footage; record credits for every external asset.\n\n## 2. Write the brief in five blocks\n\nEvery strong prompt in the source posts has the same skeleton. Fill each block; keep it concrete.\n\n1. **Stage / motif** — one specific place and moment (a rain-soaked Tokyo alley at magic hour, an abandoned rail terminal reclaimed by plants). List 10+ props at walking height and the wear on them: rust, cracks, moss, puddles, peeling paint.\n2. **Material contrast** — say which surfaces are matte and which are mirror-like, and why the light makes the difference visible (wet asphalt vs. dry mortar, sea glare vs. ballast).\n3. **Light and atmosphere** — time of day, key direction, sky gradient, practical lights and their colour temperature against the sky, haze or volumetrics.\n4. **Camera and experience** — eye height, lens, movement (bodycam bob, dolly, orbit, groove-level follow), auto exposure, slight distortion and grain. For loops: duration, fps, aspect.\n5. **Workflow and quality bar** — the agent must run the scene, capture frames from several named angles, compare against references and keep iterating; allow parallel sub-agents split by layer (render core / architecture / props / textures).\n\nAdd a last line: \"No placeholders, no pre-rendered backgrounds, no fake gameplay. Measure performance and report it.\"\n\n## 3. Prove the motion before polish\n\n- Block the shot in real units first. Map key poses, reveals and the resting point to frame numbers.\n- Render a low-res motion test plus stills at the hardest angles. Check silhouette at phone size, horizon, contact with the floor and what glossy objects reflect.\n- For loops: N = seconds × fps. Author frames F…F+N, export F…F+N−1, and compare frame F+N against F for position, velocity, lighting and particles. Use integer wheel/rotation counts where the seam must match.\n- Fix the biggest visible mismatch, re-capture, repeat. Ask the human for notes in the same chat — good results take many steering rounds (one swinging-game build took ~68 prompts over 23 hours), not one shot.\n\n## 4. Two-prompt escalation (fast route)\n\n- **Prompt 1 — build it:** the full brief above, ending with \"build everything from scratch, keep testing until it looks and feels finished\".\n- **Prompt 2 — AAA pass:** \"Replace every placeholder with detailed custom models, push lighting, materials, density and animation, take as long as needed, iterate on captured frames, no shortcuts.\" Optionally add a twist that transforms the world (season, era, genre).\n\n## 5. Sound\n\nSynthesize sound in code where possible (bells, swells, keystrokes, engine hum, rain) or use cleared CC0 recordings. Tie each hit to an on-screen action; the piece must still read with sound off.\n\n## 6. Finish and deliver\n\n- Keep a clean master plus breakdown passes (final → clay → wireframe) — they are the most shared part of these posts.\n- Decode the final export with ffprobe: duration, frame count, resolution, fps, audio. Inspect first/last frames.\n- Deliver: master MP4, editable project, stills, one-line credits, the exact prompts used, and honest limits (what was measured vs. eyeballed).\n"
+    },
+    {
+      "key": "board",
+      "label": "Storyboard first",
+      "name": "astra-motion-storyboard",
+      "hint": "use before you spend on long renders or generations. you get the idea as stills on the actual music.",
+      "skill": "---\nname: astra-motion-storyboard\ndescription: Plan a code-made motion video before spending on renders: brief, concept, reference board, named shot list and a stills animatic cut to music.\n---\n\n# Astra Motion Video: Storyboard first\n\n## Mode: storyboard first\n\nStop before anything expensive.\n1. Write the five-block brief and pitch three concepts; recommend one.\n2. Build the reference board (light, materials, composition, detail).\n3. Write the named shot list with durations and key-pose frame numbers.\n4. Block every shot with simple shapes at real scale, render one still per shot and cut an animatic to the music with shot names burned in.\n5. Estimate render time and any paid generations for the full piece. Do not render final frames or call paid APIs until the user approves.\n\nA playbook by @0xMovez for turning one brief into a finished motion piece made with code: a Blender cinematic loop, a photoreal Three.js walk-through, a kinetic-type launch film or a playable trailer. Distilled from public work by @norio, @TokenGremlin, @max7dev, @Dimillian, @earthtojake, @AmirMushich, @mizugame_22, @MaksZeD, @kevin_t_ngo, @xikhar, @dhruvalgolakiya, @MengTo, @oguzsai and @pradeepXkapoor (links in the site's credits).\n\n## 1. Pick the pipeline before writing code\n\n| Want | Pipeline | Deliver |\n| --- | --- | --- |\n| Seamless 3D loop, product shot, \"how it was built\" reveal | Blender (Cycles) driven by Python scripts | .blend, clean MP4, clay/wireframe pass |\n| Walkable photoreal scene or trailer recorded in-engine | Three.js r18x + WebGL2/WebGPU, single HTML or Vite repo | playable link + captured 4K clip |\n| Launch film with kinetic type, UI mockups, photo cards | Python draws every frame (NumPy/Pillow), FFmpeg encodes | 1920×1080 or 1080×1920 MP4, preview stills |\n| Heavy assets (characters, vehicles, rigs) | Blender + a 3D-gen or image-gen API (fal, Tripo, image models) for textures and references | asset list with licenses |\n\nCheck that the tools exist (blender, python3, ffmpeg/ffprobe, node). Say what is missing before installing anything. Never use unlicensed models, music or footage; record credits for every external asset.\n\n## 2. Write the brief in five blocks\n\nEvery strong prompt in the source posts has the same skeleton. Fill each block; keep it concrete.\n\n1. **Stage / motif** — one specific place and moment (a rain-soaked Tokyo alley at magic hour, an abandoned rail terminal reclaimed by plants). List 10+ props at walking height and the wear on them: rust, cracks, moss, puddles, peeling paint.\n2. **Material contrast** — say which surfaces are matte and which are mirror-like, and why the light makes the difference visible (wet asphalt vs. dry mortar, sea glare vs. ballast).\n3. **Light and atmosphere** — time of day, key direction, sky gradient, practical lights and their colour temperature against the sky, haze or volumetrics.\n4. **Camera and experience** — eye height, lens, movement (bodycam bob, dolly, orbit, groove-level follow), auto exposure, slight distortion and grain. For loops: duration, fps, aspect.\n5. **Workflow and quality bar** — the agent must run the scene, capture frames from several named angles, compare against references and keep iterating; allow parallel sub-agents split by layer (render core / architecture / props / textures).\n\nAdd a last line: \"No placeholders, no pre-rendered backgrounds, no fake gameplay. Measure performance and report it.\"\n\n## 3. Prove the motion before polish\n\n- Block the shot in real units first. Map key poses, reveals and the resting point to frame numbers.\n- Render a low-res motion test plus stills at the hardest angles. Check silhouette at phone size, horizon, contact with the floor and what glossy objects reflect.\n- For loops: N = seconds × fps. Author frames F…F+N, export F…F+N−1, and compare frame F+N against F for position, velocity, lighting and particles. Use integer wheel/rotation counts where the seam must match.\n- Fix the biggest visible mismatch, re-capture, repeat. Ask the human for notes in the same chat — good results take many steering rounds (one swinging-game build took ~68 prompts over 23 hours), not one shot.\n\n## 4. Two-prompt escalation (fast route)\n\n- **Prompt 1 — build it:** the full brief above, ending with \"build everything from scratch, keep testing until it looks and feels finished\".\n- **Prompt 2 — AAA pass:** \"Replace every placeholder with detailed custom models, push lighting, materials, density and animation, take as long as needed, iterate on captured frames, no shortcuts.\" Optionally add a twist that transforms the world (season, era, genre).\n\n## 5. Sound\n\nSynthesize sound in code where possible (bells, swells, keystrokes, engine hum, rain) or use cleared CC0 recordings. Tie each hit to an on-screen action; the piece must still read with sound off.\n\n## 6. Finish and deliver\n\n- Keep a clean master plus breakdown passes (final → clay → wireframe) — they are the most shared part of these posts.\n- Decode the final export with ffprobe: duration, frame count, resolution, fps, audio. Inspect first/last frames.\n- Deliver: master MP4, editable project, stills, one-line credits, the exact prompts used, and honest limits (what was measured vs. eyeballed).\n"
+    },
+    {
+      "key": "tune",
+      "label": "Fine-tune",
+      "name": "astra-motion-fine-tune",
+      "hint": "attach your current cut and notes. Astra changes only what you ask for, in a new version.",
+      "skill": "---\nname: astra-motion-fine-tune\ndescription: Apply editor-style notes to an existing code-made motion video: change only what is asked, keep everything else, deliver a new version with a changelog.\n---\n\n# Astra Motion Video: Fine-tune\n\n## Mode: fine-tune\n\nThe user has a version they mostly like.\n1. Open the latest approved version and its project files; never edit them in place, work on a copy named v[n+1].\n2. For each note: find the shot or timecode, say what you will change, what stays fixed, and whether it needs a re-render.\n3. Change only what the notes ask for. Keep music position, timing and approved shots unless a note says otherwise.\n4. Re-export, ffprobe it, and send a changelog with timecodes plus before/after stills for each note.\n\nA playbook by @0xMovez for turning one brief into a finished motion piece made with code: a Blender cinematic loop, a photoreal Three.js walk-through, a kinetic-type launch film or a playable trailer. Distilled from public work by @norio, @TokenGremlin, @max7dev, @Dimillian, @earthtojake, @AmirMushich, @mizugame_22, @MaksZeD, @kevin_t_ngo, @xikhar, @dhruvalgolakiya, @MengTo, @oguzsai and @pradeepXkapoor (links in the site's credits).\n\n## 1. Pick the pipeline before writing code\n\n| Want | Pipeline | Deliver |\n| --- | --- | --- |\n| Seamless 3D loop, product shot, \"how it was built\" reveal | Blender (Cycles) driven by Python scripts | .blend, clean MP4, clay/wireframe pass |\n| Walkable photoreal scene or trailer recorded in-engine | Three.js r18x + WebGL2/WebGPU, single HTML or Vite repo | playable link + captured 4K clip |\n| Launch film with kinetic type, UI mockups, photo cards | Python draws every frame (NumPy/Pillow), FFmpeg encodes | 1920×1080 or 1080×1920 MP4, preview stills |\n| Heavy assets (characters, vehicles, rigs) | Blender + a 3D-gen or image-gen API (fal, Tripo, image models) for textures and references | asset list with licenses |\n\nCheck that the tools exist (blender, python3, ffmpeg/ffprobe, node). Say what is missing before installing anything. Never use unlicensed models, music or footage; record credits for every external asset.\n\n## 2. Write the brief in five blocks\n\nEvery strong prompt in the source posts has the same skeleton. Fill each block; keep it concrete.\n\n1. **Stage / motif** — one specific place and moment (a rain-soaked Tokyo alley at magic hour, an abandoned rail terminal reclaimed by plants). List 10+ props at walking height and the wear on them: rust, cracks, moss, puddles, peeling paint.\n2. **Material contrast** — say which surfaces are matte and which are mirror-like, and why the light makes the difference visible (wet asphalt vs. dry mortar, sea glare vs. ballast).\n3. **Light and atmosphere** — time of day, key direction, sky gradient, practical lights and their colour temperature against the sky, haze or volumetrics.\n4. **Camera and experience** — eye height, lens, movement (bodycam bob, dolly, orbit, groove-level follow), auto exposure, slight distortion and grain. For loops: duration, fps, aspect.\n5. **Workflow and quality bar** — the agent must run the scene, capture frames from several named angles, compare against references and keep iterating; allow parallel sub-agents split by layer (render core / architecture / props / textures).\n\nAdd a last line: \"No placeholders, no pre-rendered backgrounds, no fake gameplay. Measure performance and report it.\"\n\n## 3. Prove the motion before polish\n\n- Block the shot in real units first. Map key poses, reveals and the resting point to frame numbers.\n- Render a low-res motion test plus stills at the hardest angles. Check silhouette at phone size, horizon, contact with the floor and what glossy objects reflect.\n- For loops: N = seconds × fps. Author frames F…F+N, export F…F+N−1, and compare frame F+N against F for position, velocity, lighting and particles. Use integer wheel/rotation counts where the seam must match.\n- Fix the biggest visible mismatch, re-capture, repeat. Ask the human for notes in the same chat — good results take many steering rounds (one swinging-game build took ~68 prompts over 23 hours), not one shot.\n\n## 4. Two-prompt escalation (fast route)\n\n- **Prompt 1 — build it:** the full brief above, ending with \"build everything from scratch, keep testing until it looks and feels finished\".\n- **Prompt 2 — AAA pass:** \"Replace every placeholder with detailed custom models, push lighting, materials, density and animation, take as long as needed, iterate on captured frames, no shortcuts.\" Optionally add a twist that transforms the world (season, era, genre).\n\n## 5. Sound\n\nSynthesize sound in code where possible (bells, swells, keystrokes, engine hum, rain) or use cleared CC0 recordings. Tie each hit to an on-screen action; the piece must still read with sound off.\n\n## 6. Finish and deliver\n\n- Keep a clean master plus breakdown passes (final → clay → wireframe) — they are the most shared part of these posts.\n- Decode the final export with ffprobe: duration, frame count, resolution, fps, audio. Inspect first/last frames.\n- Deliver: master MP4, editable project, stills, one-line credits, the exact prompts used, and honest limits (what was measured vs. eyeballed).\n"
+    }
+  ]
+}

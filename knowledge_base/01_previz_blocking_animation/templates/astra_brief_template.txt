@@ -1,0 +1,27 @@
+Build a continuous 3D Three.js blocking previz in `<SESSION_DIR>\artifacts\previz_src` (`./three.js` is already here). Render a synchronized linear view-space depth pass ONLY if ControlNet A–D mode is requested.
+
+Environment & strict storage rules:
+- Use `./three.js`, `V:\Tela_Output\Monociclo_Compare\Blocking_H3_5s\work\node_modules\puppeteer-core`, and headless Chrome `C:/Program Files/Google/Chrome/Application/chrome.exe` with `['--no-sandbox','--no-proxy-server','--disable-extensions','--disable-background-networking','--disable-sync','--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-first-run']`.
+- Keep ALL temp files, `TEMP`, `TMP`, `TMPDIR`, and Chrome `userDataDir` strictly inside `V:\Tela_Cache\tmp\<unique_profile>`. Never write to `C:`.
+- Stream PNGs directly into FFmpeg pipe (`-f image2pipe -vcodec png -i pipe:0`, `yuv420p`, `crf 10` for RGB, `crf 0` for Depth if enabled).
+
+Format & variants:
+- Source previz resolution: `<WIDTH>x<HEIGHT>` (`24 fps`, `<FRAMES>` frames, e.g. `896x384` @ `362` frames for 15s, NO cuts).
+- Target Direct 1/4 Ref-VAE guide (default `v4fl_marked` workflow): also export a muted 1/4-scale MP4 (`(W/4)//16*16 x (H/4)//16*16`, e.g. `336x144` for `1344x576` final, `yuv420p`, `crf 14`, `-an`).
+- Select variants needed (`marked` is DEFAULT; keep alternatives selectable):
+  - `marked` (**DEFAULT**): semantic color-coded cuboids + stencil tags (`P1 #22C55E`, `P2 #EF4444`, `P3 #2563EB`, `CAR #C026D3`, `RAMP #F97316 >>>`, `GAP #FACC15/#111111` rim, background strictly monochrome gray) + standalone `markers_legend.png`.
+  - `cubes_color`: clean solid color-coded actor cuboids ONLY (`P1/P2/P3/CAR`, NO text stencils, NO chevron arrows, NO orange ramp fill, NO hazard stripes; ramp and crater stay neutral gray).
+  - `cubes`: pure matte neutral-gray bounding cuboids (no colors, no text labels, shared spline/keyframes).
+  - `detailed`: rounded `?form=1` silhouette (NO flat square overhead canopy roof!).
+
+Depth shader convention (OPTIONAL — only when generating a ControlNet Union 2.0 INT8 Depth pass):
+- **Closer = bright/white (`#FFFFFF`), farther = dark, sky = pure black (`#000000`)**.
+- Linear formula: `float value = clamp((far - zView) / (far - near), 0.0, 1.0);` (tune `near` / `far`, zero fog/smoke sprites).
+
+Scene, terrain, action & timing beats:
+- <Describe terrain/hills/curves, obstacles/ramps, actors, gesture beats, camera orbit angles & elevation.>
+
+Verification (FFmpeg 8 rules):
+- Verify `ffprobe` (`width`, `height`, `pix_fmt=yuv420p`, `r_frame_rate=24/1`, `nb_frames`) on every MP4.
+- Render `3x3` contact sheets using FFmpeg 8 flags: `-fps_mode passthrough` (never deprecated `-vsync 0`), place `drawtext=fontfile='C\:/Windows/Fonts/consola.ttf':text='f%{n}'` **BEFORE** `select='...'`.
+- Output exact launch/apex/landing frames + seconds, camera azimuth/elevation range, depth `near`/`far` (if rendered), and `ffprobe` output.

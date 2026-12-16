@@ -1,0 +1,44 @@
+def board(name):
+    src=dst/f'{name}_draft.mp4'
+    folder=out/'Review'/'Takes'
+    folder.mkdir(parents=True,exist_ok=True)
+    meta=json.loads(sp.check_output([str(root/'bin/ffprobe.exe'),'-v','error','-select_streams','v','-show_entries','stream=nb_frames,width,height,avg_frame_rate','-of','json',str(src)]))['streams'][0]
+    if meta.get('nb_frames')!='96' or meta.get('avg_frame_rate')!='24/1' or meta['width']!=1344 or meta['height']!=768:raise RuntimeError(meta)
+    sp.run([str(root/'bin/ffmpeg.exe'),'-v','error','-nostdin','-y','-i',str(src),'-an','-vf',"select='not(mod(n,4))',crop=1344:756,scale=264:148,tile=4x6:padding=3:margin=3",'-q:v','2','-frames:v','1',str(folder/f'{name}.jpg')],check=True)
+def run(names):
+    logs.mkdir(exist_ok=True);dst.mkdir(exist_ok=True)
+    def status(state,name):
+        (logs/'queue.json').write_text(json.dumps(dict(state=state,current=name,order=names,completed=[s for s in names if (dst/f'{s}_draft.mp4').is_file()],updated=time.strftime('%Y-%m-%d %H:%M:%S')),indent=2),encoding='utf8')
+    for n in names:inputs(n)
+    enabled=load(root/'studio_config.json').get('gpu_auto_thermal',True)
+    for name in names:
+        if (out/'PAUSE').exists():status('paused',name);return
+        records=sorted(logs.glob(name+'_2*.json'))
+        last=load(records[-1]) if records else {}
+        if last.get('status')=='running':raise RuntimeError('Pending check for '+name)
+        if last.get('verified'):
+            assert last['sha256_prompt']==inputs(name)[0]['prompt_sha256']
+            board(name);continue
+        status('rendering',name)
+        ctrl=ThermalController(lambda:temperatures(shutil.which('nvidia-smi')))
+        ctrl.start(enabled)
+        try:
+            channel=ctrl.connect(0,tmp)
+            if not channel:raise RuntimeError('No thermal channel')
+            execute(name,ctrl,channel)
+            status('review',name)
+            board(name)
+        except BaseException:
+            status('stopped',name);raise
+        finally:ctrl.close()
+    status('verified',None)
+if __name__=='__main__':
+    order=['P05','P06','P07','P09','P10','P04','P01','P02','P03','P08','P11','P12','P13','P14','P15','P16','P17','P18']
+    if sys.argv[1:]==['--validate']:
+        assert sorted(order)==[s['id'] for s in load(out/'Takes.json')['shots']]
+        assert workflow.is_file() and python.is_file() and tmp.is_dir()
+        r=[inputs(n) for n in order]
+        print('Inputs verified',len(r),'references',sum(len(x[2]) for x in r),'thermal',load(root/'studio_config.json').get('gpu_auto_thermal',True),'free GiB',shutil.disk_usage(out).free//(1024**3))
+    elif sys.argv[1:]==['--all']: run(order)
+    elif len(sys.argv)>1: run(sys.argv[1:])
+    else:print('Supply --validate or an explicit take selection.')

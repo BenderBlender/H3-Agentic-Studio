@@ -1,0 +1,7 @@
+Repository: https://github.com/studioigor/3d-artist-skill
+Branch: main
+Commit SHA: 2de782b8afac1f59d8c8ac136f027e3a62ff0b28
+Commit Date: 2026-12-15T07:33:54Z
+Commit Message: 3d-artist: Blender skill for Codex and Claude Code
+License: MIT
+Staged At: 2026-12-15T16:57:36+03:00

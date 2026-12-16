@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Скилл 03 · Арт-дирекшн и измеримая 3D-критика в Blender</title>
+<style>
+  @page { size: A4; margin: 12mm 13mm 13mm 13mm; }
+  * { box-sizing: border-box; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; background: #ffffff; font-size: 9.4pt; line-height: 1.42; margin: 0; }
+  .hero { background: linear-gradient(135deg, #0f172a 0%, #0369a1 100%); color: #f8fafc; padding: 16px 20px; border-radius: 10px; margin-bottom: 12px; }
+  .hero .kicker { font-size: 8.2pt; letter-spacing: 1.3px; text-transform: uppercase; color: #bae6fd; font-weight: 700; margin-bottom: 4px; }
+  .hero h1 { margin: 0 0 6px 0; font-size: 16pt; font-weight: 700; }
+  .hero p { margin: 0; color: #e2e8f0; font-size: 9.3pt; }
+  code { font-family: 'Consolas', monospace; font-size: 8.5pt; background: #f1f5f9; padding: 1px 4px; border-radius: 4px; }
+  .hero code { background: rgba(255,255,255,0.18); color: #fff; }
+  h2 { font-size: 11.2pt; color: #1e3a5f; border-bottom: 2px solid #cbd5e1; padding-bottom: 2px; margin: 10px 0 6px 0; page-break-after: avoid; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+  .card { border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 10px; background: #f8fafc; break-inside: avoid; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 8px 0; font-size: 8.6pt; break-inside: avoid; }
+  th, td { border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; vertical-align: top; }
+  th { background: #e2e8f0; font-weight: 700; }
+  figure { margin: 6px 0; border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px; background: #f8fafc; break-inside: avoid; }
+  figure img { width: 100%; height: auto; display: block; border-radius: 4px; }
+  figcaption { font-size: 8.2pt; color: #334155; margin-top: 5px; }
+</style>
+</head>
+<body>
+<div class="hero">
+  <div class="kicker">СКИЛЛ #03 · STUDIOIGOR / 3D-ARTIST-SKILL · BLENDER</div>
+  <h1><code>03_blender_3d_artist</code> — Арт-дирекшн и 10×10 критика в Blender</h1>
+  <p>Методика создания и визуальной приёмки 3D-сцен, локаций и персонажей по референсу или арт-брифу с измеримой сверкой пропорций и диагностикой освещения.</p>
+</div>
+
+<figure>
+  <img src="../03_blender_3d_artist/examples/banner.png" alt="3d-artist skill banner">
+  <figcaption>Исходный пакет: <code>studioigor/3d-artist-skill</code> (MIT). Скрипты сверки: <code>reference_code/render_verify_blend.py</code> и <code>compare_grid_overlay.py</code>.</figcaption>
+</figure>
+
+<h2>1. Когда предлагать этот скилл</h2>
+<div class="grid2">
+  <div class="card">
+    <strong>Воссоздание по референсу</strong><br>
+    Нужно собрать сцену, пропс или персонажа в Blender с точным попаданием в силуэт, композицию, фокусное расстояние и свет.
+  </div>
+  <div class="card">
+    <strong>Визуальный аудит рендера</strong><br>
+    Нужно найти и исправить «парящие» контакты, плоский свет, клиппинг экспозиции, «наклеенные» текстуры или фликер в анимации.
+  </div>
+</div>
+
+<h2>2. Цикл сверки по сетке 10×10</h2>
+<table>
+  <thead><tr><th>Шаг</th><th>Действие</th><th>Что проверяем</th></tr></thead>
+  <tbody>
+    <tr><td><strong>1. Разметка</strong></td><td>Накладываем сетку 10×10 на референс до детализации</td><td>Кроп, горизонт, схождение, координаты якорей в <code>%</code> кадра</td></tr>
+    <tr><td><strong>2. Ранний рендер</strong></td><td>Рендерим блокинг из той же камеры (<code>render_verify_blend.py</code>)</td><td>Полный силуэт и негативные пространства без растяжения</td></tr>
+    <tr><td><strong>3. Диагностика</strong></td><td>Сравниваем ячейки (<code>compare_grid_overlay.py</code>)</td><td>Общий сдвиг → камера; глубина → дистанция; локальный → форма/поза</td></tr>
+    <tr><td><strong>4. Проверка симптомов</strong></td><td>Нейтральный clay, единое цветовое пространство, тест движения</td><td>Контакты с опорой, отклик материалов, стабильность в динамике</td></tr>
+  </tbody>
+</table>
+</body>
+</html>

@@ -1,5 +1,16 @@
 # `tela` Agent Instructions
 
+For the local Windows installation, read [START_HERE.md](START_HERE.md) first. Verify write access to `V:\Tela_Output` and `V:\Tela_Cache` before rendering. Keep new outputs on V: and existing project files in place.
+
+## Project Knowledge Base (Скиллы-Проекты)
+
+Reusable project pipelines, animation/previz styles, Neon & Astra playbooks, and accumulated experiment logs live in **[`knowledge_base/`](knowledge_base/INDEX.md)**:
+- **[`knowledge_base/INDEX.md`](knowledge_base/INDEX.md)** — registry of all active project skills (human guide: **[`knowledge_base/00_Knowledge_Base_Guide_RU.pdf`](knowledge_base/00_Knowledge_Base_Guide_RU.pdf)**).
+- **[`knowledge_base/01_previz_blocking_animation/SKILL.md`](knowledge_base/01_previz_blocking_animation/SKILL.md)** — complete Neon + Astra 3D previz (`v4fl_marked` 1/4 Ref-VAE default across `marked`/`cubes_color`/`cubes`/`detailed`, plus selectable `v4ref`, `base25`, ControlNet **A–D**, and 2K Regenerate).
+- **[`knowledge_base/02_narrated_2d_cartoon/SKILL.md`](knowledge_base/02_narrated_2d_cartoon/SKILL.md)** — рисованный 2D-мультфильм по фонограмме, от режиссуры и превиза до проверки дублей, шумов и английских субтитров.
+- **[`knowledge_base/07_banodoco_hivemind/SKILL.md`](knowledge_base/07_banodoco_hivemind/SKILL.md)** — быстрый read-only поиск практик, настроек, LoRA и воркфлоу по **MiniMax-H3** в живой базе Banodoco Hivemind (`banodoco/hivemind` + `brain-of-bndc`).
+- **[`knowledge_base/HOW_TO_ADD_SKILL.md`](knowledge_base/HOW_TO_ADD_SKILL.md)** — mandatory contract when the user asks any agent to create a new project skill folder (`NN_<slug>` on `M:`, heavy media/caches on `V:`, zero hardlinks, PDF rebuild).
+
 ## Coding Style & Performance Engineering
 
 Before editing `native/src/` or `native/apps/`, follow both core engineering guides:
@@ -91,6 +102,44 @@ Printed automatically to `stderr` at the end of every `tela render` run:
 - **Test failure, cache, and reload paths:** Explicitly test missing/unreadable files, corrupt or stale cache entries, concurrent writers, live option reloads, and unsupported-hardware skip/error paths rather than only the happy path.
 - **Clean-checkout reproducibility:** Verify builds, linters, tests, and CLI workflows from a clean build tree with no hidden local scripts, private machine paths, or stale build artifacts.
 
+## Tela Flow (Node Editor & Modular Pipelines)
+
+Use **[docs/TELA_FLOW_AGENT_GUIDE.md](docs/TELA_FLOW_AGENT_GUIDE.md)** whenever operating or extending **Tela Flow** (`tela_flow/`, launcher **[start_tela_flow.bat](start_tela_flow.bat)**, 11 packs / 27 nodes / 22 templates). Always query `/api/flow/engine` and `/api/flow/catalog`, validate graphs with `POST /api/flow/plan` before `POST /api/flow/run`, inspect `[tela:perf]` telemetry, keep sessions/cache/temp strictly on `V:` (`V:\Tela_Output\Sessions`, zero hardlinks), and preserve Open H3 `#10` defaults. For 3D previz / blocking (`v4fl_marked` 1/4 Ref-VAE default across 4 styles, with selectable `v4ref`/`base25` and `:prompt` + ControlNet Depth presets **A–D**), follow **[docs/BLOCKING_WORKFLOW_GUIDE.md](docs/BLOCKING_WORKFLOW_GUIDE.md)**.
+
+## Prompting Guides (Local)
+
+Before writing generation prompts or driving **Tela Studio**, consult the local prompt engineering guides in **[docs/prompt_guides/](docs/prompt_guides/)** (also indexed for Studio agents in **[studio/PROMPT_GUIDES.md](studio/PROMPT_GUIDES.md)**):
+- **[docs/BLOCKING_WORKFLOW_GUIDE.md](docs/BLOCKING_WORKFLOW_GUIDE.md)** — Agent guide for 3D previz/blocking (`v4fl_marked` 1/4 Ref-VAE default, 4 previz styles, 2K Regenerate, and selectable `:prompt` + ControlNet A–D / 6-section prompts).
+- **[docs/prompt_guides/TELA_PROMPTING_CHEATSHEET.md](docs/prompt_guides/TELA_PROMPTING_CHEATSHEET.md)** — `tela.exe` C++ prompt/token behavior, Studio AI prompt endpoints, and copyable Base / Ref2VA / Seedance / JSON+H3 templates.
+- **[docs/prompt_guides/VIDEO_PROMPT_WRITING_GUIDE_base_en.md](docs/prompt_guides/VIDEO_PROMPT_WRITING_GUIDE_base_en.md)** — Official MiniMax-H3 `T2VA`/`I2VA`/`FL2VA`/`L2VA` guide.
+- **[docs/prompt_guides/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md](docs/prompt_guides/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md)** — Official MiniMax-H3 `Ref2VA` full-reference guide.
+- **[docs/prompt_guides/MINIMAX_H3_OFFICIAL_SKILL.md](docs/prompt_guides/MINIMAX_H3_OFFICIAL_SKILL.md)** — Official MiniMax `h3-prompt-writing` skill.
+- **[docs/prompt_guides/SEEDANCE_2_PROMPTS_GUIDE.md](docs/prompt_guides/SEEDANCE_2_PROMPTS_GUIDE.md)** — Seedance 2.5 structured multimodal & JSON/block prompting guide.
+
 ## Apples-to-Apples Benchmarks
 
 - Every benchmark or comparison MUST be strictly apples-to-apples (identical task, inputs, resolution, frame count, attention/quant mode, and measured hardware — zero mixed workloads, zero unmeasured bars).
+
+## Studio GPU temperature control
+
+Studio enables automatic thermal pacing by default. Respect the saved `gpu_auto_thermal` choice. Keep the Studio-provided shared duty channel in the environment of both native passes. Standalone CLI jobs continue to use their own settings. See [temperature control and build instructions](docs/STUDIO_THERMAL.md).
+
+## Open H3 Regenerate 2K
+
+Keep X2 Detail VAE preview and B32 reference enhancement off by default in Tela and Studio. Use the original references and native draft decoder unless explicitly requested. The owner selected this after [comparing drafts #10, #11 and #12](Monociclo_Compare/Sofia_Spark_OFF_06_08_09/Compare_10_11_12.html). Regenerate 2K remains independent.
+
+Keep Spark off for all new drafts in Tela and Studio, including Turbo v4 and Turbo 8step. Keep Spark on for Regenerate 2K (IC, standard and tiled). The owner chose this after reviewing vehicle motion in [the Spark comparison](Monociclo_Compare/Turbo8_080_NoDistance/Compare_05_06_Spark.mp4). Verify both stage settings in the workflow manifest. Only use Spark on a draft for an explicitly requested comparison.
+
+Distance Attention is off by default for new Turbo drafts. To enable [preset B](Monociclo_Compare/Distance_Faces/REPORT.html), pass `--draft-distance-attention` to the workflow or set `draft_distance_attention=true` in MCP. Apply it only to the first two draft steps. Keep it off in Regenerate 2K. This choice is independent of Sigma Refiner. Dynamic CFG runs only in single-window drafts. Keep CFG 1 for Regenerate 2K.
+
+Keep CodecOPSD off by default (`--ref-tokens full`) across Tela, Studio, MCP, and Tela Flow. The weights and UI/CLI switches remain installed for opt-in use only. The owner selected this after reviewing the A/B comparisons (`V:\Tela_Output\CodecOPSD_AB_Tests\01_AIBrief_Ref\Compare.html` and `V:\Tela_Output\CodecOPSD_AB_Tests\02_Riviera_Blocking_1344\Compare.html`), as CodecOPSD degrades final visual fidelity.
+
+Use [the shared Tela and Studio workflow](docs/OPEN_H3_REGENERATE.md) for two-pass 2K generation. Pass the fresh native draft latent, original prompt, and ordered source image references together into Regenerate. The default is IC hf8 (Ref2VA, eight fixed steps starting at sigma 1, full draft as a video reference). The owner chose [draft #10](Monociclo_Compare/Sofia_Spark_OFF_06_08_09/Compare.html) as the default (`turbo_8step_dynamic_cfg`, Dynamic CFG base 1.1, schedule `0.9 1.1 3.0 0.0`) and #09 second (`turbo_8step`, CFG 1). Both use Turbo 8step at 80%, eight Euler steps and Spark off. Keep draft Sigma Refiner and Distance Attention off unless requested independently. Use #09 for Prompt Relay and explicit draft windows. Preserve Turbo v4 at 100% as the third option. To select the previous standard Regenerate profile use --refine-steps 5 --start-sigma 0.48 or video_pipeline=open_h3_regenerate. Keep the three-step profile for baseline runs and select the fourth-step Sigma Refiner explicitly for tests.
+
+## Reference Image Size (`:match` Default & `:max` Prompt)
+
+Keep `:match` (`comfy_match`) as the default reference image size in Studio and Tela Flow (`tela_native` / `tela_image`). When the user launches a generation through an agent rather than setting per-reference sizes manually, always ask upfront whether specific references (such as faces or key hero details) should be upgraded to `:max` — and which ones — instead of silently downscaling them (e.g. to `:0.25mp`).
+
+## No Silent Shortcuts or Quality Trade-offs
+
+Never silently shorten frame count / duration, reduce resolution, downscale references, lower step count, or swap models/LoRAs/profiles to speed up or "optimize" a generation or test. Always run at the full requested parameters, or explicitly ask the user for approval before applying any shortcut or quality/speed trade-off.

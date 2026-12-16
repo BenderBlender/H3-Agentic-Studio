@@ -1,0 +1,39 @@
+Primary Read-Only Client & Skill Repository: https://github.com/banodoco/hivemind
+Branch: main
+Commit SHA: c2cc2640bb71d06fde50235971c58a3b2b581caf
+Commit Date: 2026-12-04T13:58:43Z
+License: MIT (see upstream/LICENSE)
+
+Companion Bot / Collector Repository (User Reference): https://github.com/banodoco/brain-of-bndc
+Branch: main
+Commit SHA: 6be9c1f6410512943b5fd3cbe344652586aba4ee
+Commit Date: 2026-12-13T20:27:40Z
+Relationship: Discord bot & Supabase archive collector feeding the same live public PostgREST corpus at https://ujlwuvkrxlvoswwkerdf.supabase.co/rest/v1 (read-only tool in src/features/support/tools_support.py uses the identical public endpoint and publishable anon key). Not cloned into M: (~82 MB, requires private Discord bot token and SUPABASE_SERVICE_KEY to operate, contains no standalone read CLI).
+
+Full Offline Dataset Archive: https://huggingface.co/datasets/Banodoco/discord-archive
+Public PostgREST Endpoint: https://ujlwuvkrxlvoswwkerdf.supabase.co/rest/v1
+Public Anon Publishable Key: sb_publishable_O38oPBafrBoFrpi_rlWJvA_UJrulFsx
+
+Omitted Upstream Paths (kept out of M: to enforce HOW_TO_ADD_SKILL.md size & read-only rules):
+- assets/mascot/*.mov, *.mp4, *.png (heavy media binaries)
+- eval/, docs/hybrid-search/, .megaplan/ (benchmark harnesses, planning docs, and JSON fixtures)
+- schema/, supabase/ (server SQL migrations and edge function sources)
+- executors/contribute/, executors/ingest_*/, cli.py (write-path tools; skill 07 is strictly read-only)
+- scripts/export_discord_channel.py (uses POSIX-only fcntl module, incompatible with Windows)
+
+Staged At: 2026-12-16T15:06:33+03:00 (13 files, 115318 bytes total, zero hardlinks/symlinks)
+
+Vendored File Checksums (SHA-256):
+- upstream/LICENSE (1065 B): b582eb53145e858e3c16684004fc250bb6a108a1a173cdbc2f2fea2be2f41d8d
+- upstream/README.md (3812 B): 283eabc1be5caac88d873f7c42d657cd108ae22f18a712329051a1d2ddf665c4
+- upstream/AGENTS.md (4961 B): ab7be4a8078cfb1a78079359e060021a732ac362cb84515aae697339a454e476
+- upstream/SKILL.md (20968 B): 37fb1446b5418d21658ae8304430800054ef8771e714493f9eb952cf70859293
+- upstream/pack.yaml (20955 B): 805e31237b22f2e196a23dd5d4a077f24af48164ef641ead385ace9a95dbb600
+- upstream/executors/__init__.py (33 B): 5a7f2f6a6136758ddd85c47cf1012bf4d995590c7d49ae6e10265075943eb675
+- upstream/executors/_common.py (16280 B): 87fb8647403715c1b24fde83a758f345dac4e83dd93ea34115d97fe5e3c2d3da
+- upstream/executors/search/__init__.py (36 B): ace40d72c12bad1f924f377a193d0ab73ad90cbe66ac748d10e664b77c3379a8
+- upstream/executors/search/run.py (38919 B): 70b5ef88320ee2d839facba639f7d6de4690a9fb88b602e6c4bf19399a3169d4
+- upstream/executors/get_item/__init__.py (38 B): adfcb583e67d22d0d36f6e51f5bfe0b4e71ab8d2c4d5450653186b1518f12e70
+- upstream/executors/get_item/run.py (5421 B): 9f3e7ca860d9a0da85593cb07e1f7ad736b39a3c90659a0f1f4e0b4c188fd82a
+- upstream/executors/refresh_media/__init__.py (61 B): e608b667eecce7a8d79aaeec21ee7078ae6254459a1dfb17691baaff5ff0547a
+- upstream/executors/refresh_media/run.py (2769 B): 6d006606b616c0471f0238fab5ddee09eb7d2f30fc162f2f04e411ecbeb2ceb4

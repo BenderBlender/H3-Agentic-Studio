@@ -1,0 +1,14 @@
+# Sfumato tela preset for FL2VA Text-to-Video, Speech, and First/Last-Frame (INT4/W4A8)
+checkpoint=minimax-h3-fl2va-int4.safetensors
+quant=dit=w4a8
+quant=vae-video-dec=int8
+lora=none
+sampler=euler
+cfg=1.0
+steps=25
+shift=6/3
+spark=on
+spark-topk=0.15
+spark-warmup=0.12
+step-cache=tea
+step-cache-thresh=0.30

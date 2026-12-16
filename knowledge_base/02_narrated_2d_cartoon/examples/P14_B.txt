@@ -1,0 +1,22 @@
+subject_definitions:
+<Subject 1> is the supplied olive Godzilla with a golden segmented belly, blue dorsal spikes, three broad ivory claws on each foot and two short outstretched arms in <Picture 1> and <Picture 2>.
+<Subject 2> is the wooden rooftop beside the red star water tower on the right side of the street.
+
+summary:
+[reference generation] Cut to the point of view of the tiny roof underneath a falling giant. In a single four-second low angle take <Subject 1> falls backwards onto <Subject 2>, both arms held clear of the belly for balance.
+
+retention_analysis:
+<Subject 1> (appears in [Shot 1]): fully_preserved - same identity and silhouette. Preserve the gap between both front paws and the belly.
+<Subject 2> (appears in [Shot 1]): fully_preserved - same red metal star water tower and red roofs.
+<Picture 1> (before the shot): partially_preserved - keep the wide balance pose and proportions. Move the camera down to roof level and very close under the feet.
+<Picture 2> (after the shot): partially_preserved - match the final foot positions, outstretched arms and happy wide mouth, from a much lower and closer viewpoint.
+
+detailed_description:
+Classic 1940s American theatrical hand-inked 2D cel animation, bold tapered ink, clear two-tone shadows, golden highlights, painted gouache sets. 
+[Shot 1] Start from a steep low angle looking straight up from a shingled roof, with a thin strip of red shingles at the bottom and the red water tower tight against the right edge of the sky. The huge golden belly already fills the middle of the picture. <Subject 1> bends both knees, leaning back into the air with the two little forearms held wide and reaching forward for balance, as in <Picture 1>. As gravity pulls the heavy pelvis down, the two feet swing up toward our lens in a single smooth arc. The sky disappears behind two large foreshortened brown soles, each with three cream claws. Keep the forearms extended and floating away from the belly, palms toward the viewer, all the way through as in <Picture 2>. One abrupt heavy impact shakes the camera once and brings down the right roof. Let a cloud of dust blow past the camera and settle. No second bounce. One continuous full-frame picture without lettering.
+
+overall_soundscape:
+Heavy air rushing and a single wooden crash.
+
+non_diegetic_music:
+N/A

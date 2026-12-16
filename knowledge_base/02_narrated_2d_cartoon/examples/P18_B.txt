@@ -1,0 +1,23 @@
+subject_definitions:
+<Subject 1> is an antique oval brass flip frame with a rigid sepia print laminated onto each face and two fixed pivot supports, exactly as in <Picture 1>, <Picture 2> and <Picture 3>.
+<Picture 1> shows the original flat sepia print with two pairs of eyes engraved as closed curved lines.
+<Picture 2> shows the solid gold rim edge-on, balanced on the fixed side pivots.
+<Picture 3> shows the reverse sepia print with three heads and matching noses, exactly as printed.
+
+summary:
+[reference generation] One tabletop product shot. A single mechanical half-turn around a horizontal axle reveals the back of <Subject 1>. The two prints are fixed engravings on hard card.
+
+retention_analysis:
+<Subject 1> (appears in [Shot 1]): fully_preserved - preserve printed artwork, rim, thickness and hinges.
+<Picture 1> (front in [Shot 1]): fully_preserved - retain all original printed ink marks, especially the black closed eyelid curves.
+<Picture 2> (mid-turn in [Shot 1]): fully_preserved - two supports and a thin solid gold edge.
+<Picture 3> (reverse in [Shot 1]): fully_preserved - fixed ink lines under glass.
+
+detailed_description:
+[Shot 1] Hand-painted 1940s cartoon background in golden morning light. Tight, fixed lens, a single full bleed shot of an antique collectible. The camera stays centred on the line between the two side pins of <Subject 1>. Start exactly with <Picture 1>. At frame one the top of the rigid frame is already tipping forward toward us. As the rim descends the unmoving print tips forward with it. Every engraved line stays fixed on the printed card, both pairs of eyes permanently closed on this side. At 0.70 seconds reach the exact edge-on view of <Picture 2> with a sharp glint of sunlight. The back face gradually fills the oval with the completely still engraving in <Picture 3>. Stop upright at 1.30 seconds. The back remains on screen through 4.00 seconds. Only the angle of the metal frame and the reflection on its glass change. No living actors, blinking, hands or lettering.
+
+overall_soundscape:
+Soft metallic click in a quiet outdoor ambience.
+
+non_diegetic_music:
+N/A

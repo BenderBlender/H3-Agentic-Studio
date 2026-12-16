@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ночная погоня · Проверка Dynamic CFG в Tela</title>
+<style>
+:root{color-scheme:dark;--ink:#edf4f7;--soft:#afc3ce;--accent:#7ee1d1;--warm:#ffc584;--line:#344453;--bg:#10171e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.52 system-ui,"Segoe UI",sans-serif}
+main{max-width:1192px;margin:auto;padding:clamp(16px,3vw,38px) 20px 80px}header{margin-bottom:20px}
+h1,h2{line-height:1.14;letter-spacing:-.02em;font-weight:630}h1{font-size:clamp(31px,5vw,49px);margin:12px 0 16px}h2{font-size:clamp(24px,3vw,30px);margin:38px 0 14px}
+p{max-width:960px;margin:12px 0}small,.muted{color:var(--soft);font-size:15px}.top{font:600 13px/1.4 system-ui;letter-spacing:.1em;color:var(--warm)}
+aside{padding:14px 19px;background:#173034;border-left:4px solid var(--accent);font-size:19px;max-width:1020px}
+a{color:var(--accent);text-underline-offset:4px;text-decoration-thickness:1px}.id0{color:#d4e3ef}.id2{color:var(--warm)}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:12px 14px 12px 0;border-bottom:1px solid var(--line);vertical-align:top}
+thead th{font-weight:500;font-size:15px;color:var(--soft)}tbody th{font-weight:575}th,.times td{white-space:nowrap}
+.obs td{min-width:210px;width:29%}.obs td:nth-child(3){background:#152729;padding-left:12px}.obs td:last-child{padding-left:12px}
+nav{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:12px 0}
+button{font:inherit;font-size:15px;line-height:1.4;border:1px solid #415666;border-radius:5px;background:#192936;padding:8px 12px;color:#eaf5fb;cursor:pointer}button:hover{background:#264055}
+button[aria-pressed=true]{background:var(--accent);color:#0e2930;border-color:var(--accent);font-weight:600}
+button:focus-visible,a:focus-visible{outline:2px solid var(--warm);outline-offset:3px}
+video,img{display:block;width:100%;background:#0a0f14;border-radius:4px}video{max-height:74vh;object-fit:contain}
+output{margin-left:auto;color:var(--soft);font-variant-numeric:tabular-nums;font-size:15px}
+#events button{padding:6px 10px;background:transparent;color:var(--soft)}#events button:hover{color:white}
+#events{margin-bottom:16px}details{padding:16px 0;margin-top:16px;border-top:1px solid var(--line)}summary{color:var(--accent);cursor:pointer}
+footer{font-size:15px;color:var(--soft);border-top:1px solid var(--line);padding-top:12px}
+@media(max-width:670px){main{padding:22px 14px 42px}body{font-size:16px}aside{font-size:17px;padding:12px 14px}nav{gap:5px}button{font-size:14px;padding:7px 9px}output{margin-left:0}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="top">TELA &nbsp; / &nbsp; TURBO V4 &nbsp; / &nbsp; 12.12.2026</div>
+<h1>Ночная погоня @@MODE@@</h1>
+<p>Как Dynamic CFG влияет на движение, лица и звук. Один промт, шесть референсов и сид 24107. Три черновика по 10 секунд, 1344 × 576, 24 кадра/с.</p>
+<aside>@@VERDICT@@</aside>
+</header>
+<h2>Исходные ролики со звуком</h2>
+<div class="scroll"><table class="times">
+<thead><tr><th>Открыть MP4</th><th>CFG</th><th>Диффузия</th><th>Весь запуск</th><th>Проверка</th></tr></thead>
+<tbody>@@TIMES@@</tbody></table></div>
+<p class="muted">Диффузия в 01 заняла в @@COST@@ раза больше времени, чем в 00. @@CACHE@@ Время полного запуска включает загрузку моделей, подготовку промта и экспорт. Один замер на вариант.</p>
+<h2>Сравнение на одном таймкоде</h2>
+<p>Сначала сравните 00 и 01. Затем переключитесь на 01 и 02. Во второй паре среднее значение CFG совпадает, меняется только его распределение по шагам.</p>
+<nav id="picks" aria-label="Выбор видео">
+<button data-file="compare.mp4" aria-pressed="true">00 и 01</button>
+<button data-file="mean.mp4">01 и 02</button>
+@@SOURCES@@
+</nav>
+<video id="player" controls playsinline preload="metadata" src="compare.mp4"></video>
+<nav aria-label="Управление воспроизведением">
+<button id="back">← Кадр</button><button id="forward">Кадр →</button>
+<button id="slow">Замедлить до 0,5×</button><button id="big">Во весь экран</button>
+<output id="counter">1 / 240</output>
+</nav>
+<nav id="events" aria-label="Моменты погони">@@JUMPS@@</nav>
+<p class="muted">В парах сохранено исходное разрешение обоих кадров. Звук доступен при выборе одного ролика. Переключение сохраняет позицию, пауза и стрелки позволяют сравнить соседние кадры.</p>
+<p><a href="compare.mp4">Скачать 00 и 01</a> &nbsp; · &nbsp; <a href="mean.mp4">Скачать 01 и 02</a></p>
+<h2>Что получилось по промту</h2>
+<div class="scroll"><table class="obs"><thead><tr><th>Эпизод</th><th class="id0">00 · Контроль</th><th style="color:var(--accent)">01 · YCNodes</th><th class="id2">02 · Постоянный</th></tr></thead>
+<tbody>@@OBS@@</tbody></table></div>
+<p>@@EVIDENCE@@</p>
+@@CROSS@@
+<h2>София в кабине</h2>
+<p>@@FACES@@</p>
+<a href="faces.png"><img src="faces.png" alt="Фрагменты лица Софии в трёх вариантах с таймкодом каждого кадра"></a>
+<p class="muted">Фрагменты исходных кадров увеличены по ближайшему пикселю без повышения резкости. Подпись в пикселях показывает ширину области до увеличения.</p>
+<h2>Одинаковое время во всех трёх роликах</h2>
+<a href="timeline.png"><img src="timeline.png" alt="Одинаковые моменты всех трёх черновиков" loading="lazy"></a>
+<p class="muted">В каждой строке один момент времени. Длительность отдельных планов меняется при смене CFG. Откройте изображение для просмотра в полном размере.</p>
+<details><summary>Настройки и семь фактических значений CFG</summary>
+<p>Turbo v4 при силе 100%, Sigma Refiner 6 + 1, Spark, @@MASK@@, лимит нагрузки 75% с терморегуляцией. В каждом ролике один непрерывный проход. Regenerate 2K в сравнении не участвовал. При CFG выше 1 движок вычисляет второй прогноз на каждом шаге.</p>
+<p>В 01 применена та же зависимость от сигмы, что в дневной серии. Между σ = 3 и σ = 0 значение CFG линейно растёт от 0,9 до 1,1. Turbo v4 использует только часть этого диапазона. В 02 каждый шаг использует среднее арифметическое семи значений 01.</p>
+<div class="scroll"><table class="times"><thead><tr><th>Шаг</th><th>σ</th><th>00</th><th>01</th><th>02</th></tr></thead>
+<tbody>@@STEPS@@</tbody></table></div>
+<p>00 взят из ранее рассчитанного <a href="@@CONTROL@@">@@ORIGINAL@@</a>. Сверены модель, пресет, шаги, промт, порядок и контрольные суммы всех шести референсов. 01 и 02 рассчитаны в отдельной сборке Tela для Dynamic CFG. Проверены журнал каждого шага, латенты и полное декодирование аудио и видео.</p>
+<p>Один сид позволяет сравнить конкретные ролики. Повторные прогоны на этой установке даже с тем же сидом могут немного отличаться.</p>
+<p><a href="@@PROMPT@@">Исходный промт</a> · <a href="checked.json">Проверенные параметры</a> · <a href="thermal.csv">Температура во время 01 и 02</a></p>
+<p>@@REFS@@</p>
+</details>
+<footer><a href="../Dynamic_CFG_Draft/REPORT.html">Предыдущее сравнение на набережной</a></footer>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const player = el("player");
+const picks = Array.from(document.querySelectorAll("[data-file]"));
+const frame = () => Math.min(239, Math.floor(player.currentTime*24 + 0.0001));
+function count() {
+  el("counter").textContent = (frame()+1)+" / 240   ·   "+player.currentTime.toFixed(2).replace(".",",")+" с";
+}
+function seek(n) {
+  player.pause();
+  player.currentTime = (Math.max(0, Math.min(239,n))+.05)/24;
+}
+for (const b of picks) {
+  b.onclick=() => {
+    if(player.getAttribute("src")===b.dataset.file) return;
+    const t=player.currentTime, rate=player.playbackRate, resume=!player.paused;
+    for(const option of picks) option.setAttribute("aria-pressed", String(option===b));
+    player.onloadedmetadata=() => {
+      player.currentTime = Math.min(239.95/24, t);
+      player.playbackRate=rate;
+      if(resume) player.play().catch(()=>{});
+    };
+    player.src=b.dataset.file;
+  };
+}
+for (const b of document.querySelectorAll("[data-frame]")) b.onclick=()=>seek(Number(b.dataset.frame));
+el("back").onclick=()=>seek(frame()-1);
+el("forward").onclick=()=>seek(frame()+1);
+el("slow").onclick=()=>{
+  player.playbackRate=player.playbackRate===1 ? 0.5 : 1;
+  el("slow").textContent=player.playbackRate===1 ? "Замедлить до 0,5×" : "Вернуть 1×";
+};
+el("big").onclick=()=>player.requestFullscreen();
+player.ontimeupdate=count;
+player.onseeked=count;
+player.onloadeddata=count;
+</script>
+</body>
+</html>

@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tela Flow — Нодовый редактор</title>
+  <link rel="stylesheet" href="/flow/flow.css" />
+</head>
+<body>
+  <header class="tf-topbar">
+    <div class="tf-brand">
+      <a class="tf-back" href="/" title="Вернуться в обычную Tela Studio">← Studio</a>
+      <span class="tf-logo">Tela Flow</span>
+      <span class="tf-session-pill" id="sessionPill">Сессия: загрузка...</span>
+    </div>
+
+    <div class="tf-toolbar">
+      <button type="button" class="tf-btn" id="btnAddNode">+ Нода</button>
+      <button type="button" class="tf-btn" id="btnTemplates">Шаблоны</button>
+      <button type="button" class="tf-btn" id="btnSaveWorkflow">Сохранить</button>
+      <button type="button" class="tf-btn tf-btn-primary" id="btnRunAll">▶ Запустить граф</button>
+      <button type="button" class="tf-btn" id="btnRunSelected" title="Запустить выбранную ветку">▶ Ветку</button>
+      <button type="button" class="tf-btn tf-btn-danger hidden" id="btnCancelRun">⏹ Стоп</button>
+    </div>
+
+    <div class="tf-topbar-right">
+      <div class="tf-zoom-group">
+        <button type="button" class="tf-btn tf-btn-sm" id="btnZoomOut">−</button>
+        <span class="tf-zoom-val" id="zoomLabel">100%</span>
+        <button type="button" class="tf-btn tf-btn-sm" id="btnZoomIn">+</button>
+        <button type="button" class="tf-btn tf-btn-sm" id="btnFitView">Fit</button>
+      </div>
+      <div class="tf-thermal-pill" id="thermalPill" title="Температура и авто-лимит GPU">
+        <span id="gpuTempText">GPU — °C</span>
+      </div>
+      <button type="button" class="tf-btn" id="btnLatents">Латенты</button>
+      <button type="button" class="tf-btn" id="btnPacks">Системы Tela</button>
+      <label class="tf-btn" for="importMp4Input" title="Загрузить MP4 или workflow.json">Импорт MP4/JSON</label>
+      <input type="file" id="importMp4Input" accept=".mp4,.json,video/mp4,application/json" hidden />
+    </div>
+  </header>
+
+  <div class="tf-workspace">
+    <aside class="tf-sidebar-left">
+      <div class="tf-library-top">
+        <button type="button" class="tf-btn tf-btn-primary tf-library-btn" id="btnWorkflowLibrary" title="Открыть каталог готовых воркфлоу с описанием и совместимостью весов">
+          ▦ Готовые воркфлоу (на все случаи)
+        </button>
+      </div>
+      <div class="tf-panel-hdr">
+        <span>Сессии по датам</span>
+        <button type="button" class="tf-btn tf-btn-sm tf-btn-primary" id="btnNewSession">+ Новая</button>
+      </div>
+      <div class="tf-session-list" id="sessionsTree"></div>
+
+      <div class="tf-panel-hdr">
+        <span>Запуски (Агенты / CLI / Flow)</span>
+        <button type="button" class="tf-btn tf-btn-sm" id="btnRefreshRuns" title="Обновить">↻</button>
+      </div>
+      <div class="tf-runs-list" id="runsList"></div>
+    </aside>
+
+    <main class="tf-canvas-wrap" id="canvasWrap">
+      <div class="tf-drop-overlay hidden" id="dropOverlay">Отпустите .mp4 или workflow.json для восстановления графа</div>
+      <div class="tf-canvas-stage" id="canvasStage">
+        <svg class="tf-wires-svg" id="wiresSvg"></svg>
+        <div class="tf-nodes-layer" id="nodesLayer"></div>
+      </div>
+
+      <div class="tf-toast-area" id="toastArea"></div>
+      <div class="tf-latent-banner hidden" id="latentBanner">
+        <span id="latentBannerText"></span>
+        <div class="tf-banner-actions">
+          <button type="button" class="tf-btn tf-btn-sm" id="btnBannerKeep">Оставить</button>
+          <button type="button" class="tf-btn tf-btn-sm tf-btn-danger" id="btnBannerDiscard">Удалить незакреплённые латенты</button>
+        </div>
+      </div>
+    </main>
+
+    <aside class="tf-sidebar-right">
+      <div class="tf-tabs">
+        <button type="button" class="tf-tab active" data-rtab="params">Параметры ноды</button>
+        <button type="button" class="tf-tab" data-rtab="provenance">Факт запуска и логи</button>
+      </div>
+      <div class="tf-inspector-body" id="inspectorParams"></div>
+      <div class="tf-inspector-body hidden" id="inspectorProvenance"></div>
+    </aside>
+  </div>
+
+  <!-- Add Node Context Palette -->
+  <div class="tf-popover hidden" id="nodePalette">
+    <div class="tf-popover-hdr">
+      <input type="text" id="paletteSearch" placeholder="Поиск блока..." autocomplete="off" />
+      <button type="button" class="tf-btn tf-btn-sm" id="closePaletteBtn">✕</button>
+    </div>
+    <div class="tf-popover-list" id="paletteList"></div>
+  </div>
+
+  <!-- Templates Modal -->
+  <div class="tf-modal-backdrop hidden" id="templatesModal">
+    <div class="tf-modal tf-modal-lg">
+      <div class="tf-modal-hdr">
+        <h3>Готовые воркфлоу (на все случаи)</h3>
+        <button type="button" class="tf-btn tf-btn-sm" data-close-modal="templatesModal">✕</button>
+      </div>
+      <div class="tf-modal-body" id="templatesBody"></div>
+    </div>
+  </div>
+
+  <!-- Packs Modal -->
+  <div class="tf-modal-backdrop hidden" id="packsModal">
+    <div class="tf-modal tf-modal-lg">
+      <div class="tf-modal-hdr">
+        <h3>Системы, Модели и Возможности Tela</h3>
+        <div>
+          <button type="button" class="tf-btn tf-btn-sm" id="btnReloadPacks">↻ Перезагрузить с диска</button>
+          <button type="button" class="tf-btn tf-btn-sm" data-close-modal="packsModal">✕</button>
+        </div>
+      </div>
+      <div class="tf-modal-body" id="packsBody"></div>
+    </div>
+  </div>
+
+  <!-- Latents Modal -->
+  <div class="tf-modal-backdrop hidden" id="latentsModal">
+    <div class="tf-modal">
+      <div class="tf-modal-hdr">
+        <h3>Управление черновыми латентами (DraftBundle)</h3>
+        <button type="button" class="tf-btn tf-btn-sm" data-close-modal="latentsModal">✕</button>
+      </div>
+      <div class="tf-modal-body" id="latentsBody"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/flow/app.js"></script>
+</body>
+</html>

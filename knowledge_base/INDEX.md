@@ -1,0 +1,24 @@
+# Каталог скиллов-проектов (`knowledge_base/INDEX.md`)
+
+Официальный реестр всех скиллов-проектов. Каждый агент перед созданием или поиском скилла сверяется с этой таблицей.
+
+| № | Папка | Название скилла (`name`) | Для кого | Статус | Обновлён | Когда применять | Точки входа |
+|---|---|---|---|---|---|---|---|
+| `01` | [`01_previz_blocking_animation/`](01_previz_blocking_animation/SKILL.md) | `previz-blocking-animation` | Неон, Астра 6.3, Tela Flow / Studio | `active` (`v2.0`) | `2026-12-16` | Сложная динамичная анимация с 3D-превизом (`marked` по умолчанию, `cubes_color` / `cubes` / `detailed`), стандарт **`v4fl_marked`** (`1/4` Ref-VAE `336×144` + FL2VA + Turbo v4), альтернативы `v4ref` / `base25` / `:prompt` + ControlNet **A–D**, и финал `Open H3 Regenerate 2K` | [`SKILL.md`](01_previz_blocking_animation/SKILL.md) · [`AGENTS.md`](01_previz_blocking_animation/AGENTS.md) · [`Эксперимент`](01_previz_blocking_animation/examples/experiment_showcase.html) · [`README_RU.pdf`](01_previz_blocking_animation/README_RU.pdf) |
+| `02` | [`02_narrated_2d_cartoon/`](02_narrated_2d_cartoon/SKILL.md) | `narrated-2d-cartoon` | Неон, Астра 6.3, Studio / Flow | `active` (`v1.0`) | `2026-12-15` | Рисованный 2D-мультфильм по фонограмме. Режиссура, C+, позы, Ref2VA, пересъёмка, восстановление кропов, шумы и титры | [Навык](02_narrated_2d_cartoon/SKILL.md) · [Роли](02_narrated_2d_cartoon/AGENTS.md) · [Интерактивный PREVIS](02_narrated_2d_cartoon/guides/PREVIS.md) · [Фазы](02_narrated_2d_cartoon/examples/board.html) · [PDF](02_narrated_2d_cartoon/README_RU.pdf) |
+| `03` | [`03_blender_3d_artist/`](03_blender_3d_artist/SKILL.md) | `blender-3d-artist` | Неон, Астра 6.3, Studio | `active` (`v1.0`) | `2026-12-16` | Создание, доработка и измеримая визуальная критика сцен, локаций и персонажей в Blender по референсу или арт-брифу (сетка 10×10, диагностика света/материалов/контактов) | [`SKILL.md`](03_blender_3d_artist/SKILL.md) · [`AGENTS.md`](03_blender_3d_artist/AGENTS.md) · [`README_RU.pdf`](03_blender_3d_artist/README_RU.pdf) |
+| `04` | [`04_astra_environment_motion/`](04_astra_environment_motion/SKILL.md) | `astra-environment-motion` | Астра 6.3, Неон, Studio | `active` (`v1.0`) | `2026-12-16` | Фотореалистичные браузерные 3D-миры (Three.js, WebGPU HDR, гибридный GI, Web Audio — кейс *Afterlight*) и motion-видео на Astra 6.3 (`storyboard` -> `first-cut` -> `fine-tune` по `@0xMovez`) | [`SKILL.md`](04_astra_environment_motion/SKILL.md) · [`AGENTS.md`](04_astra_environment_motion/AGENTS.md) · [`README_RU.pdf`](04_astra_environment_motion/README_RU.pdf) |
+| `05` | [`05_blender_to_web/`](05_blender_to_web/SKILL.md) | `blender-to-web` | Неон, Астра 6.3, Studio | `active` (`v1.0`) | `2026-12-16` | Двухступенчатый пайплайн: командная сборка модели в Blender из файла чисел без ручного моделирования (`blender-by-parts`) + запекание материалов/AO/`_PARTCOLOR` и публикация в 60fps Three.js с teardown (`blender-to-web`) | [`SKILL.md`](05_blender_to_web/SKILL.md) · [`AGENTS.md`](05_blender_to_web/AGENTS.md) · [`README_RU.pdf`](05_blender_to_web/README_RU.pdf) |
+| `06` | [`06_anymachine_rigs_and_shots/`](06_anymachine_rigs_and_shots/SKILL.md) | `anymachine-rigs-and-shots` | Астра 6.3, Неон, Studio | `active` (`v1.0`) | `2026-12-16` | Рабочие механические риги в Blender Python с `0..1` контроллерами и автопроверкой коллизий (`AnyMachine`: из AI-меша, 6-сторонних листов или концепта) + сквозной шот с Houdini VDB и звуком (`Spinner`) | [`SKILL.md`](06_anymachine_rigs_and_shots/SKILL.md) · [`AGENTS.md`](06_anymachine_rigs_and_shots/AGENTS.md) · [`README_RU.pdf`](06_anymachine_rigs_and_shots/README_RU.pdf) |
+| `07` | [`07_banodoco_hivemind/`](07_banodoco_hivemind/SKILL.md) | `banodoco-hivemind` | Неон, Астра 6.3, Studio / Flow | `active` (`v1.0`) | `2026-12-16` | Быстрый read-only поиск находок, настроек, LoRA и воркфлоу по **MiniMax-H3** в живом корпусе Banodoco Hivemind (наполняемом `brain-of-bndc`): `hivemind_h3.py`, 5 каналов `minimax_h3_*` + сводки, защита от `57014`/`404` | [`SKILL.md`](07_banodoco_hivemind/SKILL.md) · [`AGENTS.md`](07_banodoco_hivemind/AGENTS.md) · [`Примеры`](07_banodoco_hivemind/examples/sample_h3_search.md) · [`README_RU.pdf`](07_banodoco_hivemind/README_RU.pdf) |
+
+---
+
+## Системные и справочные файлы базы
+
+- **[`README.md`](README.md)** — человеческий обзор и быстрые команды запуска в чат.
+- **[`00_Knowledge_Base_Guide_RU.pdf`](00_Knowledge_Base_Guide_RU.pdf)** — единый визуальный PDF-каталог для просмотра в проводнике.
+- **[`AGENTS.md`](AGENTS.md)** — обязательные правила среды, дисков `M:`/`V:` и GPU-блокировок.
+- **[`HOW_TO_ADD_SKILL.md`](HOW_TO_ADD_SKILL.md)** — стандарт создания нового скилла (`02_...`, `03_...`) любым агентом.
+- **[`_template_project_skill/`](_template_project_skill/)** — готовый шаблон-скелет папки нового скилла.
+- **[`_build_pdfs.mjs`](_build_pdfs.mjs)** — пересборка всех PDF из `_pdf_src/*.html` через headless Chrome (без нагрузки на GPU).

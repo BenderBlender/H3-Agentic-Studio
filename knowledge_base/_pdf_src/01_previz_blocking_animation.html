@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Скилл 01 (v2.0) · 3D-превиз, v4fl_marked (1/4 Ref-VAE) и 2K Regenerate</title>
+<style>
+  @page { size: A4; margin: 9.5mm 11mm 10mm 11mm; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    color: #0f172a;
+    background: #ffffff;
+    font-size: 9pt;
+    line-height: 1.35;
+    margin: 0;
+  }
+  .hero {
+    background: linear-gradient(135deg, #0f172a 0%, #1d4ed8 100%);
+    color: #f8fafc;
+    padding: 14px 18px;
+    border-radius: 10px;
+    margin-bottom: 10px;
+  }
+  .hero .kicker {
+    font-size: 8pt;
+    letter-spacing: 1.2px;
+    text-transform: uppercase;
+    color: #bfdbfe;
+    font-weight: 700;
+    margin-bottom: 3px;
+  }
+  .hero h1 { margin: 0 0 5px 0; font-size: 15.5pt; font-weight: 700; }
+  .hero p { margin: 0; color: #e2e8f0; font-size: 9pt; }
+  code {
+    font-family: 'Consolas', monospace;
+    font-size: 8.1pt;
+    background: #f1f5f9;
+    padding: 1px 4px;
+    border-radius: 3px;
+  }
+  .hero code { background: rgba(255, 255, 255, 0.18); color: #ffffff; }
+  h2 {
+    font-size: 10.6pt;
+    color: #1e3a5f;
+    border-bottom: 2px solid #cbd5e1;
+    padding-bottom: 2px;
+    margin: 5px 0 4px 0;
+    page-break-after: avoid;
+  }
+  h3 { font-size: 9.2pt; margin: 3px 0 3px 0; color: #0f172a; page-break-after: avoid; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-bottom: 5px; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 6px; }
+  .card {
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 5px 8px;
+    background: #f8fafc;
+    break-inside: avoid;
+  }
+  .card.warn { border-color: #f59e0b; background: #fffbeb; }
+  .card.ok { border-color: #16a34a; background: #f0fdf4; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 4px 0 6px 0;
+    font-size: 7.9pt;
+    break-inside: avoid;
+  }
+  th, td { border: 1px solid #cbd5e1; padding: 3px 5px; text-align: left; vertical-align: top; }
+  th { background: #e2e8f0; font-weight: 700; }
+  figure {
+    margin: 0;
+    border: 1px solid #cbd5e1;
+    border-radius: 7px;
+    padding: 4px;
+    background: #f8fafc;
+    break-inside: avoid;
+  }
+  figure img { width: 100%; height: auto; display: block; border-radius: 4px; }
+  .grid2 figure img { max-height: 116px; object-fit: contain; }
+  figcaption { font-size: 7.8pt; color: #334155; margin-top: 4px; line-height: 1.28; }
+  .swatch-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin: 4px 0; }
+  .swatch {
+    display: flex; align-items: center; gap: 6px;
+    border: 1px solid #cbd5e1; border-radius: 6px; padding: 3px 6px; background: #ffffff;
+    font-size: 7.9pt; break-inside: avoid;
+  }
+  .chip {
+    width: 24px; height: 22px; border-radius: 4px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 800; font-size: 7pt; color: #ffffff; border: 1px solid rgba(15,23,42,0.35);
+  }
+  .chip.hazard {
+    background: repeating-linear-gradient(-45deg, #FACC15, #FACC15 5px, #111111 5px, #111111 10px);
+    color: #ffffff; text-shadow: 0 1px 2px #000000;
+  }
+  .prompt-box {
+    font-size: 8.5pt;
+    background: #f8fafc;
+    border-left: 4px solid #2563eb;
+    padding: 5px 8px;
+    border-radius: 0 6px 6px 0;
+    margin: 5px 0;
+    break-inside: avoid;
+  }
+  .page-break { page-break-before: always; }
+  ul { margin: 3px 0 4px 0; padding-left: 16px; }
+  li { margin-bottom: 2px; }
+  a { color: #1d4ed8; }
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <div class="kicker">СКИЛЛ #01 · v2.0 (2026-12-16) · 01_previz_blocking_animation · TELA 0.5.20 / TELA FLOW</div>
+  <h1>3D-превиз в Tela: стандарт <code>v4fl_marked</code> (<code>1/4</code> Ref-VAE) и 2K Regenerate</h1>
+  <p>Производственный конвейер Неона, Астры 6.3 и операторов Tela Flow: уменьшение Three.js-превиза до <code>1/4</code> стороны (<code>336×144</code> для <code>1344×576</code>) при прямой подаче в Ref-VAE удерживает <strong>100% направление и прыжки</strong>, растворяет коробки и буквы в <code>1344×576</code> и оставляет все альтернативные режимы открытыми для выбора.</p>
+</div>
+
+<h2>1. Почему перешли на <code>1/4</code> Ref-VAE (<code>v4fl_marked</code>) и что остаётся на выбор</h2>
+<div class="grid2">
+  <div class="card warn">
+    <h3>Урок 896×384: почему одного <code>:prompt</code> мало</h3>
+    <ul>
+      <li>На сложной 15с траектории с облётом <code>192°</code> подача видео только в <code>Qwen3-VL :prompt</code> (+ ранний ControlNet A–D) часто разворачивала сцену зеркально (<code>→</code> вместо превизного <code>←</code>).</li>
+      <li>Подача же 1:1 видео напрямую в Ref-VAE переносила гранёные серые скалы и угловатую геометрию превиза в кадр (и замедляла DiT вдвое: <code>guide_ms=12254.7</code>).</li>
+    </ul>
+  </div>
+  <div class="card ok">
+    <h3>Решение по умолчанию: <code>v4fl_marked</code> (<code>1/4</code> Ref-VAE)</h3>
+    <ul>
+      <li>Сжатие превиза <strong>в 1/4 стороны</strong> (<code>336×144</code> = <code>:0.046142578125mp</code> для <code>1344×576</code>, <code>-an</code>) даёт <code>guide_ms≈720 мс</code>, 100% ← и прыжки.</li>
+      <li>В <code>1344×576</code> на <code>FL2VA INT8</code> + <code>Turbo v4</code> (6 шагов, рефы <code>:0.25mp</code>, без ControlNet) буквы <code>P1/CAR/RAMP</code> и оранжевый цвет полностью растворяются.</li>
+      <li>Все альтернативы (<code>cubes_color</code>, <code>cubes</code>, <code>detailed</code>, <code>v4ref</code>, <code>base25</code>, ControlNet <strong>A–D</strong>) сохранены.</li>
+    </ul>
+  </div>
+</div>
+
+<h2>2. Четыре стиля 3D-превиза (единые камера <code>39°→231°</code>, рельеф и прыжки)</h2>
+<div class="grid4">
+  <figure>
+    <img src="../01_previz_blocking_animation/examples/07_15s_marked_cubes.jpg" alt="Marked">
+    <figcaption><strong>1. <code>marked</code> ★ (По умолчанию):</strong> 6 цветных кубов + трафареты (<code>P1..GAP</code>). Лучше всех держит роли и жесты в 6 шагов на <code>FL2VA</code>.</figcaption>
+  </figure>
+  <figure>
+    <img src="../01_previz_blocking_animation/examples/10_15s_cubes_color.jpg" alt="Cubes Color">
+    <figcaption><strong>2. <code>cubes_color</code> (Новый):</strong> только 4 чистых однотонных блока актёров + серый помост/кратер (ноль букв и полос <code>GAP</code>).</figcaption>
+  </figure>
+  <figure>
+    <img src="../01_previz_blocking_animation/examples/05_15s_cubes_gray.jpg" alt="Cubes Gray">
+    <figcaption><strong>3. <code>cubes</code> (Серые кубы):</strong> на <code>1344</code> <code>v4fl</code> растворяется, но на <code>896</code> и <code>base25</code> в авто может проступить серый ящик.</figcaption>
+  </figure>
+  <figure>
+    <img src="../01_previz_blocking_animation/examples/03_15s_detailed_gray.jpg" alt="Detailed">
+    <figcaption><strong>4. <code>detailed</code> (<code>?form=1</code>):</strong> округлые серые манекены без плоской крыши; на <code>base25</code> даёт мягкий 3D/CGI-оттенок.</figcaption>
+  </figure>
+</div>
+
+<h2>3. Семантическая палитра <code>marked</code> vs <code>cubes_color</code> и роли агентов</h2>
+<div class="swatch-row">
+  <div class="swatch"><div class="chip" style="background:#22C55E;">P1</div><div><strong>Мех (<code>&lt;Picture 1&gt;</code>)</strong><br><code>#22C55E</code> (<code>marked</code> + <code>cubes_color</code>)</div></div>
+  <div class="swatch"><div class="chip" style="background:#EF4444;">P2</div><div><strong>София (<code>&lt;Picture 2&gt;</code>)</strong><br><code>#EF4444</code> (<code>marked</code> + <code>cubes_color</code>)</div></div>
+  <div class="swatch"><div class="chip" style="background:#2563EB;">P3</div><div><strong>Бендер (<code>&lt;Picture 3&gt;</code>)</strong><br><code>#2563EB</code> + рука (оба режима)</div></div>
+  <div class="swatch"><div class="chip" style="background:#C026D3;">CAR</div><div><strong>Кабриолет 1960-х</strong><br><code>#C026D3</code> (оба режима)</div></div>
+  <div class="swatch"><div class="chip" style="background:#F97316;">&gt;&gt;&gt;</div><div><strong>Помост (<code>RAMP</code>)</strong><br><code>#F97316</code> (<code>marked</code>) / серый (<code>cubes_color</code>)</div></div>
+  <div class="swatch"><div class="chip hazard">GAP</div><div><strong>Кромка провала</strong><br>Полосы (<code>marked</code>) / серый (<code>cubes_color</code>)</div></div>
+</div>
+
+<div class="page-break"></div>
+
+<h2>4. Конфигурации и шаблоны Tela Flow (категория <code>ControlNet и контроль</code>)</h2>
+<table>
+  <thead>
+    <tr><th>Шаблон (<code>template_id</code>)</th><th>Чекпоинт / LoRA</th><th>Превиз-канал</th><th>Узлы / Параметры</th><th>Назначение</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong><code>tela_previz_v4fl_marked</code> ★ (Default)</strong></td><td><code>FL2VA INT8</code> + <code>Turbo v4</code> (<code>fold+branch</code>, 6 шагов)</td><td>Прямой <code>1/4</code> Ref-VAE (<code>336×144</code>)</td><td>Фото <code>:0.25mp</code>, <code>euler</code>, <code>shift 12/3</code>, <code>spark off</code>, без ControlNet</td><td><strong>Рабочий стандарт:</strong> 100% ←, ~9.7 мин за 15с, растворяет буквы/рампу</td></tr>
+    <tr><td><code>tela_previz_v4ref_direct</code></td><td><code>Ref2VA INT8</code> + <code>Turbo v4</code> (6 шагов)</td><td>Прямой <code>1/4</code> Ref-VAE</td><td>Фото <code>:0.25mp</code>, без ControlNet</td><td>Альтернатива <code>Ref2VA</code> (удержала синий штырь за Бендером на <code>cubes_color</code>)</td></tr>
+    <tr><td><code>tela_previz_base25_direct</code></td><td><code>Ref2VA INT8</code> + LoRA <code>none</code> (25 шагов)</td><td>Прямой <code>1/4</code> Ref-VAE</td><td>Фото <code>:0.25mp</code>, без LoRA (~3× дольше)</td><td>В паре с <code>cubes_color</code> даёт чистейший эталон без полос кратера</td></tr>
+    <tr><td><code>tela_blocking_controlnet_prompt</code> (<strong>B</strong>) + <code>preset_a/c/d</code></td><td><code>Ref2VA INT8</code> + <code>Turbo 8step</code> (8 шагов)</td><td><code>:prompt</code> (<code>Qwen3-VL</code>) + Depth</td><td>ControlNet <code>0.75 / 0–0.45</code> (B), <code>0.80</code> soft (C), <code>0.60 / 0–0.22</code> (D), <code>0/8</code> (A)</td><td>Альтернатива со 100% скрытием RGB-превиза от VAE</td></tr>
+  </tbody>
+</table>
+
+<h2>5. Итоги прогонов <code>1344×576</code> (9 тестов) и Stage 2 <code>Open H3 Regenerate 2K</code> (<code>2688×1152</code>, 3 теста)</h2>
+<div class="grid2">
+  <figure>
+    <img src="../01_previz_blocking_animation/examples/11_1344_v4fl_marked.jpg" alt="1344 v4fl_marked">
+    <figcaption><strong>Дефолт <code>v4fl_marked</code> (<code>1344×576</code>, <code>362f</code>, <code>wall=584.43s</code>, 26.51 МБ):</strong> точная траектория ←, чистые буквы, деревянный помост и кремовый салон.</figcaption>
+  </figure>
+  <figure>
+    <img src="../01_previz_blocking_animation/examples/16_1344_base25_cubes_color.jpg" alt="1344 base25_cubes_color">
+    <figcaption><strong>Эталон чистоты <code>base25_cubes_color</code> (25 шагов, <code>wall=1733.31s</code>, 15.23 МБ):</strong> ноль полос кратера, ноль кубов и лишних знаков.</figcaption>
+  </figure>
+</div>
+<div class="grid2">
+  <figure>
+    <img src="../01_previz_blocking_animation/examples/20_regen2k_ic_hf8_2d.jpg" alt="2K IC hf8">
+    <figcaption><strong>2K <code>IC hf8 2D</code> (8 шагов, <code>σ=1.0</code>, <code>wall=4348.04s</code>, <code>seam=0.0670</code>):</strong> лучше всего вычистил голубой ореол у пальцев Бендера (<code>f45</code>) и смягчил свет.</figcaption>
+  </figure>
+  <figure>
+    <img src="../01_previz_blocking_animation/examples/21_regen2k_std_s048_2d.jpg" alt="2K Std s0.48">
+    <figcaption><strong>2K <code>Std s0.48 2D</code> ★ (5 шагов, <code>wall=1846.96s</code>, <code>seam=0.0294</code>):</strong> в 2.35× быстрее, вдвое ровнее стыки, максимальная резкость; видео-гайд избыточен (<code>MAE=3.13</code>).</figcaption>
+  </figure>
+</div>
+
+<div class="card warn" style="margin-bottom:5px;">
+  <strong>Критичный урок по портретному референсу (<code>ref_02_sofia_portrait.png</code>) и Stage 2:</strong><br>
+  1) Узкий (<code>1:2.78</code>, <code>736×2048</code>) стилизованный плакат с текстом <code>SEI / E KIT</code> и жемчужными клипсами вместо заявленных золотых колец плохо переносит <code>:0.25mp</code> (<code>~320×864</code>), а в общих планах <code>1344×576</code> голова пилота имеет размер всего ~30–35 px (~2 ячейки латента). Для сходства лица берите чистый крупный/квадратный фотопортрет без надписей.<br>
+  2) Впечённые артефакты черновика (полосы на трамплине, красный колпак на кабине) не удаляются на Stage 2 (ни <code>IC hf8</code>, ни <code>σ=0.48</code>) — правьте их в Stage 1 (<code>cubes_color</code>). Для 2K экспортируйте нативный латент через <code>h3_thermal.dll</code> (<code>v0.5.18</code>), обрезайте <code>draft.mp4</code> до <code>[:360]</code>, стейджите <code>--output</code> в <code>V:\Tela_Cache\tmp\</code> и подавайте <strong>очищенный промпт</strong> (<code>prompt_regen2k_clean_template.txt</code>).
+</div>
+
+<div class="card" style="margin-bottom:5px;">
+  <strong>Интерактивные примеры и файлы:</strong> откройте <a href="../01_previz_blocking_animation/examples/experiment_showcase.html"><code>examples/experiment_showcase.html</code></a> (синхронное видео-сравнение и шаблоны промптов) · демо-видео на V: <a href="file:///V:/Tela_Output/Knowledge_Base_Demos/01_previz_blocking_animation/Compare_Experiment_Showcase.html"><code>Compare_Experiment_Showcase.html</code></a> · готовый граф: <code>templates/v4fl_marked_workflow.json</code>.
+</div>
+
+<div class="prompt-box">
+  <strong>Готовый запуск новой сцены по стандарту v2.0:</strong> «Используй <code>M:\Neyrosety\Tela_MiniMax-H3\knowledge_base\01_previz_blocking_animation\SKILL.md</code> (v2.0). Подготовь превиз (<code>marked</code> по умолчанию, при необходимости <code>cubes_color</code>/<code>detailed</code>), <code>1/4</code> гайд <code>336×144</code>, промпты с full-bleed <code>f0</code> и граф <code>tela_previz_v4fl_marked</code> для сцены: [описание]. GPU не запускай до моей команды.»
+</div>
+
+</body>
+</html>

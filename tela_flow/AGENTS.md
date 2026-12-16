@@ -1,0 +1,12 @@
+# Tela Flow — Роутер инструкций и базы знаний для агентов
+
+Агент, работающий в нодовом редакторе `tela_flow/`, обязательно опирается на:
+
+- **[`../knowledge_base/INDEX.md`](../knowledge_base/INDEX.md)** — база скиллов-проектов (для превиза см. [`../knowledge_base/01_previz_blocking_animation/SKILL.md`](../knowledge_base/01_previz_blocking_animation/SKILL.md)).
+- **[`../knowledge_base/02_narrated_2d_cartoon/SKILL.md`](../knowledge_base/02_narrated_2d_cartoon/SKILL.md)** — рисованный 2D-мультфильм по фонограмме, от режиссуры и превиза до проверки дублей, шумов и английских субтитров.
+- **[`../knowledge_base/07_banodoco_hivemind/SKILL.md`](../knowledge_base/07_banodoco_hivemind/SKILL.md)** — быстрый read-only поиск практик, LoRA и воркфлоу MiniMax-H3 в базе Banodoco Hivemind / `brain-of-bndc`.
+- **[`../knowledge_base/HOW_TO_ADD_SKILL.md`](../knowledge_base/HOW_TO_ADD_SKILL.md)** — правила оформления и сохранения новых проектных скиллов.
+- **[`../docs/TELA_FLOW_AGENT_GUIDE.md`](../docs/TELA_FLOW_AGENT_GUIDE.md)** — справочник паков, нод, 22 шаблонов, API `/api/flow/*` и CLI.
+- **[`../docs/BLOCKING_WORKFLOW_GUIDE.md`](../docs/BLOCKING_WORKFLOW_GUIDE.md)** — 3D-превиз и блокинг: стандарт по умолчанию **`v4fl_marked`** (`1/4` Ref-VAE `336×144` + `FL2VA` + `Turbo v4`), альтернативы `v4ref`/`base25` и пресеты ControlNet **A–D**.
+
+**Диски и жёсткие ссылки:** сессии, видео и кэш — только на `V:\` (`V:\Tela_Output\Sessions`, `V:\Tela_Cache\tmp`); копирование только побайтно (`copy_file_verified`, без жёстких ссылок); перед запуском CLI проверьте `nvidia-smi` на отсутствие чужих GPU-задач.

@@ -1,0 +1,75 @@
+{
+  "schema": "tela.knowledge_base.marker_palette/1",
+  "background_rule": "All terrain, roads, balustrades, trees, cliffs, villas, distant hills, and sky MUST stay neutral matte monochrome gray.",
+  "variants": {
+    "marked": {
+      "default": true,
+      "description_ru": "По умолчанию (v4fl_marked): 6 цветовых маркеров + белые трафареты (P1/P2/P3/CAR/RAMP) + полосатый край провала GAP.",
+      "active_ids": ["P1", "P2", "P3", "CAR", "RAMP", "GAP"],
+      "stencils": true,
+      "hazard_stripes": true
+    },
+    "cubes_color": {
+      "default": false,
+      "description_ru": "Чистые цветные кубы без надписей, стрелок и полос: только 4 однотонных блока актёров (P1/P2/P3/CAR), а рампа и кратер остаются нейтрально-серыми.",
+      "active_ids": ["P1", "P2", "P3", "CAR"],
+      "stencils": false,
+      "hazard_stripes": false
+    }
+  },
+  "markers": [
+    {
+      "id": "P1",
+      "hex": "#22C55E",
+      "rgb": [34, 197, 94],
+      "stencil_color": "#FFFFFF",
+      "role_ru": "Главный аппарат / мех (<Subject 1> / <Picture 1>)",
+      "role_en": "Primary mech / main vehicle (<Subject 1> / <Picture 1>)"
+    },
+    {
+      "id": "P2",
+      "hex": "#EF4444",
+      "rgb": [239, 68, 68],
+      "stencil_color": "#FFFFFF",
+      "role_ru": "Пилот внутри главного аппарата (<Subject 2> / <Picture 2>)",
+      "role_en": "Pilot inside P1 (<Subject 2> / <Picture 2>)"
+    },
+    {
+      "id": "P3",
+      "hex": "#2563EB",
+      "rgb": [37, 99, 235],
+      "accent_hex": "#3B82F6",
+      "stencil_color": "#FFFFFF",
+      "role_ru": "Второй персонаж / преследуемый + палочка взмаха (<Subject 3> / <Picture 3>)",
+      "role_en": "Secondary character / quarry + waving-arm bar (<Subject 3> / <Picture 3>)"
+    },
+    {
+      "id": "CAR",
+      "hex": "#C026D3",
+      "rgb": [192, 38, 211],
+      "stencil_color": "#FFFFFF",
+      "role_ru": "Второй транспорт / кабриолет",
+      "role_en": "Second vehicle / convertible"
+    },
+    {
+      "id": "RAMP",
+      "hex": "#F97316",
+      "rgb": [249, 115, 22],
+      "stencil_color": "#FFFFFF",
+      "chevrons": ">>>",
+      "role_ru": "Помост / трамплин через провал",
+      "role_en": "Makeshift launch ramp angled across the gap"
+    },
+    {
+      "id": "GAP",
+      "hex": "#FACC15",
+      "secondary_hex": "#111111",
+      "pit_hex": "#0D0D0D",
+      "rgb": [250, 204, 21],
+      "stencil_color": "#111111",
+      "pattern": "diagonal_hazard_stripes",
+      "role_ru": "Края провала / взрывного кратера",
+      "role_en": "Fractured near and far crater chasm lips"
+    }
+  ]
+}

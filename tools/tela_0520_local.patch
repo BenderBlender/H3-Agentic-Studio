@@ -1,0 +1,104 @@
+diff --git a/native/apps/tela/doctor.h b/native/apps/tela/doctor.h
+index 5ed4c9a..2d86777 100644
+--- a/native/apps/tela/doctor.h
++++ b/native/apps/tela/doctor.h
+@@ -496,7 +496,7 @@ inline int run(const std::vector<std::string>& args) {
+   }
+   const DoctorReport report = collect_doctor_report(device, models_dir);
+   const std::string out = as_json ? (to_json(report).dump(2) + "\n") : format_doctor_text(report, engine::has_colour(1));
+-  std::fwrite(out.data(), 1, out.size(), stdout);
++  if (std::fwrite(out.data(), 1, out.size(), stdout) != out.size() || std::fflush(stdout) != 0) return 1;
+   return report.is_healthy() ? 0 : 1;
+ }
+ 
+diff --git a/native/src/core/duty.h b/native/src/core/duty.h
+index 4692b41..a5ecdba 100644
+--- a/native/src/core/duty.h
++++ b/native/src/core/duty.h
+@@ -5,6 +5,7 @@
+ #include <algorithm>
+ #include <atomic>
+ #include <chrono>
++#include <cstdint>
+ #include <optional>
+ #include <thread>
+ 
+@@ -25,6 +26,21 @@ class DutyPacer {
+       : duty_(std::clamp(duty, k_min_duty, k_max_duty - 1)), stop_(stop) {}
+ 
+   int duty() const noexcept { return duty_; }
++  void follow(int ceiling, const volatile std::uint8_t* limit) noexcept {
++    ceiling_ = std::clamp(ceiling, k_min_duty, k_max_duty);
++    limit_ = limit;
++    refresh();
++  }
++
++  void refresh() noexcept {
++    if (!limit_) return;
++    const int request = *limit_;
++    const int next = request < k_min_duty ? ceiling_ : std::min(ceiling_, request);
++    if (next == duty_) return;
++    duty_ = next;
++    debt_ms_ = 0;
++    disarm();
++  }
+   double debt_ms() const noexcept { return debt_ms_; }
+   bool is_armed() const noexcept { return armed_; }
+ 
+@@ -56,6 +72,8 @@ class DutyPacer {
+   }
+ 
+   void pace(cudaStream_t stream) {
++    refresh();
++    if (duty_ == k_max_duty) return;
+     CUDA_CHECK(cudaStreamSynchronize(stream));
+     const auto now = Clock::now();
+     if (armed_) pace_elapsed(std::chrono::duration<double, std::milli>(now - work_start_).count());
+@@ -67,6 +85,8 @@ class DutyPacer {
+   bool stopped() const noexcept { return stop_ && stop_->load(std::memory_order_acquire); }
+ 
+   int duty_ = k_max_duty - 1;
++  int ceiling_ = k_max_duty;
++  const volatile std::uint8_t* limit_ = nullptr;
+   double debt_ms_ = 0.0;
+   bool armed_ = false;
+   Clock::time_point work_start_{};
+@@ -91,9 +111,11 @@ struct DutyScope {
+   DutyPacer* prev = nullptr;
+   bool active = false;
+ 
+-  explicit DutyScope(int duty, const std::atomic<bool>* stop = nullptr) noexcept {
+-    if (duty < DutyPacer::k_max_duty) {
++  explicit DutyScope(int duty, const std::atomic<bool>* stop = nullptr,
++                     const volatile std::uint8_t* limit = nullptr) noexcept {
++    if (limit || duty < DutyPacer::k_max_duty) {
+       pacer.emplace(duty, stop);
++      if (limit) pacer->follow(duty, limit);
+       prev = active_pacer_slot();
+       active_pacer_slot() = &*pacer;
+       active = true;
+diff --git a/native/src/engine/engine.cpp b/native/src/engine/engine.cpp
+index e3d6512..4ccfc31 100644
+--- a/native/src/engine/engine.cpp
++++ b/native/src/engine/engine.cpp
+@@ -542,7 +542,19 @@ void render(tela_engine& e, const tela_inputs& in, tela_outputs& out) {
+   }
+   perf::state().reset();
+   perf::state().gpu_limit = e.options.gpu_limit;
+-  gpu::DutyScope duty_scope(e.options.gpu_limit);
++  os::MappedFile duty_file;
++  const auto duty_path = os::env_var("TELA_STUDIO_DUTY_FILE");
++  if (!duty_path.empty()) {
++    try {
++      duty_file = os::MappedFile(std::filesystem::path(std::u8string(duty_path.begin(), duty_path.end())));
++      if (duty_file.size() != 1) throw std::runtime_error("invalid duty file");
++      log("thermal", std::format("live=on ceiling={} start={}", e.options.gpu_limit, std::to_integer<int>(*duty_file.data())));
++    } catch (const std::exception& err) {
++      log("thermal", std::format("live=off error={}", err.what()));
++    }
++  }
++  const auto* limit = duty_file.size() == 1 ? reinterpret_cast<const std::uint8_t*>(duty_file.data()) : nullptr;
++  gpu::DutyScope duty_scope(e.options.gpu_limit, &e.cancelled, limit);
+ 
+   e.cancelled.store(false, std::memory_order_release);
+   e.pipeline->set_cancel_flag(&e.cancelled);

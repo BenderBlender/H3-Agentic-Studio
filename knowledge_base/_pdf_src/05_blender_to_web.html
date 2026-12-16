@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Скилл 05 · Blender по частям и перенос в живой Web (Three.js)</title>
+<style>
+  @page { size: A4; margin: 12mm 13mm 13mm 13mm; }
+  * { box-sizing: border-box; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; background: #ffffff; font-size: 9.4pt; line-height: 1.42; margin: 0; }
+  .hero { background: linear-gradient(135deg, #0f172a 0%, #0f766e 100%); color: #f8fafc; padding: 16px 20px; border-radius: 10px; margin-bottom: 12px; }
+  .hero .kicker { font-size: 8.2pt; letter-spacing: 1.3px; text-transform: uppercase; color: #99f6e4; font-weight: 700; margin-bottom: 4px; }
+  .hero h1 { margin: 0 0 6px 0; font-size: 16pt; font-weight: 700; }
+  .hero p { margin: 0; color: #e2e8f0; font-size: 9.3pt; }
+  code { font-family: 'Consolas', monospace; font-size: 8.5pt; background: #f1f5f9; padding: 1px 4px; border-radius: 4px; }
+  .hero code { background: rgba(255,255,255,0.18); color: #fff; }
+  h2 { font-size: 11.2pt; color: #1e3a5f; border-bottom: 2px solid #cbd5e1; padding-bottom: 2px; margin: 10px 0 6px 0; page-break-after: avoid; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+  figure { margin: 0; border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px; background: #f8fafc; break-inside: avoid; }
+  figure img { width: 100%; height: 150px; object-fit: cover; display: block; border-radius: 4px; }
+  figcaption { font-size: 8.1pt; color: #334155; margin-top: 4px; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 8px 0; font-size: 8.5pt; break-inside: avoid; }
+  th, td { border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; vertical-align: top; }
+  th { background: #e2e8f0; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="hero">
+  <div class="kicker">СКИЛЛ #05 · CTH9191 / BLENDER-TO-WEB · THREE.JS 60 FPS</div>
+  <h1><code>05_blender_to_web</code> — Сборка по числам и перенос в живой Web</h1>
+  <p>Два связных навыка: <code>blender-by-parts</code> (команда агентов строит сложную модель в Blender без ручного скульптинга) и <code>blender-to-web</code> (оптимизация, запекание и интерактивный Three.js).</p>
+</div>
+
+<div class="grid2">
+  <figure>
+    <img src="../05_blender_to_web/examples/engine.jpg" alt="Blender Cycles render">
+    <figcaption><strong>Этап 1 (blender-by-parts):</strong> 252 детали, 3.0M треугольников, 0 деталей смоделировано вручную.</figcaption>
+  </figure>
+  <figure>
+    <img src="../05_blender_to_web/examples/web-teardown.jpg" alt="Three.js teardown">
+    <figcaption><strong>Этап 2 (blender-to-web):</strong> 61 fps в браузере (1.66M треугольников), осевой разбор (teardown) и режимы просмотра.</figcaption>
+  </figure>
+</div>
+
+<h2>Ключевые шаги переноса тяжёлой модели в Three.js</h2>
+<table>
+  <thead><tr><th>Шаг</th><th>Инструмент / скрипт</th><th>Что делает</th></tr></thead>
+  <tbody>
+    <tr><td><strong>1. Замер</strong></td><td><code>measure_sections.py</code></td><td>Считает треугольники, объекты и материалы по секциям, выявляет неэкспортируемые ноды</td></tr>
+    <tr><td><strong>2. Очистка</strong></td><td><code>build_web_glb.py</code></td><td>Удаляет невидимые грани и мусор &lt; 1.5 мм, сохраняет болты и силуэт</td></tr>
+    <tr><td><strong>3. Запекание + AO</strong></td><td><code>build_web_glb.py</code></td><td>Запекает Base Color / Roughness / Metallic, AO в вершинные цвета и <code>_PARTCOLOR</code></td></tr>
+    <tr><td><strong>4. Сборка и сверка</strong></td><td><code>finish.py</code></td><td><code>meshopt</code> + WebP + <code>manifest.json</code> + парная сверка <code>compare_*.jpg</code></td></tr>
+  </tbody>
+</table>
+</body>
+</html>

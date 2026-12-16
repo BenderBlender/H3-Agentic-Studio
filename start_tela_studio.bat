@@ -1,0 +1,21 @@
+@echo off
+setlocal
+set "TELA_HOME=%~dp0"
+if "%TELA_HOME:~-1%"=="\" set "TELA_HOME=%TELA_HOME:~0,-1%"
+
+set "TELA_MODELS=V:\Tela_Models"
+set "TELA_CACHE=V:\Tela_Cache"
+set "TELA_OUTPUT_DIR=V:\Tela_Output"
+set "TELA_EXTRA_MODELS=M:\Models"
+set "COMFYUI_MODELS=%TELA_EXTRA_MODELS%"
+set "TEMP=V:\Tela_Cache\tmp"
+set "TMP=V:\Tela_Cache\tmp"
+set "TMPDIR=V:\Tela_Cache\tmp"
+set "PATH=%TELA_HOME%\bin;%PATH%"
+
+if not exist "V:\Tela_Cache\tmp" mkdir "V:\Tela_Cache\tmp"
+if not exist "V:\Tela_Output" mkdir "V:\Tela_Output"
+
+cd /d "%TELA_HOME%"
+C:\Python310\python.exe "%TELA_HOME%\run_tela.py" %*
+endlocal

@@ -1,0 +1,36 @@
+subject_definitions:
+<Subject 1> is [полное описание главного объекта/меха из <Picture 1>: форма, цвета, логотипы, обвес].
+<Subject 2> is [описание пилота/персонажа 2 из <Picture 2>: лицо, причёска, одежда, детали].
+<Subject 3> is [описание третьего объекта/персонажа из <Picture 3>].
+<Subject 4> is [описание локации/дороги из <Picture 4>: рельеф, архитектура, растительность, свет].
+<Video 1> is a color-coded semantic bounding-box spatial map ONLY, using distinct flat hues and stenciled IDs solely to lock object identity, placement, and timing during the camera orbit:
+- Green box marked "P1" marks ONLY the 3D position and jumping volume of <Subject 1> (NOT green paint or a box).
+- Red cube marked "P2" marks ONLY the position of <Subject 2> (NOT red cube geometry).
+- Blue cube marked "P3" (with rising blue bar) marks ONLY the position and wave timing of <Subject 3> (NOT blue paint).
+- Magenta box marked "CAR" marks ONLY the position and jump arc of the secondary vehicle (e.g. ivory 1960s convertible — NEVER magenta paint!).
+- Orange inclined block marked "RAMP" with ">>>" arrows marks ONLY the location and launch direction of a weathered timber-and-steel ramp.
+- Yellow-and-black hazard-striped rim / dark pit marks ONLY the fractured lips of a charred blast crater chasm.
+Frame 1 is a full-bleed continuous live-action cinema frame from the first instant (no reference collage, no split-screen, no picture-in-picture inset, no multi-view turnaround sheet). All visible real-world colors, silhouettes, textures, and natural lighting come strictly from <Picture 1..4> and the scene description.
+
+summary:
+[reference generation] A [duration]-second photorealistic 35mm cinema sequence reading the color-and-ID semantic map <Video 1> (P1, P2, P3, CAR, RAMP, crater gap) strictly for spatial lock and timing while rendering 100% authentic live-action photography from <Picture 1..4>.
+
+retention_analysis:
+<Subject 1> (green "P1" zone): fully_preserved - render <Picture 1> accurately; reject bright green fill, box shapes, or "P1" text.
+<Subject 2> (red "P2" zone): fully_preserved - render <Picture 2> accurately; reject red fill, box shapes, or "P2" text.
+<Subject 3> (blue "P3" zone) & vehicle (magenta "CAR" zone): fully_preserved - render <Picture 3> and its authentic vehicle; strictly forbid blue/magenta paint, boxes, or "P3"/"CAR" text.
+<Subject 4> (highway, orange "RAMP", hazard gap): partially_preserved - render authentic Riviera road, natural weathered wood/steel ramp, and charred crater from <Picture 4>; forbid orange paint, ">>>" arrows, yellow/black caution stripes, or "RAMP" text.
+<Video 1> (semantic tracking map): weak_reference - transfer ONLY exact placement, spacing, screen direction, jump/wave timing, and continuous camera orbit; COMPLETELY DISCARD every synthetic marker color, box border, arrow chevron, and text label.
+
+detailed_description:
+The target video is shot on photorealistic 35mm anamorphic live-action cinema film in [crisp daylight / warm sunset].
+[Shot 1] One continuous unbroken shot moving across <Subject 4>. The opening frame is already full-bleed live action—never a reference collage, split-screen, or turnaround sheet. From frame 1 onward, zero marker colors, boxes, or text exist—only authentic real-world metal, paint, skin, timber, stone, and tarmac from <Picture 1..4>.
+At 0.0 to 3.5 seconds, motion proceeds [strictly right-to-left (from screen right toward screen left) / left-to-right], [описание первой фазы и микродвижений].
+At 3.5 to [X] seconds, [облёт камеры, препятствие/помост].
+At [X] to [end] seconds, [прыжки и финиш с физикой пыли и подвески].
+
+overall_soundscape:
+[Реалистичные звуки сцены, шаги/двигатель/ветер. No speech.]
+
+non_diegetic_music:
+N/A

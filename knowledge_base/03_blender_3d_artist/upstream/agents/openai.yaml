@@ -1,0 +1,3 @@
+interface:
+  display_name: "3D Artist"
+  short_description: "Create Blender scenes and compare renders to references"
