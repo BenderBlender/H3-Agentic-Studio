@@ -15,7 +15,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from h3_regenerate_workflow import (
-    DRAFT_SPARK, DRAFT_VAE_ENCODE, TURBO_8_PROFILES, draft_cfg, draft_library, publish_bundle, spark_mode,
+    DEFAULT_REF_IMAGE_SIZE, DRAFT_SPARK, DRAFT_VAE_ENCODE, TURBO_8_PROFILES,
+    add_ref_size_options, draft_cfg, draft_library, normalize_ref_size, publish_bundle,
+    resolve_ref_megapixels, resolve_ref_size_options, spark_mode,
 )
 from tela_x2_runner import (
     H3Inputs, H3Outputs, H3OutputSpec, H3Picture, H3_PROGRESS_CB, H3_STAGE_STEP_X0,
@@ -81,10 +83,20 @@ def generate(args: argparse.Namespace, folder: Path) -> None:
     inputs.prompt = args.prompt_file.read_text(encoding="utf-8-sig").strip().encode("utf-8")
     library = configure_draft(args, inputs)
     inputs.width, inputs.height, inputs.frames, inputs.seed = args.width, args.height, args.frames, args.seed
-    refs = (H3Picture * len(pictures))(*[
-        H3Picture(pic.ctypes.data_as(POINTER(c_uint8)), pic.shape[1], pic.shape[0], 1.5, 0)
-        for pic in pictures
-    ])
+    ref_default = normalize_ref_size(getattr(args, "ref_image_size", DEFAULT_REF_IMAGE_SIZE))
+    raw_ref_sizes = list(getattr(args, "ref_size", None) or [])
+    if raw_ref_sizes and len(raw_ref_sizes) != len(pictures):
+        raise ValueError("--ref-size must match the number of --ref arguments")
+    ref_sizes = raw_ref_sizes or [ref_default] * len(pictures)
+    ref_structs = []
+    for idx, (path, pic, raw_mode) in enumerate(zip(args.ref, pictures, ref_sizes), 1):
+        h, w = pic.shape[0], pic.shape[1]
+        mode, mp = resolve_ref_megapixels(
+            raw_mode, w, h, total_refs=len(pictures), target_size=(args.width, args.height), default=ref_default,
+        )
+        print(f"[open-h3] Draft ref {idx}/{len(pictures)}: {path.name} ({w}x{h}, mode={mode} -> {mp:.6f}mp)", flush=True)
+        ref_structs.append(H3Picture(pic.ctypes.data_as(POINTER(c_uint8)), w, h, mp, 0))
+    refs = (H3Picture * len(pictures))(*ref_structs)
     if pictures:
         inputs.sheets, inputs.sheet_count = refs, len(pictures)
         inputs.sheet, inputs.sheet_width, inputs.sheet_height = refs[0].rgb, refs[0].width, refs[0].height
@@ -144,12 +156,14 @@ if __name__ == "__main__":
     parser.add_argument("--option", action="append", default=[])
     parser.add_argument("--turbo-8-profile", choices=TURBO_8_PROFILES, default="", help="Single-window Turbo 8step draft")
     parser.add_argument("--distance-attention", help="Draft-only native mask parameters from the workflow")
-    parser.add_argument("--ref", action="append", type=Path, default=[])
+    parser.add_argument("--ref", action="append", type=str, default=[])
+    add_ref_size_options(parser)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--frames", type=int, required=True)
     parser.add_argument("--width", type=int, default=1344)
     parser.add_argument("--height", type=int, default=768)
     args = parser.parse_args()
+    resolve_ref_size_options(parser, args)
     if not 1 <= args.frames <= 362:
         parser.error("--frames must be 1 through 362")
     if min(args.width, args.height) < 32 or args.width % 32 or args.height % 32:

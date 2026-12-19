@@ -36,8 +36,8 @@ The owner selected this policy after reviewing vehicle motion in [drafts 05 and 
 
 Use `--draft-distance-attention` to enable preset B or `--no-draft-distance-attention` to disable it explicitly. MCP accepts `draft_distance_attention` as a boolean and defaults to `false`. Studio restores the saved choice when present and leaves the checkbox clear when the field is missing. The manifest records this value, `draft_distance_params` and `refine_distance_attention`. PDD and base-25 CLI drafts do not use Distance Attention. The single-window Turbo 8step worker implements both mask settings. Turbo v4 and windowed drafts use `bin/h3_distance.dll` for the optional mask. [Studio screenshot](../Monociclo_Compare/Distance_Faces/Studio_B.png) · [A/B/C study](../Monociclo_Compare/Distance_Faces/REPORT.html).
 
-1. Basic and Pro start with **Open H3 Regenerate 2K IC · hf8**. This is also the default on both Tela Regenerate command lines and for new single-image, multireference or text video jobs via MCP. IC hf8 takes eight steps starting at σ 1. The user selected it for its handling of the night sky. The default draft is #10 with Dynamic CFG.
-2. Choose the output format and a duration up to 15 seconds. Use standard video for one image or multi-reference video to supply images in `<Picture N>` order. The pipeline uses the original images at up to 1.5 MP each, at both stages.
+1. Basic and Pro start with **Open H3 Regenerate 2K IC · up4 no-sharp** (`B2`: Ref2VA, four steps from the 3D-upscaled latent at σ `0.923077`, without `sharp.safetensors`). This is also the default on both Tela Regenerate command lines and for new single-image, multireference or text video jobs via MCP (legacy `IC hf8`, Sharp `up4`, `up3`, `up3_full`, and standard 5-step Regenerate remain selectable). The default draft is #10 with Dynamic CFG.
+2. Choose the output format and a duration up to 15 seconds. Use standard video for one image or multi-reference video to supply images in `<Picture N>` order. By default both Stage 1 and Stage 2 use `:max` (`comfy_max`: short edge up to 2048 px, never upscaling, automatically converted to numeric `:<mp>mp` for the `0.5.18` Regenerate binaries). You can override the global or per-reference size via Studio's reference-size selector, Tela Flow per-card controls, `--ref-image-size`, or per-reference `--ref-size` / `:<size>` (use `h3_1_5mp` for the legacy 1.5 MP cap).
 3. Enter the prompt and run generation. Studio queues one job for both stages. The first-pass `*_draft.mp4` appears in the video gallery while Regenerate works. The final MP4 is saved in the same directory.
 
 | Output | Draft grid | Final grid |
@@ -53,7 +53,7 @@ Use `--draft-distance-attention` to enable preset B or `--no-draft-distance-atte
 | #09 | `turbo_8step` | Turbo 8step 80% | 8 | 1 |
 | Turbo v4 | `turbo_v4` | Turbo v4 100% | 6 | 1 |
 
-**Draft Sigma Refiner** and **Distance Attention** are independent and default to off. Sigma Refiner adds one Euler evaluation. The default #10 schedule uses base CFG 1.1 with `0.9 1.1 3.0 0.0` (low, high, start σ, end σ). Across the eight steps the effective CFG rises from 1.033333 to 1.057895. The draft process sets the schedule only for #10. Check `draft_library`, `draft_dynamic_cfg`, `draft_cfg_base`, `draft_cfg_schedule` and `refine_dynamic_cfg` in the manifest. Prompt Relay and explicit draft windows default to #09. Selecting #10 explicitly requires a single draft window.
+**Draft Sigma Refiner** and **Distance Attention** are independent: Draft Sigma Refiner defaults to on (off automatically for `pdd_8step`), while Distance Attention defaults to off. Sigma Refiner adds one Euler evaluation. The default #10 schedule uses base CFG 1.1 with `0.9 1.1 3.0 0.0` (low, high, start σ, end σ). Across the eight steps the effective CFG rises from 1.033333 to 1.057895. The draft process sets the schedule only for #10. Check `draft_library`, `draft_dynamic_cfg`, `draft_cfg_base`, `draft_cfg_schedule` and `refine_dynamic_cfg` in the manifest. Prompt Relay and explicit draft windows default to #09. Selecting #10 explicitly requires a single draft window.
 
 Both single-window 8-step profiles use `bin/h3_draft_cfg.dll` on this RTX 4090. This is the identical native worker used for #09 and #10, installed from `work/dynamic_cfg_draft/h3_distance.dll`. See [build notes](../tools/distance_attention/README.md). The [Studio temperature control](STUDIO_THERMAL.md) operates independently of both passes' sampling schedules.
 
@@ -75,10 +75,11 @@ Select an IC profile in either video menu. The corresponding CLI option works in
 |---|---|---|---|
 | IC up3 | `--ic-sampler up3` | `open_h3_regenerate_ic_up3` | Upscaled latent, sigma 0.834942 |
 | IC up3 with the full Qwen context | `--ic-sampler up3_full` | `open_h3_regenerate_ic_up3_full` | Upscaled latent, sigma 0.834942 |
-| IC up4 | `--ic-sampler up4` | `open_h3_regenerate_ic_up4` | Upscaled latent, sigma 0.923077 |
-| **IC hf8 (default)** | `--ic-sampler hf8` | `open_h3_regenerate_ic_hf8` | Pure noise, sigma 1 |
+| **IC up4 no-sharp (default, B2)** | `--ic-sampler up4_nosharp` | `open_h3_regenerate_ic_up4_nosharp` | Upscaled latent, sigma 0.923077, no Sharp LoRA |
+| IC up4 (with Sharp) | `--ic-sampler up4` | `open_h3_regenerate_ic_up4` | Upscaled latent, sigma 0.923077 |
+| IC hf8 | `--ic-sampler hf8` | `open_h3_regenerate_ic_hf8` | Pure noise, sigma 1 |
 
-Each profile sends a second copy of the original native draft latent to Ref2VA as the video reference, with conditioning strength 0.999. Qwen receives the draft frames, the ordered source images and the NVIDIA enhancement instruction followed by the original caption. IC uses a fixed HyperFlow grid, Euler, CFG 1 and Sharp 1. Tail, spatial strips, manual starting sigma and segmented prompts belong to standard Regenerate. The render uses frozen silent audio latents. The final export copies the draft soundtrack.
+Each profile sends a second copy of the original native draft latent to Ref2VA as the video reference, with conditioning strength 0.999. Qwen receives the draft frames, the ordered source images and the NVIDIA enhancement instruction followed by the original caption. IC uses a fixed HyperFlow grid, Euler, CFG 1 and Sharp 1 (`up4_nosharp` omits `sharp.safetensors`). Tail, spatial strips, manual starting sigma and segmented prompts belong to standard Regenerate. The render uses frozen silent audio latents. The final export copies the draft soundtrack.
 
 This local implementation uses the Tela 0.5.18 INT8 Ref2VA checkpoint, the separate worker under `work/regenerate/ic/bin`, the existing decoder, Spark and windowed sampling for long shots. NVIDIA's reference uses a full transformer, 124 frames and a single draft video as reference. The local path adds the original image references when supplied. The 21:9 grid and longer durations are Tela extensions.
 
@@ -102,7 +103,7 @@ Run from the Tela project directory on `M:`. Use a new output path under V:\Tela
   --output V:\Tela_Output\videos\regenerate_21x9.mp4
 ```
 
-Repeat `--ref` in `<Picture N>` order. Use `--refine-steps 3`, `--refine-steps 4` or `--refine-steps 5` for the second pass. These options explicitly select standard Regenerate. With no profile arguments the default is `--ic-sampler hf8`. For standard Regenerate, `--sigma-refiner` is an alias for `--refine-steps 4`. `--frames 360` exports exactly 15.000 s at 24 fps. Tela trims padded internal frames at export. Studio MCP exposes the same profiles through `submit_video` with `video_pipeline` set to `open_h3_regenerate`, `open_h3_regenerate_3_steps` or `open_h3_regenerate_sigma`. Use `--draft-sigma-refiner` in the CLI or set `draft_sigma_refiner` to `true` in MCP to enable the additional draft step.
+Repeat `--ref` in `<Picture N>` order. Use `--refine-steps 3`, `--refine-steps 4` or `--refine-steps 5` for the second pass. These options explicitly select standard Regenerate. With no profile arguments the default is `--ic-sampler up4_nosharp` (pass `--ic-sampler hf8` for the 8-step noise-init pass). For standard Regenerate, `--sigma-refiner` is an alias for `--refine-steps 4`. `--frames 360` exports exactly 15.000 s at 24 fps. Tela trims padded internal frames at export. Studio MCP exposes the same profiles through `submit_video` with `video_pipeline` set to `open_h3_regenerate`, `open_h3_regenerate_3_steps` or `open_h3_regenerate_sigma`. Draft Sigma Refiner is on by default (except `pdd_8step`); pass `--no-draft-sigma-refiner` in the CLI or set `draft_sigma_refiner` to `false` in MCP to disable it.
 
 For controlled CLI comparisons, choose `--draft-profile turbo_v4`, `turbo_8step` or `base_25`. With draft Sigma enabled, the profiles use 7, 9 and 25 Euler steps respectively. The last profile uses 24 regular steps and one Sigma step and disables all first-pass LoRA. Each profile feeds its own native latent into the same Regenerate 2K pass.
 
@@ -131,6 +132,20 @@ The draft is published beside the final video as `<output stem>_draft.mp4` befor
 Use `--draft-only` to inspect motion before starting the second pass. It saves the preview and native draft bundle using the same paths as a full run.
 
 For IC replays pass `--ic-sampler` from `ic_sampler` in `workflow.json`. For standard replays explicitly pass both `--refine-steps` and `--start-sigma` from the saved manifest. For older bundles count the intervals in the saved `sigmas` list.
+
+- `tools/open_h3_regenerate.py` CLI and **Tela Flow** (`h3.regenerate_ic` default `up4_nosharp` (`B2`)) remain the default Open H3 Regenerate 2K path.
+
+## Tessera 2D Tiled Refinement
+
+For native 2D spatial tiling on high-resolution renders (2K/4K) without ComfyUI, use `tools/h3_tessera_refine.py` (or the **Tela Flow** node `h3.tessera_refine`).
+
+- **Engine & design:** Drives `bin/tela.exe` (`tela_thermal.exe` when `TELA_STUDIO_DUTY_FILE` is set, `0.5.20` ABI v5) with `--decode=off -o tile.safetensors`. Because `tela.exe` forbids combining `latent --canvas` with `--mask`, tiles run in Tessera's **overlap-blend** mode: adjacent tiles expand across partitions by `--seam-overlap` (default `64 px`), run full-window sampling with even 32 px grid placement + per-tile draft video crops, match per-frame spatial DC (`--dc-match frame`), crossfade seams linearly in latent space via weighted accumulation (`tile_weight`), apply clip-wide transient exposure anchoring (`--frame-match dc_transient`), and decode once at `--knots 0.000001,0.0` (or via 2-strip `--decode-mode tiled`).
+- **Built-in recipes (`--recipe`):**
+  - `tessera_lms` *(default)*: `Ref2VA` + `TaoMate-H3` (`1.0:branch`) + `LMS v1.0 r64` (`0.85:branch`), `euler`, `knots=0.55,0.35,0.16,0.0`, `per_tile` video guide crop.
+  - `tessera_split`: `Ref2VA` head (`er_sde`, `LMS 0.75`, `1.0->0.7`) handing off via exact noise-compensated canvas at `sigma=0.7` to `euler` tail (`LMS 1.0`, `0.7->0.4->0.0`). Multi-step `er_sde` automatically uses `--window-blend pin` when windowed.
+  - `regen_std_nosharp`: `FL2VA` + `open_h3_regenerate_2k_lora`, 5 steps from `0.48`.
+  - `turbo8_nosharp`: `FL2VA` + `turbo_8step` (`0.8`), 5 steps from `0.48`.
+- **Optional controls:** `--canvas` skips the BF16 3D upscaler when a pre-upscaled `.safetensors` latent is supplied; `--hero-rect` / `--hero-mask` isolates a priority hero window (with automatic hole punching and rim crossfade); `--plan-only` and `--dry-run` inspect geometry, coverage invariants, and motion/cut oracles without running GPU inference.
 
 ## References
 

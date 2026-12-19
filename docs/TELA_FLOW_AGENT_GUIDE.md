@@ -34,7 +34,7 @@
 3. **Не трогайте эталонные/пользовательские сессии:** для автотестов и экспериментов создавайте отдельные временные сессии и удаляйте их по завершении (если владелец не просил оставить). Исторические запуски в UI/API открываются только на чтение — не перезаписывайте их.
 4. **Обязательный пайплайн агента (5 шагов):**
    1. **Интроспекция:** `GET /api/flow/engine` и `GET /api/flow/catalog` (узнайте доступные чекпоинты, LoRA, VAE, SelfLift, ControlNet и новые флаги CLI).
-   2. **Шаблон / сборка:** создайте сессию из одного из 22 готовых шаблонов или соберите граф схемы `tela.flow.graph/1`.
+   2. **Шаблон / сборка:** создайте сессию из одного из 23 готовых шаблонов или соберите граф схемы `tela.flow.graph/1`.
    *Для 3D-превиза / блокинга (стандарт по умолчанию — **`v4fl_marked`** `1/4` Ref-VAE `336×144` + `FL2VA` + `Turbo v4`, с выбором `cubes_color`/`cubes`/`detailed`, `v4ref`, `base25` и классической альтернативы `:prompt` + Depth ControlNet **A–D**) обязательно прочтите **[docs/BLOCKING_WORKFLOW_GUIDE.md](BLOCKING_WORKFLOW_GUIDE.md)**.*
    3. **Сухая компиляция (`plan`):** вызовите `POST /api/flow/plan` — проверьте `plan["ok"]`, `errors`, `warnings`, `cache_key` и статус фич до траты времени GPU.
    4. **Выполнение (`run`):** запускайте `POST /api/flow/run` (весь граф или точечную ветку `targets: ["draft"]`) или автономно через `python -m tela_flow run`.
@@ -48,7 +48,7 @@
 
 | Задача | ID шаблона (`template_id`) | Как устроен и почему это оптимально |
 |---|---|---|
-| **Главный эталон 2K** (ночной/сложный сюжет, кинематограф, 6 рефов) | `open_h3_ic_hf8` | **Draft `#10`** (`turbo_8step_dynamic_cfg`: FL2VA INT8, Turbo 8step 80%, 8 Euler, DynCFG `1.1`, Spark **OFF**, FP16 Ref VAE при визуальных рефах) → **IC `hf8`** 2K (Ref2VA INT8, 8 шагов, CFG `1`, Spark **ON**). Эталон владельца по качеству и повторяемости. |
+| **Главный эталон 2K (по умолч., B2)** (сниженный шум и дёрганье) | `open_h3_ic_up4_nosharp` | **Draft `#10`** (`turbo_8step_dynamic_cfg`: FL2VA INT8, Turbo 8step 80%, 8 Euler, DynCFG `1.1`, Spark **OFF**, FP16 Ref VAE при визуальных рефах) → **IC `up4_nosharp`** 2K (Ref2VA INT8, 3D-апскейл, 4 шага от `σ=0.9231` без `sharp.safetensors`, CFG `1`, Spark **ON**). Вариант `IC hf8` остаётся в шаблоне `open_h3_ic_hf8`. |
 | **Сравнить IC `hf8` vs Classic 5-step** на одном черновике | `ab_branch_compare` | Один `h3.draft` разветвляется на `h3.regenerate_ic` (`hf8`) и `h3.regenerate_classic` (5 шагов, σ `0.48`) → `media.compare` (шторка A/B без перекодирования). |
 | **Точный контроль финала / длинные клипы / Spatial Tiles** | `classic_tail_tiles` | Профиль **Draft `#09`** (`turbo_8step`, CFG `1` — обязателен для многооконных черновиков и Prompt Relay) → `h3.regenerate_classic` со Spatial Tiles и якорными кадрами Tail First/Last. |
 | **Эталон 2K + мягкий апскейл 2×** | `ic_plus_relayvsr` | `h3.draft` → `h3.regenerate_ic` (`hf8`) → `upscale.relayvsr` (x2 INT8 Flash VAE) → `media.export`. |
@@ -72,15 +72,15 @@
 | **Финальный апскейл готового MP4 + сравнение** | `seedvr2_upscale_existing` | Готовый MP4 параллельно прогоняется через `upscale.seedvr2` и `upscale.relayvsr` → `media.compare` + `media.export`. |
 
 ### 5 проверенных приёмов экономии GPU-времени для агентов
-1. **Сначала ищите дубль на `targets: ["draft"]`:** при `open_h3_ic_hf8` прогоните только черновик (`targets: ["draft"]`), оцените композицию, затем зафиксируйте удачный сид и запустите `targets: ["export"]` — черновик мгновенно возьмётся из кэша, пересчитается только `IC hf8`.
+1. **Сначала ищите дубль на `targets: ["draft"]`:** при `open_h3_ic_up4_nosharp` (или `open_h3_ic_hf8`) прогоните только черновик (`targets: ["draft"]`), оцените композицию, затем зафиксируйте удачный сид и запустите `targets: ["export"]` — черновик мгновенно возьмётся из кэша, пересчитается только второй проход IC.
 2. **Фиксируйте порядок референсов:** в промпте используйте точные теги **`<Picture 1>`..`<Picture 9>`**, **`<Video 1>`..`<Video 16>`**, **`<Audio 1>`**. Изменение порядка меняет `ref_hashes` и сбрасывает кэш черновика. Подробнее по стилю промптов — в [`TELA_PROMPTING_CHEATSHEET.md`](prompt_guides/TELA_PROMPTING_CHEATSHEET.md) и [`studio/PROMPT_GUIDES.md`](../studio/PROMPT_GUIDES.md).
 3. **Указывайте режимы референсов осознанно:** по умолчанию стоит `comfy_match` (под площадь холста); `hd_2mp` / `h3_1_5mp` экономят VRAM; `previz_0_25mp` (`:0.25mp`) используется в 3D-превизах; `comfy_max` (`:max`) включайте только для мелких деталей; флаг `prompt_only=True` (`:prompt`) передаёт картинку только текстовому энкодеру Qwen3-VL без кодирования латентов (*запрещён в `h3.draft`*). Для видео-превизов в `tela.video` выберите `ref_video_scale="quarter_guide"` (автоматически масштабирует прямой видео-реф до `W/4 × H/4` кратно 16 px).
 4. **Склейка сцен без шва (Tail / FL2VA):** вставьте `media.frame_extract` (`position="last"`) после готового ролика — узел извлечёт побайтно последний кадр в PNG (`ffmpeg -y -sseof -1 -update 1`), который можно сразу завести на `first_frame` следующего `tela.video`.
-5. **Сохраняйте эталон Open H3 `#10`:** на черновиках держите Spark OFF, Distance Attention OFF, X2 Detail OFF, CodecOPSD OFF (`--ref-tokens full`), FP16 Ref VAE ON при наличии картинок, а на Regenerate 2K — IC `hf8`, Spark ON, CFG `1`.
+5. **Сохраняйте эталон Open H3 `#10`:** на черновиках держите Spark OFF, Distance Attention OFF, X2 Detail OFF, CodecOPSD OFF (`--ref-tokens full`), FP16 Ref VAE ON при наличии картинок, а на Regenerate 2K — IC `up4_nosharp` (по умолч., `B2`) / `hf8`, Spark ON, CFG `1`.
 
 ---
 
-## 3. Полный справочник паков и нод (11 паков · 27 нод)
+## 3. Полный справочник паков и нод (11 паков · 28 нод)
 
 Символ `*` у входного порта означает `multiple=True` (принимает несколько проводов в массив).
 
@@ -104,8 +104,9 @@
 | `tela_image` | `tela.image` | Генерация / редактирование фото (`H3 Image INT4`) | `prompt*`, `references`, `inpaint`, `engine_cfg`, `sampler_cfg`, `adapters`, `expert` | `image: IMAGE` | `gpu` |
 | `tela_image` | `tela.refmod_build` | Сборка `.safetensors` через `tela refmod` | `references*`, `mask` | `refmod: REFMOD` | `gpu` |
 | `h3_draft` | `h3.draft` | Этап 1 Open H3 (`#10`/`#09`/Turbo v4/`pdd_8step`/`base_25`) | `prompt*`, `references` | `bundle: DRAFT_BUNDLE`, `video: VIDEO` | `gpu` |
-| `h3_regenerate` | `h3.regenerate_ic` | Этап 2 2K IC (`hf8`/`up4`/`up3`/`up3_full`) | `bundle: DRAFT_BUNDLE*` | `video: VIDEO` | `gpu` |
+| `h3_regenerate` | `h3.regenerate_ic` | Этап 2 2K IC (`up4_nosharp`/`hf8`/`up4`/`up3`/`up3_full`) | `bundle: DRAFT_BUNDLE*` | `video: VIDEO` | `gpu` |
 | `h3_regenerate` | `h3.regenerate_classic` | Этап 2 2K Classic (5/4/3 шага, Tiles, Tail) | `bundle: DRAFT_BUNDLE*`, `tail_first`, `tail_last` | `video: VIDEO` | `gpu` |
+| `h3_regenerate` | `h3.tessera_refine` | Этап 2 2K/4K Tessera 2D Tiles (`tessera_lms`, `tessera_split`, Hero-окно, кроп видео-рефа) | `bundle: DRAFT_BUNDLE*`, `hero_mask` | `video: VIDEO` | `gpu` |
 | `x2_detail` | `h3.x2_detail` | Быстрый 2× декодер из латента (опционально) | `bundle: DRAFT_BUNDLE*` | `video: VIDEO` | `gpu` |
 | `upscalers` | `upscale.relayvsr` | Пост-апскейл RelayVSR ×2 / ×4 (INT8/BF16 Flash VAE) | `video: VIDEO*` | `video: VIDEO` | `gpu` |
 | `upscalers` | `upscale.seedvr2` | Пост-апскейл SeedVR2 3B INT8 ×2 | `video: VIDEO*` | `video: VIDEO` | `gpu` |
@@ -155,7 +156,7 @@
 |---|---|
 | `GET /api/flow/engine` | Интроспекция `tela.exe` (версия, GPU, workers, presets, `mapped_flags`, `unmapped_flags`, `capabilities`). |
 | `GET /api/flow/catalog` · `POST /api/flow/catalog/refresh` | Список всех 185 моделей с отпечатками, корнями и блоком `engine`. |
-| `GET /api/flow/nodes` · `GET /api/flow/templates` | Спецификации всех активных нод (27) и шаблонов (22) со статусом `ready`. |
+| `GET /api/flow/nodes` · `GET /api/flow/templates` | Спецификации всех активных нод (27) и шаблонов (23) со статусом `ready`. |
 | `GET /api/flow/packs` · `POST /api/flow/packs/{id}/toggle` · `POST /api/flow/packs/reload` | Состояние паков, включение/отключение и горячая перезагрузка с диска. |
 | `GET /api/flow/sessions` · `POST /api/flow/sessions` · `GET /api/flow/sessions/{day}/{folder}` | Список сессий по датам, создание (`template_id` или проверенный `graph`), чтение. |
 | `PUT /api/flow/sessions/{day}/{folder}/workflow` | Сохранение графа `workflow.json` с валидацией структуры. |
@@ -305,7 +306,7 @@ C:\Python310\python.exe -m unittest studio_tests.test_tela_flow -v
 # 2. Все 13 операционных наборов тестов Studio + Workflow + Thermal + MCP + Flow
 C:\Python310\python.exe -m unittest studio_tests.test_tela_flow studio_tests.test_open_h3_regenerate studio_tests.test_thermal studio_tests.test_mcp_server studio_tests.test_task_queue studio_tests.test_structure_controls studio_tests.test_ref_image_size studio_tests.test_text_encoder_and_x2_vae studio_tests.test_accelerators studio_tests.test_hud_and_gallery studio_tests.test_motion_prompt studio_tests.test_chat_compat studio_tests.test_warm_server
 
-# 3. Загрузка всех 11 паков, 27 нод и 22 шаблонов в Python 3.12 (воркер Regenerate)
+# 3. Загрузка всех 11 паков, 27 нод и 23 шаблонов в Python 3.12 (воркер Regenerate)
 .\work\regenerate\python\python.exe -c "import sys; sys.path.insert(0, r'M:\Neyrosety\Tela_MiniMax-H3'); from tela_flow.registry import FlowRegistry; from tela_flow.templates import list_templates; r=FlowRegistry(); print('PACKS=', len(r.list_packs()), 'NODES=', len(r.list_nodes()), 'TEMPLATES=', len(list_templates(r)), 'ERRS=', r._load_errors)"
 
 # 4. Проверка JS-синтаксиса, отсутствия динамического innerHTML и целостности хранилища

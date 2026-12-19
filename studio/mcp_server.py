@@ -593,7 +593,7 @@ MCP_TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "type": "string",
                     "enum": list(get_args(VideoPipeline)),
                     "default": DEFAULT_VIDEO_PIPELINE,
-                    "description": "IC hf8 is the default for single and multiref. IC up3, up3_full (full Qwen context), up4 and hf8 use fixed sigma and the draft as video reference. For adjustable sigma use open_h3_regenerate (5 steps), open_h3_regenerate_3_steps, open_h3_regenerate_sigma (4 steps) or open_h3_regenerate_relay (segments separated by ||). Select standard for native single-pass video.",
+                    "description": "IC up4_nosharp (B2: 4 steps from upscaled latent at sigma 0.923077, without Sharp LoRA) is the default for single and multiref. IC up4 (with Sharp), up3, up3_full (full Qwen context), and hf8 use fixed sigma and the draft as video reference. For adjustable sigma use open_h3_regenerate (5 steps), open_h3_regenerate_3_steps, open_h3_regenerate_sigma (4 steps) or open_h3_regenerate_relay (segments separated by ||). Select standard for native single-pass video.",
                 },
                 "draft_profile": {"type": "string", "enum": list(get_args(StudioDraft)),
                                   "default": DEFAULT_DRAFT_PROFILE,
@@ -601,7 +601,7 @@ MCP_TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "draft_sigma_refiner": {
                     "type": "boolean",
                     "default": DEFAULT_DRAFT_SIGMA_REFINER,
-                    "description": "Add one final-interval Euler step to the Regenerate draft. Off by default.",
+                    "description": "Add one final-interval Euler step to the Regenerate draft. On by default.",
                 },
                 "draft_x2": {
                     "type": "boolean", "default": False,

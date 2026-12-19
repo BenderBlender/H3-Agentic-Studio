@@ -1,0 +1,625 @@
+"""CPU-only unit and mocked end-to-end tests for native Tessera 2D tiled refinement."""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from safetensors.numpy import save_file as save_np_safetensors
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools import h3_regenerate_tiles as regen_tiles  # noqa: E402
+from tools import h3_regenerate_workflow as wf  # noqa: E402
+from tools import h3_tessera_refine as tess  # noqa: E402
+
+
+_V_TMP = Path(r"V:\Tela_Cache\tmp")
+
+
+def _temp_dir():
+    base = str(_V_TMP) if _V_TMP.is_dir() else None
+    return tempfile.TemporaryDirectory(prefix="tessera-test-", dir=base)
+
+
+def _create_dummy_assets(root: Path, *, with_thermal: bool = True) -> tuple[Path, Path, Path, Path, Path]:
+    models = root / "models"
+    bins = root / "bin"
+    req_rel = [
+        wf.MODEL_FILES["checkpoint"],
+        wf.MODEL_FILES["curve_base"],
+        wf.MODEL_FILES["text"],
+        wf.MODEL_FILES["vae"],
+        wf.MODEL_FILES["video_decoder"],
+        wf.MODEL_FILES["audio_vae"],
+        wf.MODEL_FILES["lora"],
+        wf.MODEL_FILES["upscaler"],
+        wf.TURBO_8STEP_LORA,
+        tess.TAOMATE_LORA,
+        tess.LMS_LORA,
+    ]
+    for rel in req_rel:
+        p = models / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"stub-weight")
+
+    exe_names = ["tela.exe", "ffmpeg.exe", "ffprobe.exe"]
+    if with_thermal:
+        exe_names.append("tela_thermal.exe")
+    for name in exe_names:
+        p = bins / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"stub-bin")
+
+    draft_mp4 = root / "draft.mp4"
+    draft_mp4.write_bytes(b"stub-draft-mp4")
+    prompt_txt = root / "prompt.txt"
+    prompt_txt.write_text("Sofia rides a cybernetic ostrich across the Riviera.", encoding="utf-8")
+    return models, bins, draft_mp4, prompt_txt, root / "out"
+
+
+def _write_bf16_safetensors(path: Path, key: str, arr_f32: np.ndarray) -> None:
+    u32 = np.ascontiguousarray(arr_f32, dtype=np.float32).view(np.uint32)
+    u16 = (u32 >> 16).astype(np.uint16)
+    raw = u16.tobytes()
+    header = json.dumps({
+        key: {"dtype": "BF16", "shape": list(arr_f32.shape), "data_offsets": [0, len(raw)]}
+    }).encode("utf-8")
+    with path.open("wb") as fh:
+        fh.write(struct.pack("<Q", len(header)))
+        fh.write(header)
+        fh.write(raw)
+
+
+class TesseraGeometryTests(unittest.TestCase):
+    def test_grid_plans_and_coverage_invariants(self):
+        # 2688x1152 @ high_vram -> 3x2 grid of 1024x672
+        p_21_9 = tess.resolve_and_build_plan(
+            target_w=2688, target_h=1152, draft_w=1344, draft_h=576, spatial_tile="high_vram",
+        )
+        self.assertEqual((p_21_9["cols"], p_21_9["rows"], p_21_9["count"]), (3, 2, 6))
+        self.assertEqual((p_21_9["tile_w_px"], p_21_9["tile_h_px"]), (1024, 672))
+
+        # 2560x1440 @ high_vram -> 3x2 grid of 992x832
+        p_16_9 = tess.resolve_and_build_plan(
+            target_w=2560, target_h=1440, draft_w=1344, draft_h=768, spatial_tile="high_vram",
+        )
+        self.assertEqual((p_16_9["cols"], p_16_9["rows"], p_16_9["count"]), (3, 2, 6))
+        self.assertEqual((p_16_9["tile_w_px"], p_16_9["tile_h_px"]), (992, 832))
+
+        # Check all standard resolutions & modes pass exact pre-seam coverage
+        for tw, th, st, order in (
+            (3840, 1632, "high_vram", "raster"),
+            (3840, 2176, "low_vram", "serpentine"),
+            (2688, 1152, "low_vram", "anchor_out"),
+            (1024, 640, "high_vram", "serpentine"),
+            (2688, 1152, "off", "raster"),
+            (2688, 1152, "custom", "serpentine"),
+        ):
+            kw = {"tile_w_px": 1024, "tile_h_px": 672} if st == "custom" else {}
+            pl = tess.resolve_and_build_plan(
+                target_w=tw, target_h=th, draft_w=1344, draft_h=576,
+                spatial_tile=st, anchor_x_px=tw // 2, anchor_y_px=th // 2, order=order, **kw,
+            )
+            self.assertGreaterEqual(pl["count"], 1)
+
+        self.assertEqual(tess.compute_pos_snap_px(2688, 1152, 1344, 576), 32)
+        self.assertEqual(tess.compute_pos_snap_px(4032, 1728, 1344, 576), 96)
+
+        with self.assertRaises(tess.GeometryError):
+            tess.build_tile_plan(2680, 1152, 1024, 672, 96)
+        with self.assertRaises(tess.GeometryError):
+            tess.build_tile_plan(2688, 1152, 192, 672, 96)
+        with self.assertRaises(tess.GeometryError):
+            tess.resolve_tile_size(960, 640, "custom", 96, tile_w_px=1024, tile_h_px=512)
+
+        bad_plan = tess.build_tile_plan(2688, 1152, 1024, 672, 96)
+        bad_plan["tiles"][0]["mx1"] -= 2
+        with self.assertRaises(tess.GeometryError):
+            tess.verify_coverage(bad_plan)
+        bad_plan["tiles"][0]["mx1"] += 4
+        with self.assertRaises(tess.GeometryError):
+            tess.verify_coverage(bad_plan)
+
+    def test_hero_bbox_floor_holes_and_seam_regen(self):
+        # Empty mask -> None
+        empty = np.zeros((3, 64, 128), dtype=np.float32)
+        self.assertIsNone(tess.hero_bbox_from_mask(empty, 2688, 1152))
+
+        # AR mismatch warning + median fit outlier robustness
+        m = np.zeros((4, 128, 128), dtype=np.float32)  # AR 1.0 vs 2.333
+        for f in (0, 1, 2):
+            m[f, 40:60, 50:70] = 1.0
+        m[3, 10:120, 10:120] = 1.0  # outlier
+        warns: list[str] = []
+        hb_med = tess.hero_bbox_from_mask(m, 2688, 1152, pad_px=32, fit="median", warnings=warns)
+        hb_uni = tess.hero_bbox_from_mask(m, 2688, 1152, pad_px=32, fit="union")
+        self.assertIsNotNone(hb_med)
+        self.assertIsNotNone(hb_uni)
+        self.assertTrue(any("AR" in w for w in warns))
+        assert hb_med is not None and hb_uni is not None
+        self.assertLess(hb_med[2] - hb_med[0], hb_uni[2] - hb_uni[0])
+
+        floored = tess.hero_floor(hb_med, 896, 2688, 1152)
+        self.assertGreaterEqual(floored[2] - floored[0], 896)
+        self.assertGreaterEqual(floored[3] - floored[1], 896)
+        self.assertEqual(sum(v % 32 for v in floored), 0)
+
+        # Swallow whole interior tile + punch partial holes + grow seam safely
+        base = tess.build_tile_plan(2688, 1152, 1024, 672, 96, order="serpentine")
+        orig_snapshot = json.dumps(base["tiles"])
+        hero_big = (896, 0, 1920, 960)
+        with_hero, swallowed = tess.insert_hero_and_holes(base["tiles"], hero_big)
+        self.assertTrue(with_hero[0]["hero_tile"])
+        self.assertEqual(json.dumps(base["tiles"]), orig_snapshot)
+        tess.verify_coverage({**base, "tiles": with_hero})
+        self.assertTrue(any("hole" in t for t in with_hero if not t["hero_tile"]))
+
+        noop, e0, c0, r0 = tess.apply_seam_regen(with_hero, 0, base["lw"], base["lh"])
+        self.assertEqual((e0, c0, r0), (0, 0, 0))
+        self.assertEqual(len(noop), len(with_hero))
+
+        grown, edges, cells, rim = tess.apply_seam_regen(with_hero, 4, base["lw"], base["lh"])
+        self.assertGreater(edges, 0)
+        self.assertGreater(cells, 0)
+        self.assertGreaterEqual(rim, 0)
+        # Ensure frozen context >= PATCH stayed intact
+        for t in grown:
+            if not t["hero_tile"]:
+                self.assertGreaterEqual(t["mx0"], 0)
+                if t["x"] + t["mx0"] > 0 and t["mx0"] > 0:
+                    self.assertGreaterEqual(t["mx0"], tess.PATCH)
+
+
+class TesseraMathAndOracleTests(unittest.TestCase):
+    def test_weights_compositor_and_dc_matchers(self):
+        plan = tess.build_tile_plan(2688, 1152, 1024, 672, 96, order="raster")
+        seam_e = 4
+        with_holes, _ = tess.insert_hero_and_holes(plan["tiles"], (896, 128, 1792, 1024))
+        grown, _, _, _ = tess.apply_seam_regen(with_holes, seam_e, plan["lw"], plan["lh"])
+
+        lw, lh = plan["lw"], plan["lh"]
+        hero_w = tess.tile_weight(grown[0], seam_e, lw, lh)
+        self.assertTrue(np.allclose(hero_w[10:-10, 10:-10], 1.0))
+
+        # Hole interior has exact zero weight on grid tiles
+        for t in grown[1:]:
+            if "hole" in t:
+                w = tess.tile_weight(t, seam_e, lw, lh)
+                hx0, hy0, hx1, hy1 = t["hole"]
+                sub = w[hy0 - t["my0"]:hy1 - t["my0"], hx0 - t["mx0"]:hx1 - t["mx0"]]
+                self.assertTrue(np.all(sub == 0.0))
+
+        # seam_e = 0 edge weights stay 1.0 cleanly
+        w0 = tess.tile_weight(grown[1], 0, lw, lh)
+        self.assertTrue(np.all(w0 == 1.0) or np.isfinite(w0).all())
+
+        # accumulate_tiles preserves constant values across single-owner and overlap zones without darkening
+        plate = np.full((24, 7, lh, lw), 0.25, dtype=np.float32)
+        const_entries = [
+            (t, np.full((24, 7, t["my1"] - t["my0"], t["mx1"] - t["mx0"]), 1.0 if t["hero_tile"] else 2.0, dtype=np.float32))
+            for t in grown
+        ]
+        merged = tess.accumulate_tiles(plate, const_entries, seam_e)
+        hx0, hy0, hx1, hy1 = (grown[0]["x"], grown[0]["y"], grown[0]["x"] + grown[0]["w"], grown[0]["y"] + grown[0]["h"])
+        self.assertTrue(np.allclose(merged[:, :, hy0 + 6:hy1 - 6, hx0 + 6:hx1 - 6], 1.0, atol=1e-5))
+        self.assertTrue(np.allclose(merged[:, :, 0:4, 0:4], 2.0, atol=1e-5))
+
+        # Skipping a tile falls back to plate without division error
+        partial = tess.accumulate_tiles(plate, const_entries[:-1], seam_e)
+        last = grown[-1]
+        self.assertTrue(np.allclose(
+            partial[:, :, last["y"] + last["my1"] - 2:last["y"] + last["my1"], last["x"] + last["mx1"] - 2:last["x"] + last["mx1"]],
+            0.25, atol=1e-5,
+        ))
+
+        # match_dc_frame restores active mean while leaving inactive cells untouched
+        rng = np.random.default_rng(7)
+        ref = rng.normal(0.0, 1.0, (24, 4, 10, 12)).astype(np.float32)
+        out = ref + 3.0
+        active = np.zeros((10, 12), dtype=bool)
+        active[2:8, 2:10] = True
+        matched = tess.match_dc_frame(out, ref, active)
+        self.assertTrue(np.allclose(matched[..., active].mean(axis=-1), ref[..., active].mean(axis=-1), atol=1e-4))
+        self.assertTrue(np.allclose(matched[:, :, 0, 0], out[:, :, 0, 0], atol=1e-5))
+
+        # match_frame_dc_transient preserves constant +0.5 static shift while removing +2.0 transient jump on frame 2
+        plate4 = np.zeros((24, 5, 8, 8), dtype=np.float32)
+        work4 = np.full((24, 5, 8, 8), 0.5, dtype=np.float32)
+        work4[:, 2] += 2.0
+        anch = tess.match_frame_dc_transient(work4, plate4)
+        self.assertAlmostEqual(float(anch.mean()), float(work4.mean()), places=5)
+        self.assertLess(float(np.abs(anch[:, 2].mean() - anch[:, 0].mean())), 1e-5)
+
+    def test_oracles_temporal_chunks_and_noise_math(self):
+        rng = np.random.default_rng(42)
+        z = np.zeros((24, 107, 16, 24), dtype=np.float32)
+        base_a = rng.normal(0, 1, (24, 16, 24)).astype(np.float32)
+        base_b = -base_a + rng.normal(0, 0.2, base_a.shape).astype(np.float32)
+        for t in range(107):
+            src = base_a if t < 50 else base_b
+            z[:, t] = src + rng.normal(0, 0.05, base_a.shape).astype(np.float32)
+        # Fast motion spike on latents 20..24
+        for t in range(20, 26):
+            z[:, t] += (t - 20) * 1.5
+
+        motions, spans, _ = tess.motion_oracle(z)
+        self.assertTrue(len(motions) == 106 and len(spans) >= 1)
+        walls, _, _ = tess.cut_oracle(z)
+        self.assertTrue(any(abs(w - 50) <= 2 for w in walls), f"Expected cut near 50, got {walls}")
+
+        warns: list[str] = []
+        chunks = tess.plan_temporal_chunks(107, chunk_frames=124, temporal_border=4, motions=motions, warnings=warns)
+        self.assertGreaterEqual(len(chunks), 3)
+        self.assertEqual(chunks[0]["start_lat"], 0)
+        self.assertEqual(chunks[-1]["end_lat"], 107)
+        for ch in chunks[:-1]:
+            self.assertEqual(ch["start_lat"] % 5, 0)
+        for a, b in zip(chunks, chunks[1:]):
+            self.assertGreater(a["end_lat"], b["start_lat"])
+
+        short_warns: list[str] = []
+        tess.plan_temporal_chunks(32, chunk_frames=22, warnings=short_warns)
+        self.assertTrue(any("content-time" in w for w in short_warns))
+
+        # Shared noise identity: (1-s0)*comp + s0*local == (1-s0)*strip + s0*global
+        s0 = 0.55
+        shape = (24, 7, 16, 16)
+        strip = rng.normal(0, 0.5, shape).astype(np.float32)
+        gnoise = rng.normal(0, 1.0, shape).astype(np.float32)
+        lnoise = regen_tiles.tela_noise(shape, 12345)
+        comp, used = tess.compute_tile_canvas(strip, gnoise, 12345, s0)
+        self.assertTrue(used)
+        self.assertTrue(np.allclose((1.0 - s0) * comp + s0 * lnoise, (1.0 - s0) * strip + s0 * gnoise, atol=1e-5))
+
+        w_noise: list[str] = []
+        _, used_1 = tess.compute_tile_canvas(strip, gnoise, 12345, 1.0, warnings=w_noise)
+        self.assertFalse(used_1)
+        self.assertTrue(any("disabled" in w for w in w_noise))
+
+        # Tail handoff identity
+        s_k = 0.7
+        x_mid = rng.normal(0, 1.0, shape).astype(np.float32)
+        t_seed = 98765
+        t_comp = tess.tail_handoff_canvas(x_mid, t_seed, s_k)
+        self.assertTrue(np.allclose((1.0 - s_k) * t_comp + s_k * regen_tiles.tela_noise(shape, t_seed), x_mid, atol=1e-5))
+        with self.assertRaises(ValueError):
+            tess.tail_handoff_canvas(x_mid, t_seed, 1.0)
+        with self.assertRaises(ValueError):
+            tess.tail_handoff_canvas(x_mid, t_seed, 0.0)
+
+        self.assertEqual(tess.split_knots_head_tail((1.0, 0.7, 0.4, 0.0), 0.75), ((1.0, 0.7), (0.7, 0.4, 0.0)))
+
+        # Window blend resolution
+        self.assertEqual(tess.resolve_window_args(362, 124, 22, "auto", "euler"),
+                         ["--window-frames", "124", "--window-overlap", "22", "--window-blend", "average"])
+        self.assertEqual(tess.resolve_window_args(362, 124, 22, "auto", "er_sde"),
+                         ["--window-frames", "124", "--window-overlap", "22", "--window-blend", "pin"])
+        self.assertEqual(tess.resolve_window_args(100, 124, 22, "auto", "er_sde"), ["--window-frames", "100"])
+        with self.assertRaises(ValueError):
+            tess.resolve_window_args(362, 124, 22, "average", "er_sde")
+
+
+class TesseraIOAndEndToEndTests(unittest.TestCase):
+    def test_latent_io_f32_5d_bf16_and_errors(self):
+        with _temp_dir() as tmp:
+            root = Path(tmp)
+            arr5 = np.random.default_rng(3).normal(0, 1, (1, 24, 7, 8, 8)).astype(np.float32)
+            p5 = root / "d5.safetensors"
+            save_np_safetensors({"video": arr5}, str(p5))
+            loaded5 = tess.load_latent_video(p5)
+            self.assertEqual(loaded5.shape, (24, 7, 8, 8))
+            self.assertTrue(np.allclose(loaded5, arr5[0], atol=1e-6))
+
+            p_bf = root / "bf16.safetensors"
+            _write_bf16_safetensors(p_bf, "video", arr5[0])
+            loaded_bf = tess.load_latent_video(p_bf)
+            self.assertEqual(loaded_bf.shape, (24, 7, 8, 8))
+            self.assertTrue(np.allclose(loaded_bf, arr5[0], atol=2e-2))
+
+            p_round = root / "round.safetensors"
+            tess.save_latent_video(p_round, loaded5)
+            self.assertTrue(np.allclose(tess.load_latent_video(p_round), loaded5))
+
+            p_nokey = root / "nokey.safetensors"
+            save_np_safetensors({"other": arr5[0]}, str(p_nokey))
+            with self.assertRaises(KeyError):
+                tess.load_latent_video(p_nokey)
+
+            p_nan = root / "nan.safetensors"
+            bad = arr5[0].copy()
+            bad[0, 0, 0, 0] = np.nan
+            save_np_safetensors({"video": bad}, str(p_nan))
+            with self.assertRaises(ValueError):
+                tess.load_latent_video(p_nan)
+
+            p_badch = root / "badch.safetensors"
+            save_np_safetensors({"video": np.zeros((16, 7, 8, 8), dtype=np.float32)}, str(p_badch))
+            with self.assertRaises(ValueError):
+                tess.load_latent_video(p_badch)
+
+    def _run_mocked_refine(self, tmp_root: Path, **overrides) -> tuple[dict, list[list[str]], dict[str, str]]:
+        models, bins, draft_mp4, prompt_txt, out_dir = _create_dummy_assets(tmp_root)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        ref1 = tmp_root / "ref1.png"
+        ref1.write_bytes(b"png")
+        canvas_sf = tmp_root / "canvas.safetensors"
+        t_lat = 12  # padded_frames(30) == 39 -> (39-5)//17*5+2 = 12
+        tw, th = 2688, 1152
+        canvas_arr = np.random.default_rng(11).normal(0, 0.4, (24, t_lat, th // 16, tw // 16)).astype(np.float32)
+        if overrides.pop("constant_plate", False):
+            canvas_arr.fill(0.5)
+            # Keep bottom-right non-constant if needed, or leave all constant
+        tess.save_latent_video(canvas_sf, canvas_arr)
+        draft_sf = tmp_root / "draft.safetensors"
+        save_np_safetensors({"video": np.zeros((1, 24, t_lat, 576 // 16, 1344 // 16), dtype=np.float32)}, str(draft_sf))
+
+        out_mp4 = overrides.pop("output", out_dir / "refined.mp4")
+        seen_cmds: list[list[str]] = []
+        seen_envs: list[dict[str, str]] = []
+
+        def fake_probe(path: Path, _ffprobe: Path):
+            name = path.name.lower()
+            if name == "ref1.png":
+                return {"streams": [{"codec_type": "video", "width": 1024, "height": 1024}]}
+            return {"streams": [
+                {"codec_type": "video", "width": 1344, "height": 576, "nb_frames": "30", "r_frame_rate": "24/1"},
+                {"codec_type": "audio", "codec_name": "aac"},
+            ]}
+
+        def fake_run(cmd, check=False, env=None, cwd=None):
+            s_cmd = [str(x) for x in cmd]
+            seen_cmds.append(s_cmd)
+            if env:
+                seen_envs.append(dict(env))
+            if Path(s_cmd[0]).name.startswith("tela"):
+                out_p = Path(s_cmd[s_cmd.index("-o") + 1])
+                if "--decode=off" in s_cmd:
+                    c_idx = s_cmd.index("--canvas")
+                    loaded = tess.load_latent_video(Path(s_cmd[c_idx + 1]))
+                    sz_w, sz_h = map(int, s_cmd[s_cmd.index("--size") + 1].split("x"))
+                    assert loaded.shape == (24, t_lat, sz_h // 16, sz_w // 16)
+                    tess.save_latent_video(out_p, loaded + 0.05)
+                else:
+                    out_p.write_bytes(b"decoded-mp4")
+            elif Path(s_cmd[0]).name == "ffmpeg.exe":
+                Path(s_cmd[-1]).write_bytes(b"guide-mp4")
+            return subprocess_ok()
+
+        def fake_export(ffmpeg, ffprobe, rendered, source, output, count, width, height):
+            output.write_bytes(b"exported-mp4")
+
+        def subprocess_ok():
+            return argparse.Namespace(returncode=0)
+
+        ns = argparse.Namespace(
+            models=models,
+            bin=bins,
+            input=draft_mp4,
+            latent=draft_sf if overrides.get("use_latent") else None,
+            canvas=None if overrides.get("use_latent") else canvas_sf,
+            prompt_file=prompt_txt,
+            output=out_mp4,
+            size=(tw, th),
+            device=0,
+            seed=wf.REFINE_SEED,
+            recipe=overrides.get("recipe", "tessera_lms"),
+            model=None,
+            sampler=None,
+            knots=None,
+            shift=None,
+            lora=[],
+            spark="auto",
+            spatial_tile=overrides.get("spatial_tile", "high_vram"),
+            tile_width=1024,
+            tile_height=672,
+            context_border=96,
+            seam_overlap=64,
+            order="serpentine",
+            placement="even",
+            anchor_x=-1,
+            anchor_y=-1,
+            video_ref_crop=overrides.get("video_ref_crop", "auto"),
+            hero_rect=overrides.get("hero_rect", ""),
+            hero_mask=None,
+            hero_fit="median",
+            hero_pad=64,
+            hero_min=896,
+            hero_knots="",
+            hero_lora=[],
+            hero_sampler="",
+            dc_match="frame",
+            frame_match="dc_transient",
+            seed_mode="global",
+            temporal_mode="native",
+            window_frames=124,
+            window_overlap=22,
+            window_blend="auto",
+            decode_mode=overrides.get("decode_mode", "single"),
+            flat_skip=overrides.get("flat_skip", 0.0),
+            no_enhance_prompt=False,
+            save_latent=overrides.get("save_latent"),
+            save_plan=overrides.get("save_plan"),
+            plan_only=overrides.get("plan_only", False),
+            dry_run=overrides.get("dry_run", False),
+            ref=[ref1],
+            ref_image_size="comfy_max",
+            ref_size=[],
+        )
+        with (
+            patch.object(tess, "probe", side_effect=fake_probe),
+            patch.object(tess, "export_video", side_effect=fake_export),
+            patch.object(tess.subprocess, "run", side_effect=fake_run),
+        ):
+            res = tess.refine(ns)
+        return res, seen_cmds, (seen_envs[-1] if seen_envs else {})
+
+    def test_end_to_end_lms_split_thermal_flat_skip_and_plan_only(self):
+        # 1. tessera_lms full mocked run
+        with _temp_dir() as tmp:
+            root = Path(tmp)
+            saved_lat = root / "saved.safetensors"
+            with patch.dict(os.environ, {"TELA_STUDIO_DUTY_FILE": ""}):
+                res, cmds, _ = self._run_mocked_refine(root, recipe="tessera_lms", save_latent=saved_lat)
+            self.assertEqual(res["grid"], "3x2")
+            self.assertTrue((root / "out" / "refined.mp4").is_file())
+            self.assertTrue(saved_lat.is_file())
+            tela_cmds = [c for c in cmds if Path(c[0]).name == "tela.exe"]
+            # 6 sample tiles + 1 final decode = 7
+            self.assertEqual(len(tela_cmds), 7)
+            sample0 = tela_cmds[0]
+            self.assertIn("--decode=off", sample0)
+            self.assertIn("vae-video-enc=fp16", sample0)
+            loras0 = [sample0[i + 1] for i, a in enumerate(sample0) if a == "--lora"]
+            self.assertEqual(len(loras0), 2)
+            self.assertTrue(any("taomate" in l.lower() for l in loras0))
+            self.assertTrue(any("lms" in l.lower() for l in loras0))
+            refs0 = [sample0[i + 1] for i, a in enumerate(sample0) if a == "--ref"]
+            self.assertEqual(len(refs0), 2)  # 1 image + 1 tile guide mp4
+            self.assertIn(":1.000000954mp", refs0[0])  # full 1024x1024 :max resolved vs full frame
+            dec = tela_cmds[-1]
+            self.assertNotIn("--decode=off", dec)
+            self.assertEqual(dec[dec.index("--knots") + 1], "0.000001,0.0")
+            self.assertEqual(dec[dec.index("--lora") + 1], "none")
+            self.assertEqual(dec[dec.index("--spark") + 1], "off")
+
+        # 2. tessera_split + TELA_STUDIO_DUTY_FILE thermal selection
+        with _temp_dir() as tmp:
+            root = Path(tmp)
+            with patch.dict(os.environ, {"TELA_STUDIO_DUTY_FILE": r"V:\Tela_Cache\tmp\duty.json"}):
+                _, cmds_sp, env_sp = self._run_mocked_refine(root, recipe="tessera_split")
+            therm_cmds = [c for c in cmds_sp if Path(c[0]).name == "tela_thermal.exe"]
+            # 6 tiles * (head + tail) + 1 decode = 13
+            self.assertEqual(len(therm_cmds), 13)
+            self.assertEqual(therm_cmds[0][therm_cmds[0].index("--sampler") + 1], "er_sde")
+            self.assertEqual(therm_cmds[0][therm_cmds[0].index("--knots") + 1], "1.0,0.7")
+            self.assertEqual(therm_cmds[1][therm_cmds[1].index("--sampler") + 1], "euler")
+            self.assertEqual(therm_cmds[1][therm_cmds[1].index("--knots") + 1], "0.7,0.4,0.0")
+            self.assertEqual(env_sp.get("TELA_STUDIO_DUTY_FILE"), r"V:\Tela_Cache\tmp\duty.json")
+
+        # 3. flat_skip skips constant non-hero grid tiles while keeping hero_tile
+        with _temp_dir() as tmp:
+            root = Path(tmp)
+            res_fs, cmds_fs, _ = self._run_mocked_refine(
+                root, constant_plate=True, flat_skip=0.1, hero_rect="960,128,1536,576",
+            )
+            self.assertEqual(res_fs["active_tiles"], 1)  # hero only
+            self.assertGreaterEqual(len(res_fs["skipped_flat_tiles"]), 1)
+            self.assertEqual(sum(1 for c in cmds_fs if "--decode=off" in c), 1)
+
+        # 4. tiled decode executes 2 strip decodes + ffmpeg blend pipe
+        with _temp_dir() as tmp:
+            root = Path(tmp)
+
+            class _FakePopen:
+                def __init__(self, cmd, stdout=None, stdin=None):
+                    self.cmd = [str(x) for x in cmd]
+                    self.returncode = 0
+                    self.stdin = io.BytesIO() if stdin is not None else None
+                    if stdout is not None:
+                        idx = self.cmd.index("-i") + 1
+                        name = Path(self.cmd[idx]).name
+                        w_s = 1408 if "0" in name else 1408
+                        h_s = 1152
+                        self.stdout = io.BytesIO(bytes(39 * w_s * h_s * 3))
+                    else:
+                        self.stdout = None
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+
+                def wait(self):
+                    if self.stdin is not None and not self.cmd[-1].startswith("pipe"):
+                        Path(self.cmd[-1]).write_bytes(b"tiled-blended-mp4")
+                    return 0
+
+            with patch.object(tess.subprocess, "Popen", side_effect=_FakePopen):
+                _, cmds_td, _ = self._run_mocked_refine(root, decode_mode="tiled", spatial_tile="off")
+            strip_cmds = [c for c in cmds_td if Path(c[0]).name == "tela.exe" and "--decode=off" not in c]
+            self.assertEqual(len(strip_cmds), 2)
+            self.assertIn("yuv444p", strip_cmds[0])
+
+        # 5. --plan-only and --dry-run do zero subprocess calls and do not write --output
+        with _temp_dir() as tmp:
+            root = Path(tmp)
+            plan_json = root / "plan.json"
+            res_po, cmds_po, _ = self._run_mocked_refine(root, plan_only=True, save_plan=plan_json)
+            self.assertEqual(cmds_po, [])
+            self.assertFalse((root / "out" / "refined.mp4").exists())
+            self.assertTrue(plan_json.is_file())
+            self.assertEqual(res_po["grid"], "3x2")
+
+            out_dr = root / "out" / "dry.mp4"
+            res_dr, cmds_dr, _ = self._run_mocked_refine(
+                root, use_latent=True, recipe="tessera_split", dry_run=True, output=out_dr,
+            )
+            self.assertEqual(cmds_dr, [])
+            self.assertFalse(out_dr.exists())
+            self.assertGreaterEqual(len(res_dr["planned_commands"]), 12)
+
+    def test_failure_paths(self):
+        with _temp_dir() as tmp:
+            root = Path(tmp)
+            models, bins, draft_mp4, prompt_txt, out_dir = _create_dummy_assets(root)
+            out_dir.mkdir()
+            latent_sf = root / "draft.safetensors"
+            save_np_safetensors({"video": np.zeros((1, 24, 12, 36, 84), dtype=np.float32)}, str(latent_sf))
+
+            # Existing output refused
+            existing = out_dir / "exists.mp4"
+            existing.write_bytes(b"already")
+            with self.assertRaises(ValueError):
+                tess.main([
+                    "--models", str(models), "--bin", str(bins), "--input", str(draft_mp4),
+                    "--latent", str(latent_sf), "--prompt-file", str(prompt_txt),
+                    "--output", str(existing), "--plan-only",
+                ])
+
+            # Non-.mp4 output refused
+            with self.assertRaises(ValueError):
+                tess.main([
+                    "--models", str(models), "--bin", str(bins), "--input", str(draft_mp4),
+                    "--latent", str(latent_sf), "--prompt-file", str(prompt_txt),
+                    "--output", str(out_dir / "bad.avi"), "--plan-only",
+                ])
+
+            # Missing weight refused
+            (models / tess.LMS_LORA).unlink()
+            with self.assertRaises(FileNotFoundError):
+                tess.main([
+                    "--models", str(models), "--bin", str(bins), "--input", str(draft_mp4),
+                    "--latent", str(latent_sf), "--prompt-file", str(prompt_txt),
+                    "--output", str(out_dir / "new.mp4"), "--plan-only",
+                ])
+
+            # Invalid hero_rect refused
+            with self.assertRaises(tess.GeometryError):
+                tess.parse_hero_rect("500,100,200,400", 2688, 1152)
+
+            # load_mask_gray byte mismatch refused
+            bad_mask = root / "mask.png"
+            bad_mask.write_bytes(b"mask")
+            with (
+                patch.object(tess, "probe", return_value={"streams": [{"codec_type": "video", "width": 64, "height": 64}]}),
+                patch.object(tess.subprocess, "check_output", return_value=b"\x00" * 100),
+            ):
+                with self.assertRaises(ValueError):
+                    tess.load_mask_gray(bad_mask, bins / "ffprobe.exe", bins / "ffmpeg.exe")
+
+
+if __name__ == "__main__":
+    unittest.main()

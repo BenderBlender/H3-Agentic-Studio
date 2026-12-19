@@ -94,7 +94,10 @@ def refine_spatial_tiles(args, native: np.ndarray, paths: dict[str, Path], curve
                          pins: list[tuple[int, Path]], vram_budget: str) -> None:
     from safetensors.numpy import save_file
     from h3_generate_latent import read_picture
-    from h3_regenerate_workflow import REFINE_SPARK, REFINE_VAE_ENCODE, spark_mode
+    from h3_regenerate_workflow import (
+        DEFAULT_REF_IMAGE_SIZE, REFINE_SPARK, REFINE_VAE_ENCODE,
+        normalize_ref_size, resolve_ref_megapixels, spark_mode,
+    )
     from tela_x2_runner import H3Inputs, H3Outputs, H3OutputSpec, H3Picture, load_and_verify_h3_dll
 
     horizontal = native.shape[-1] >= native.shape[-2]
@@ -106,6 +109,19 @@ def refine_spatial_tiles(args, native: np.ndarray, paths: dict[str, Path], curve
              overlap * LATENT_PIXELS)
     pictures = [read_picture(path, args.bin) for path in args.ref]
     cover = (native.shape[-1] * LATENT_PIXELS, native.shape[-2] * LATENT_PIXELS)
+    ref_default = normalize_ref_size(getattr(args, "ref_image_size", DEFAULT_REF_IMAGE_SIZE))
+    raw_ref_sizes = list(getattr(args, "ref_size", None) or [])
+    if raw_ref_sizes and len(raw_ref_sizes) != len(pictures):
+        raise ValueError("--ref-size must match the number of --ref arguments")
+    ref_sizes = raw_ref_sizes or [ref_default] * len(pictures)
+    picture_mps: list[float] = []
+    for idx, (path, pic, raw_mode) in enumerate(zip(args.ref, pictures, ref_sizes), 1):
+        ph, pw = pic.shape[0], pic.shape[1]
+        mode, mp = resolve_ref_megapixels(
+            raw_mode, pw, ph, total_refs=len(pictures), target_size=cover, default=ref_default,
+        )
+        LOG.info("Refine tile ref %d/%d: %s (%dx%d, mode=%s -> %.6fmp)", idx, len(pictures), path.name, pw, ph, mode, mp)
+        picture_mps.append(mp)
     endpoints = [read_picture(path, args.bin, cover) for _, path in pins]
     prompt = args.prompt_file.read_text(encoding="utf-8-sig").strip().encode("utf-8")
     inputs = H3Inputs()
@@ -160,7 +176,7 @@ def refine_spatial_tiles(args, native: np.ndarray, paths: dict[str, Path], curve
     def set_pictures(images: list[np.ndarray]):
         sheets = (H3Picture * len(images))(*[
             H3Picture(pic.ctypes.data_as(POINTER(c_uint8)), pic.shape[1], pic.shape[0],
-                      1.5 if i < len(pictures) else 1.0, 0)
+                      picture_mps[i] if i < len(pictures) else 1.0, 0)
             for i, pic in enumerate(images)
         ])
         inputs.sheets, inputs.sheet_count = (sheets if images else None), len(sheets)

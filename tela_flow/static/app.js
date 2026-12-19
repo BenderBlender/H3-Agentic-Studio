@@ -704,7 +704,7 @@ async function loadRun(runId, sessionId) {
 
 async function ensureActiveSession() {
   if (state.sessionId) return state.sessionId;
-  const tplId = state.templates[0]?.id || "open_h3_ic_hf8";
+  const tplId = state.templates[0]?.id || "open_h3_ic_up4_nosharp";
   const res = await api.createSession({ template_id: tplId });
   await refreshSidebar();
   await loadSessionAndGraph(res.session.session_id);
@@ -956,7 +956,7 @@ async function init() {
   if (state.days.length && state.days[0].sessions.length) {
     await loadSessionAndGraph(state.days[0].sessions[0].session_id);
   } else {
-    const created = await api.createSession({ template_id: "open_h3_ic_hf8" });
+    const created = await api.createSession({ template_id: "open_h3_ic_up4_nosharp" });
     await refreshSidebar();
     await loadSessionAndGraph(created.session.session_id);
   }

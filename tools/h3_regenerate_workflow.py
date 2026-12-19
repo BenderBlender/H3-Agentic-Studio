@@ -10,6 +10,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -69,11 +70,14 @@ X2_FAST_NODE = "custom_nodes/ComfyUI-MiniMaxH3_LatentUpscaler/vae_decode.py"
 X2_SETTINGS = dict(tiling=True, tile_size=256, tile_overlap=64, output_device="cpu", temporal_tiling=False)
 DYNAMIC_CFG_BASE = 1.1
 DYNAMIC_CFG_SCHEDULE = "0.9 1.1 3.0 0.0"
-DEFAULT_DRAFT_SIGMA_REFINER = False
+DEFAULT_DRAFT_SIGMA_REFINER = True
 DRAFT_SPARK = False
 # INT8 accumulates reference normalization statistics in variable order on the GPU.
 DRAFT_VAE_ENCODE = "fp16"
 REFINE_VAE_ENCODE = "fp16"
+DEFAULT_REF_IMAGE_SIZE = "comfy_max"
+LEGACY_REF_IMAGE_MP = 1.5
+REF_MAX_SHORT_EDGE = 2048
 REFINE_SPARK = True
 DEFAULT_DRAFT_DISTANCE_ATTENTION = False
 DRAFT_PROFILES = (*get_args(StudioDraft), "base_25", "pdd_8step")
@@ -92,8 +96,15 @@ IC_FILES = {
 }
 IC_GRID = (1.0, 0.9939097762107849, 0.9842875003814697, 0.9660636782646179,
            0.9230769276618958, 0.8349423408508301, 0.6968520283699036, 0.4687533378601074, 0.0)
-IC_STEPS = {"up3": 3, "up3_full": 3, "up4": 4, "hf8": 8}
-DEFAULT_IC_SAMPLER = "hf8"
+IC_STEPS = {"up3": 3, "up3_full": 3, "up4": 4, "up4_nosharp": 4, "hf8": 8}
+IC_NO_SHARP_SAMPLERS = frozenset({"up4_nosharp"})
+
+
+def ic_uses_sharp(ic_sampler: str | None) -> bool:
+    return bool(ic_sampler) and ic_sampler not in IC_NO_SHARP_SAMPLERS
+
+
+DEFAULT_IC_SAMPLER = "up4_nosharp"
 DEFAULT_VIDEO_PIPELINE = "open_h3_regenerate_ic_" + DEFAULT_IC_SAMPLER
 IC_PIPELINES = {"open_h3_regenerate_ic_" + name: name for name in IC_STEPS}
 IC_TASK = ("Enhance <Video 1> into a high-quality version of the same video. "
@@ -113,6 +124,8 @@ def recipe_paths(models: Path, ic_sampler: str | None) -> dict[str, Path]:
         if ic_sampler == "hf8":
             paths.pop("upscaler")
         paths.update(IC_FILES)
+        if not ic_uses_sharp(ic_sampler):
+            paths.pop("sharp", None)
         if ic_sampler == "up3_full":
             paths["ic_worker"] = IC_ROOT / "bin_full/tela_ic.exe"
     return paths
@@ -121,7 +134,8 @@ def recipe_paths(models: Path, ic_sampler: str | None) -> dict[str, Path]:
 VideoPipeline = Literal["standard", "open_h3_regenerate", "open_h3_regenerate_3_steps",
                         "open_h3_regenerate_sigma", "open_h3_regenerate_relay",
                         "open_h3_regenerate_ic_up3", "open_h3_regenerate_ic_up3_full",
-                        "open_h3_regenerate_ic_up4", "open_h3_regenerate_ic_hf8"]
+                        "open_h3_regenerate_ic_up4", "open_h3_regenerate_ic_up4_nosharp",
+                        "open_h3_regenerate_ic_hf8"]
 REFINE_STEPS_BY_PIPELINE = {
     "open_h3_regenerate": DEFAULT_REFINE_STEPS,
     "open_h3_regenerate_3_steps": 3,
@@ -266,6 +280,152 @@ def add_refine_step_options(parser: argparse.ArgumentParser) -> None:
                         help=f"Select standard Regenerate and set its starting noise (standard default: {START_SIGMA})")
 
 
+_REF_MP_RE = re.compile(r"^(\d+(?:\.\d+)?)mp$")
+_REF_SIZE_ALIASES = {
+    "max": "comfy_max",
+    "comfy_max": "comfy_max",
+    "comfyui_max": "comfy_max",
+    "match": "comfy_match",
+    "comfy_match": "comfy_match",
+    "comfyui_match": "comfy_match",
+    "hd": "hd_2mp",
+    "hd_2mp": "hd_2mp",
+    "2mp": "hd_2mp",
+    "2.0mp": "hd_2mp",
+    "h3_1_5mp": "h3_1_5mp",
+    "1.5mp": "h3_1_5mp",
+    "eco": "tela_eco",
+    "tela_eco": "tela_eco",
+    "tela": "tela_eco",
+    "previz_0_25mp": "previz_0_25mp",
+    "0_25mp": "previz_0_25mp",
+    "0.25mp": "previz_0_25mp",
+}
+
+
+def normalize_ref_size(mode: str | None, default: str = DEFAULT_REF_IMAGE_SIZE) -> str:
+    """Normalize a reference image size preset or explicit `<N>mp` value."""
+    raw = str(mode or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw in ("", "auto"):
+        clean_default = str(default or "").strip().lower().replace("-", "_").replace(" ", "_")
+        if clean_default in ("", "auto"):
+            return DEFAULT_REF_IMAGE_SIZE
+        return normalize_ref_size(default, default=DEFAULT_REF_IMAGE_SIZE)
+    if raw in _REF_SIZE_ALIASES:
+        return _REF_SIZE_ALIASES[raw]
+    m = _REF_MP_RE.match(raw)
+    if m:
+        val = float(m.group(1))
+        if math.isfinite(val) and val > 0:
+            return f"{val:.9g}mp"
+    raise ValueError(f"Unsupported reference image size mode: {mode!r}")
+
+
+def parse_ref_spec(raw: str | Path) -> tuple[Path, str | None]:
+    """Split an optional trailing `:size` suffix without breaking Windows drive letters."""
+    text = str(raw)
+    sep = max(text.rfind("/"), text.rfind("\\"))
+    colon = text.rfind(":")
+    if colon > sep and colon > 1:
+        path_part, tag = text[:colon], text[colon + 1:]
+        return Path(path_part).expanduser().resolve(), normalize_ref_size(tag)
+    return Path(text).expanduser().resolve(), None
+
+
+def resolve_ref_megapixels(
+    mode: str | None,
+    width: int,
+    height: int,
+    *,
+    total_refs: int = 1,
+    target_size: tuple[int, int] | None = None,
+    default: str = DEFAULT_REF_IMAGE_SIZE,
+) -> tuple[str, float]:
+    """Convert a ref size preset or `<N>mp` string into exact `H3Picture.megapixels` for 0.5.18."""
+    canonical = normalize_ref_size(mode, default=default)
+    if canonical == "comfy_max":
+        if width <= 0 or height <= 0:
+            raise ValueError(f"Positive dimensions required for comfy_max, got {width}x{height}")
+        short_edge = min(width, height)
+        if short_edge <= REF_MAX_SHORT_EDGE:
+            mp = (width * height + 1) / 1_048_576.0
+        else:
+            scale = REF_MAX_SHORT_EDGE / float(short_edge)
+            tw = max(32, int(round((width * scale) / 32.0)) * 32)
+            th = max(32, int(round((height * scale) / 32.0)) * 32)
+            mp = (tw * th + 1) / 1_048_576.0
+    elif canonical == "comfy_match":
+        if target_size and target_size[0] > 0 and target_size[1] > 0:
+            mp = (target_size[0] * target_size[1] + 1) / 1_048_576.0
+        else:
+            mp = 0.0
+    elif canonical == "hd_2mp":
+        mp = 2.0
+    elif canonical == "h3_1_5mp":
+        mp = LEGACY_REF_IMAGE_MP
+    elif canonical == "tela_eco":
+        mp = 0.5 if int(total_refs) >= 3 else 0.92
+    elif canonical == "previz_0_25mp":
+        mp = 0.25
+    else:
+        mp = float(canonical[:-2])
+    return canonical, mp
+
+
+def add_ref_size_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--ref-image-size",
+        default=DEFAULT_REF_IMAGE_SIZE,
+        help="Default reference image size mode: comfy_max (default, short edge <= 2048px), "
+             "hd_2mp, h3_1_5mp, comfy_match, tela_eco, previz_0_25mp, or <N>mp",
+    )
+    parser.add_argument(
+        "--ref-size",
+        action="append",
+        default=[],
+        help="Optional per-reference size mode matching --ref order (auto inherits --ref-image-size)",
+    )
+
+
+def resolve_ref_size_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    try:
+        args.ref_image_size = normalize_ref_size(getattr(args, "ref_image_size", DEFAULT_REF_IMAGE_SIZE))
+        parsed = [parse_ref_spec(raw) for raw in (getattr(args, "ref", None) or [])]
+    except ValueError as exc:
+        parser.error(str(exc))
+    has_suffix = any(sz is not None for _, sz in parsed)
+    explicit_sizes = list(getattr(args, "ref_size", None) or [])
+    if has_suffix and explicit_sizes:
+        parser.error("Use either a :size suffix on --ref or --ref-size, not both.")
+    args.ref = [p for p, _ in parsed]
+    if explicit_sizes:
+        if len(explicit_sizes) != len(args.ref):
+            parser.error("--ref-size must be omitted or match the number of --ref arguments")
+        try:
+            args.ref_size = [normalize_ref_size(s, default=args.ref_image_size) for s in explicit_sizes]
+        except ValueError as exc:
+            parser.error(str(exc))
+    elif has_suffix:
+        args.ref_size = [sz or args.ref_image_size for _, sz in parsed]
+    else:
+        args.ref_size = []
+
+
+def _probe_image_dims(path: Path, ffprobe: Path) -> tuple[int, int] | None:
+    if not ffprobe.is_file() or ffprobe.stat().st_size <= 100_000:
+        return None
+    try:
+        info = json.loads(subprocess.check_output([
+            str(ffprobe), "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=width,height", "-of", "json", str(path),
+        ]))
+        st = info["streams"][0]
+        w, h = int(st["width"]), int(st["height"])
+        return (w, h) if w > 0 and h > 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError):
+        return None
+
+
 def resolve_refine_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """Resolve both CLIs after parsing so explicit legacy options still select standard Regenerate."""
     classic = (args.refine_steps is not None or args.start_sigma is not None or args.spatial_tiles
@@ -357,6 +517,15 @@ def run(args: argparse.Namespace) -> None:
                               total_steps=args.draft_steps)
     distance = draft_distance_profile(args, settings)
     active_loras = () if float(args.draft_lora_strength) == 0.0 else settings.loras
+    ref_default = normalize_ref_size(getattr(args, "ref_image_size", DEFAULT_REF_IMAGE_SIZE))
+    raw_ref_sizes = list(getattr(args, "ref_size", None) or [])
+    if raw_ref_sizes and len(raw_ref_sizes) != len(args.ref):
+        raise ValueError("--ref-size must match the number of --ref arguments")
+    ref_sizes = (
+        [normalize_ref_size(s, default=ref_default) for s in raw_ref_sizes]
+        if raw_ref_sizes
+        else [ref_default] * len(args.ref)
+    )
     anchors = tail_inputs(args.tail_first, args.tail_last)
     required = [args.prompt_file, *args.ref, *(path for _, path in anchors),
                 *models.values(), *(p for p, _ in active_loras),
@@ -460,6 +629,11 @@ def run(args: argparse.Namespace) -> None:
             shutil.copyfile(source, path)
             saved_anchors.append((end, path))
         ref_args = [item for path in refs for item in ("--ref", str(path))]
+        ref_size_args = (
+            ["--ref-image-size", ref_default, *(item for rs in ref_sizes for item in ("--ref-size", rs))]
+            if refs
+            else []
+        )
         draft = work / "draft"
         options = [f"device={args.device}", f"checkpoint={models['checkpoint']}",
                    f"text-encoder={models['text']}", f"video-vae={models['vae']}",
@@ -482,7 +656,7 @@ def run(args: argparse.Namespace) -> None:
         draft_cmd = runtime + [str(ROOT / "tools" / "h3_generate_latent.py"), *common,
                                "--output", str(draft), "--prompt-file", str(draft_prompt),
                                "--width", width, "--height", height, "--frames", str(args.frames),
-                               "--seed", str(args.seed), *ref_args]
+                               "--seed", str(args.seed), *ref_args, *ref_size_args]
         draft_cmd.extend(item for opt in options for item in ("--option", opt))
         if library == DRAFT_CFG_DLL:
             draft_cmd.extend(("--turbo-8-profile", args.draft_profile))
@@ -494,6 +668,8 @@ def run(args: argparse.Namespace) -> None:
               f"Dynamic CFG={draft_cfg(args.draft_profile)['draft_cfg_schedule'] or 'off'}", flush=True)
         print(f"[open-h3] Spark: draft={spark_mode(settings.spark)}, Regenerate={spark_mode(REFINE_SPARK)}", flush=True)
         print(f"[open-h3] Distance Attention: draft={distance or 'off'}, Regenerate=off", flush=True)
+        if refs:
+            print(f"[open-h3] Reference image size: default={ref_default}, per_ref={ref_sizes}", flush=True)
         print(f"[open-h3] Draft {draft_size}, {args.frames} frames, {len(refs)} original image references")
         ext_rec = None
         flow_refine_nid = "ic" if ic else "classic"
@@ -524,6 +700,7 @@ def run(args: argparse.Namespace) -> None:
                             "lora_strength": args.draft_lora_strength if args.draft_lora_strength is not None else STUDIO_DRAFT_STRENGTH.get(args.draft_profile, 1.0),
                             "sigma_refiner": bool(args.draft_sigma_refiner),
                             "distance_attention": bool(distance),
+                            "ref_image_size": ref_default,
                             "prompt_by_window": bool(args.prompt_by_window),
                             "window_frames": 0 if args.prompt_by_window else int(window[0]),
                             "window_overlap": 22 if args.prompt_by_window else int(window[1]),
@@ -631,18 +808,35 @@ def run(args: argparse.Namespace) -> None:
             "refine_window_frames": WINDOW_FRAMES,
             "prompt_sha256": file_hash(draft / "inputs" / prompt.name),
             "latent_sha256": file_hash(draft / "draft.safetensors"),
-            "references": [{"file": path.name, "sha256": file_hash(draft / "inputs" / path.name)}
-                           for path in refs],
+            "ref_image_size": ref_default,
+            "references": [],
             "models": {key: str(path) for key, path in models.items()},
             "draft_loras": [str(path) for path, _ in active_loras],
         }
+        draft_wh = (int(width), int(height))
+        refine_wh = tuple(map(int, target_size.split("x")))
+        ffprobe = args.bin / "ffprobe.exe"
+        for path, rs in zip(refs, ref_sizes):
+            entry: dict[str, Any] = {
+                "file": path.name,
+                "sha256": file_hash(draft / "inputs" / path.name),
+                "size_mode": rs,
+            }
+            dims = _probe_image_dims(draft / "inputs" / path.name, ffprobe)
+            if dims:
+                rw, rh = dims
+                _, d_mp = resolve_ref_megapixels(rs, rw, rh, total_refs=len(refs), target_size=draft_wh, default=ref_default)
+                _, r_mp = resolve_ref_megapixels(rs, rw, rh, total_refs=len(refs), target_size=refine_wh, default=ref_default)
+                entry.update(width=rw, height=rh, draft_mp=round(d_mp, 9), refine_mp=round(r_mp, 9))
+            manifest["references"].append(entry)
         if x2:
             manifest["draft_x2"] = dict(vae=str(x2_vae), node="MiniMaxH3VAEDecodeFast",
                                         settings=X2_SETTINGS, preview=x2_output.name, detail_ref=False)
         if ic:
             refined_prompt = draft / "inputs" / "ic_prompt.txt"
             refined_prompt.write_bytes(ic_prompt(text).encode("utf-8"))
-            manifest.update(ic_sampler=ic, ic_prompt_sha256=file_hash(refined_prompt), video_reference="draft.safetensors",
+            manifest.update(ic_sampler=ic, ic_sharp=ic_uses_sharp(ic),
+                            ic_prompt_sha256=file_hash(refined_prompt), video_reference="draft.safetensors",
                             refine_checkpoint=str(models["curve_base"]), reference_noise=0.001, cfg=1,
                             init="noise" if ic == "hf8" else "upscaled_latent")
         (draft / "workflow.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -690,7 +884,7 @@ def run(args: argparse.Namespace) -> None:
                                "--device", str(args.device), "--seed", str(REFINE_SEED),
                                "--window-frames", str(WINDOW_FRAMES),
                                *(["--ic-sampler", ic] if ic else ["--start-sigma", str(start),
-                                  "--refine-steps", str(args.refine_steps)]), *ref_args]
+                                  "--refine-steps", str(args.refine_steps)]), *ref_args, *ref_size_args]
         if args.spatial_tiles:
             refine_cmd.append("--spatial-tiles")
         for end, path in saved_anchors:
@@ -719,7 +913,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--draft-lora-strength", type=float,
                         help="Override the draft preset strength (Turbo v4 1.0, Turbo 8step 0.8)")
     parser.add_argument("--bin", type=path, default=ROOT / "bin")
-    parser.add_argument("--ref", type=path, action="append", default=[])
+    parser.add_argument("--ref", type=str, action="append", default=[])
+    add_ref_size_options(parser)
     parser.add_argument("--aspect", choices=SIZES, default="16:9")
     parser.add_argument("--draft-size", default="", help="Optional custom 32px-aligned WxH size for the Stage 1 draft")
     parser.add_argument("--size", default="", help="Optional custom 32px-aligned WxH target size for Stage 2 Regenerate")
@@ -727,8 +922,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--device", type=int, default=0)
     parser.add_argument("--draft-sigma-refiner", action=argparse.BooleanOptionalAction,
-                        default=DEFAULT_DRAFT_SIGMA_REFINER,
-                        help="Add one final-interval Euler step in the draft (off by default)")
+                        default=None,
+                        help="Add one final-interval Euler step in the draft (on by default, except pdd_8step)")
     parser.add_argument("--draft-distance-attention", action=argparse.BooleanOptionalAction,
                         default=DEFAULT_DRAFT_DISTANCE_ATTENTION,
                         help="Apply Distance Attention to the first two Turbo draft steps only (off by default)")
@@ -750,9 +945,12 @@ def parse_args() -> argparse.Namespace:
                              "Both use Turbo 8step at 80%%. Spark is off for drafts and on for Regenerate 2K.")
     args = parser.parse_args()
     resolve_refine_options(parser, args)
+    resolve_ref_size_options(parser, args)
     windowed = bool(args.prompt_by_window or args.draft_window_frames)
     if args.draft_profile is None:
         args.draft_profile = "turbo_8step" if windowed else DEFAULT_DRAFT_PROFILE
+    if args.draft_sigma_refiner is None:
+        args.draft_sigma_refiner = DEFAULT_DRAFT_SIGMA_REFINER and args.draft_profile != "pdd_8step"
     if windowed and args.draft_profile == DYNAMIC_PROFILE:
         parser.error("Dynamic CFG requires a single draft window. Use --draft-profile turbo_8step.")
     if args.draft_distance_attention and args.draft_profile not in STUDIO_DRAFT_STRENGTH:

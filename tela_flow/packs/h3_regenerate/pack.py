@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
+from types import SimpleNamespace
 from typing import Any
 
 from tela_flow.contracts import (
@@ -34,9 +35,53 @@ from tela_flow.status import make_feature
 
 ensure_tools_on_path()
 import h3_regenerate_workflow as wf  # noqa: E402
+import h3_tessera_refine as tess  # noqa: E402
 
 
 _WINDOW_STEP_RE = re.compile(r"window_step\s+phase=\w+\s+step=(\d+)/(\d+)")
+_TILE_PROGRESS_RE = re.compile(r"\[tessera\]\s+tile\s+(\d+)/(\d+)")
+_REF_SIZE_OPTIONS = (
+    {"value": "auto", "label": "Из черновика / Max (по умолч.)"},
+    {"value": "comfy_max", "label": "Max (до 2048 px)"},
+    {"value": "hd_2mp", "label": "HD (2.0 MP)"},
+    {"value": "h3_1_5mp", "label": "H3 Стандарт (1.5 MP)"},
+    {"value": "comfy_match", "label": "Match (под размер кадра)"},
+    {"value": "tela_eco", "label": "Эко (0.92 / 0.5 MP)"},
+    {"value": "previz_0_25mp", "label": "Превиз (0.25 MP)"},
+)
+
+
+def _resolve_stage2_ref_sizes(
+    params: dict[str, Any], bundle: dict[str, Any], ref_count: int,
+) -> tuple[str, str, list[str], list[str]]:
+    node_mode = str(params.get("ref_image_size") or "auto").strip().lower() or "auto"
+    errs: list[str] = []
+    bundle_default = str(bundle.get("ref_image_size") or "").strip() if isinstance(bundle, dict) else ""
+    if node_mode == "auto":
+        try:
+            eff_default = wf.normalize_ref_size(bundle_default, default=wf.DEFAULT_REF_IMAGE_SIZE)
+        except ValueError as exc:
+            errs.append(str(exc))
+            eff_default = wf.DEFAULT_REF_IMAGE_SIZE
+        raw_bundle_sizes = list(bundle.get("ref_sizes") or []) if isinstance(bundle, dict) else []
+        if ref_count > 0 and len(raw_bundle_sizes) == ref_count:
+            eff_sizes: list[str] = []
+            for s in raw_bundle_sizes:
+                try:
+                    eff_sizes.append(wf.normalize_ref_size(s, default=eff_default))
+                except ValueError as exc:
+                    errs.append(str(exc))
+                    eff_sizes.append(eff_default)
+        else:
+            eff_sizes = [eff_default] * max(0, ref_count)
+    else:
+        try:
+            eff_default = wf.normalize_ref_size(node_mode, default=wf.DEFAULT_REF_IMAGE_SIZE)
+        except ValueError as exc:
+            errs.append(str(exc))
+            eff_default = wf.DEFAULT_REF_IMAGE_SIZE
+        eff_sizes = [eff_default] * max(0, ref_count)
+    return node_mode, eff_default, eff_sizes, errs
 
 
 def _health_check() -> dict[str, Any]:
@@ -110,6 +155,23 @@ def _resolve_classic_worker(spatial_tiles: bool, use_thermal: bool) -> tuple[str
     return "native_cli", base_worker
 
 
+def _resolve_tessera_worker(use_thermal: bool) -> Path:
+    return tess.resolve_tela_binary(BIN_DIR, use_thermal=use_thermal)
+
+
+def _validate_out_name(raw_out: Any, errs: list[str]) -> str:
+    from tela_flow.pack_helpers import sanitize_filename_stem
+
+    text = str(raw_out or "").strip()
+    if not text:
+        return ""
+    if any(ch in text for ch in ("/", "\\", ":", "..")):
+        errs.append(f"Недопустимое имя выходного файла out_name: {text!r}")
+        return ""
+    stem = text[:-4] if text.lower().endswith(".mp4") else text
+    return sanitize_filename_stem(stem, default="")
+
+
 def _compile_ic(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
     from tela_flow.pack_helpers import sanitize_filename_stem
 
@@ -132,12 +194,20 @@ def _compile_ic(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str, A
     worker = _resolve_ic_worker(sampler, _use_thermal_from_ctx(ctx))
     ref_count = len(b.get("refs") or []) or int(b.get("refs_count") or 0) if isinstance(b, dict) else 0
     has_refs = ref_count > 0
+    ref_size_mode, eff_ref_default, eff_ref_sizes, rs_errs = _resolve_stage2_ref_sizes(params, b, ref_count)
+    errs.extend(rs_errs)
     features = [
-        make_feature("sampler", f"IC {sampler} ({wf.IC_STEPS.get(sampler, 8)} ш.)", "on"),
+        make_feature("sampler", f"IC {sampler} ({wf.IC_STEPS.get(sampler, 4)} ш.)", "on"),
+        make_feature("sharp", f"Sharp LoRA: {'ON' if wf.ic_uses_sharp(sampler) else 'OFF'}", "on" if wf.ic_uses_sharp(sampler) else "off"),
         make_feature("spark", "Spark: ON (2K)", "on", locked=True),
         make_feature(
             "vae_enc",
             f"FP16 Ref VAE ({ref_count} реф.)" if has_refs else "FP16 Ref VAE (нет рефов)",
+            "on" if has_refs else "off",
+        ),
+        make_feature(
+            "ref_size",
+            f"Рефы: {eff_ref_default}" + (f" (инд.)" if len(set(eff_ref_sizes)) > 1 else ""),
             "on" if has_refs else "off",
         ),
         make_feature("cfg", "CFG 1 (Regenerate)", "on", locked=True),
@@ -147,13 +217,17 @@ def _compile_ic(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str, A
     effective = {
         "mode": "ic",
         "sampler": sampler,
-        "steps": wf.IC_STEPS.get(sampler, 8),
+        "steps": wf.IC_STEPS.get(sampler, 4),
+        "ic_sharp": wf.ic_uses_sharp(sampler),
         "size_mode": str(params.get("size_mode") or "auto"),
         "target_size": target_size,
         "window_frames": win_frames,
         "out_name": clean_out,
         "refine_spark": wf.REFINE_SPARK,
         "refine_vae_encode": wf.REFINE_VAE_ENCODE if has_refs else None,
+        "ref_image_size_mode": ref_size_mode,
+        "ref_image_size": eff_ref_default,
+        "ref_sizes": eff_ref_sizes,
         "cfg": 1,
         "seed": wf.REFINE_SEED,
         "latent_sha256": b.get("latent_sha256", ""),
@@ -164,9 +238,11 @@ def _compile_ic(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str, A
     regen_script = ROOT / "tools" / "open_h3_regenerate.py"
     script_fp = f"{regen_script.stat().st_size}:{regen_script.stat().st_mtime_ns}" if regen_script.is_file() else ""
     worker_fp = f"{worker.parent.name}/{worker.name}:{sha256_file(worker)}" if worker.is_file() else worker.name
+    ic_keys = ("curve_base", "text", "vae", "video_decoder", "audio_vae") if sampler == "hf8" else ("upscaler", "curve_base", "text", "vae", "video_decoder", "audio_vae")
+    ic_lora_keys = ("ic", "ic_time", "hyperflow", "sharp", "silence") if wf.ic_uses_sharp(sampler) else ("ic", "ic_time", "hyperflow", "silence")
     ic_models = [
-        *(str(base_models / wf.MODEL_FILES[k]) for k in ("curve_base", "text", "vae", "video_decoder", "audio_vae") if k in wf.MODEL_FILES),
-        *(str(wf.IC_FILES[k]) for k in ("ic", "ic_time", "hyperflow", "sharp", "silence") if k in wf.IC_FILES),
+        *(str(base_models / wf.MODEL_FILES[k]) for k in ic_keys if k in wf.MODEL_FILES),
+        *(str(wf.IC_FILES[k]) for k in ic_lora_keys if k in wf.IC_FILES),
     ]
     return {
         "effective": effective,
@@ -223,8 +299,14 @@ def _execute_ic(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -> dic
         "--ic-sampler",
         eff["sampler"],
     ]
-    for rp in b.get("refs") or []:
-        cmd.extend(["--ref", str(rp)])
+    actual_refs = b.get("refs") or []
+    _, actual_ref_default, actual_ref_sizes, rs_errs = _resolve_stage2_ref_sizes(params, b, len(actual_refs))
+    if rs_errs:
+        raise ValueError(rs_errs[0])
+    if actual_refs:
+        cmd.extend(["--ref-image-size", actual_ref_default])
+        for rp, rs in zip(actual_refs, actual_ref_sizes):
+            cmd.extend(["--ref", str(rp), "--ref-size", rs])
 
     env = ctx.make_env(extra={
         "TELA_MODELS": str(v_models),
@@ -250,6 +332,8 @@ def _execute_ic(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -> dic
             **eff,
             "target_size": target_size,
             "refine_vae_encode": wf.REFINE_VAE_ENCODE if actual_has_refs else None,
+            "ref_image_size": actual_ref_default,
+            "ref_sizes": actual_ref_sizes,
         },
         "launch": {
             "backend": "native_cli",
@@ -300,11 +384,18 @@ def _compile_classic(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
     )
     ref_count = len(b.get("refs") or []) or int(b.get("refs_count") or 0) if isinstance(b, dict) else 0
     has_refs = bool(ref_count > 0 or has_tail)
+    ref_size_mode, eff_ref_default, eff_ref_sizes, rs_errs = _resolve_stage2_ref_sizes(params, b, ref_count)
+    errs.extend(rs_errs)
     _, worker = _resolve_classic_worker(spatial_tiles, _use_thermal_from_ctx(ctx))
     features = [
         make_feature("classic", f"Classic {steps} ш. (σ={start_sigma:g})", "on"),
         make_feature("spark", "Spark: ON (2K)", "on", locked=True),
         make_feature("vae_enc", "FP16 Ref VAE" if has_refs else "FP16 Ref VAE (нет рефов)", "on" if has_refs else "off"),
+        make_feature(
+            "ref_size",
+            f"Рефы: {eff_ref_default}" + (f" (инд.)" if len(set(eff_ref_sizes)) > 1 else ""),
+            "on" if ref_count > 0 else "off",
+        ),
         make_feature("spatial_tiles", "Spatial Tiles: ON" if spatial_tiles else "Spatial Tiles: OFF", "on" if spatial_tiles else "off"),
         make_feature("tails", "Tail-якоря: ON" if has_tail else "Tail-якоря: OFF", "on" if has_tail else "off"),
         make_feature("cfg", "CFG 1 (Regenerate)", "on", locked=True),
@@ -321,6 +412,9 @@ def _compile_classic(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
         "out_name": clean_out,
         "refine_spark": wf.REFINE_SPARK,
         "refine_vae_encode": wf.REFINE_VAE_ENCODE if has_refs else None,
+        "ref_image_size_mode": ref_size_mode,
+        "ref_image_size": eff_ref_default,
+        "ref_sizes": eff_ref_sizes,
         "cfg": 1,
         "seed": wf.REFINE_SEED,
         "latent_sha256": b.get("latent_sha256", ""),
@@ -403,8 +497,14 @@ def _execute_classic(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -
         cmd.extend(["--tail-first", str(t_first["path"])])
     if isinstance(t_last, dict) and t_last.get("path"):
         cmd.extend(["--tail-last", str(t_last["path"])])
-    for rp in b.get("refs") or []:
-        cmd.extend(["--ref", str(rp)])
+    actual_refs = b.get("refs") or []
+    _, actual_ref_default, actual_ref_sizes, rs_errs = _resolve_stage2_ref_sizes(params, b, len(actual_refs))
+    if rs_errs:
+        raise ValueError(rs_errs[0])
+    if actual_refs:
+        cmd.extend(["--ref-image-size", actual_ref_default])
+        for rp, rs in zip(actual_refs, actual_ref_sizes):
+            cmd.extend(["--ref", str(rp), "--ref-size", rs])
 
     env = ctx.make_env(extra={
         "TELA_MODELS": str(v_models),
@@ -430,6 +530,8 @@ def _execute_classic(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -
             **eff,
             "target_size": target_size,
             "refine_vae_encode": wf.REFINE_VAE_ENCODE if actual_has_refs else None,
+            "ref_image_size": actual_ref_default,
+            "ref_sizes": actual_ref_sizes,
         },
         "launch": {
             "backend": backend,
@@ -452,11 +554,348 @@ def _execute_classic(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -
     }
 
 
+_TESSERA_RECIPES = ("tessera_lms", "tessera_split", "regen_std_nosharp", "turbo8_nosharp")
+
+
+def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+    b, errs = _validate_bundle_input(inputs)
+    recipe = str(params.get("recipe") or "tessera_lms").strip()
+    if recipe not in _TESSERA_RECIPES:
+        errs.append(f"Неизвестный рецепт Tessera: {recipe!r}")
+    spatial_tile = str(params.get("spatial_tile") or "high_vram").strip().lower()
+    if spatial_tile not in ("high_vram", "low_vram", "custom", "off"):
+        errs.append(f"Неизвестный режим spatial_tile: {spatial_tile!r}")
+    video_ref_crop = str(params.get("video_ref_crop") or "auto").strip().lower()
+    if video_ref_crop not in ("auto", "per_tile", "global", "off"):
+        errs.append(f"Неизвестный режим video_ref_crop: {video_ref_crop!r}")
+    order = str(params.get("order") or "serpentine").strip().lower()
+    if order not in ("serpentine", "raster", "anchor_out"):
+        errs.append(f"Неизвестный порядок обхода тайлов order: {order!r}")
+    dc_match = str(params.get("dc_match") or "frame").strip().lower()
+    if dc_match not in ("frame", "off"):
+        errs.append(f"Неизвестный режим dc_match: {dc_match!r}")
+    frame_match = str(params.get("frame_match") or "dc_transient").strip().lower()
+    if frame_match not in ("dc_transient", "off"):
+        errs.append(f"Неизвестный режим frame_match: {frame_match!r}")
+    seed_mode = str(params.get("seed_mode") or "global").strip().lower()
+    if seed_mode not in ("global", "per_tile"):
+        errs.append(f"Неизвестный режим seed_mode: {seed_mode!r}")
+    decode_mode = str(params.get("decode_mode") or "single").strip().lower()
+    if decode_mode not in ("single", "tiled"):
+        errs.append(f"Неизвестный режим decode_mode: {decode_mode!r}")
+
+    context_border = int(params.get("context_border") if params.get("context_border") is not None else 96)
+    seam_overlap = int(params.get("seam_overlap") if params.get("seam_overlap") is not None else 64)
+    tile_width = int(params.get("tile_width") if params.get("tile_width") is not None else 1024)
+    tile_height = int(params.get("tile_height") if params.get("tile_height") is not None else 672)
+    hero_min = int(params.get("hero_min") if params.get("hero_min") is not None else 896)
+    if hero_min < 0:
+        errs.append(f"hero_min не может быть отрицательным: {hero_min}")
+    win_frames = int(params.get("window_frames") or wf.WINDOW_FRAMES)
+    knots_raw = str(params.get("knots") or "").strip()
+    knots_valid = True
+    if knots_raw:
+        try:
+            tess.parse_knots_csv(knots_raw)
+        except ValueError as exc:
+            errs.append(f"Некорректная сетка σ (knots): {exc}")
+            knots_valid = False
+
+    target_size, fmt_errs, fmt_warns = resolve_regenerate_target(params, bundle=b, fallback_size="2688x1152")
+    errs.extend(fmt_errs)
+    warns = list(fmt_warns)
+    clean_out = _validate_out_name(params.get("out_name"), errs)
+
+    tw, th = 2688, 1152
+    if not fmt_errs:
+        tw, th = map(int, target_size.split("x"))
+
+    hero_rect_raw = str(params.get("hero_rect") or "").strip()
+    hero_rect_px: tuple[int, int, int, int] | None = None
+    if hero_rect_raw and not fmt_errs:
+        try:
+            hero_rect_px = tess.hero_floor(tess.parse_hero_rect(hero_rect_raw, tw, th), max(0, hero_min), tw, th)
+        except tess.GeometryError as exc:
+            errs.append(str(exc))
+
+    hero_mask_in = inputs.get("hero_mask") or {}
+    has_hero_mask = bool(isinstance(hero_mask_in, dict) and (hero_mask_in.get("path") or hero_mask_in.get("pending")))
+    if isinstance(hero_mask_in, dict) and hero_mask_in.get("path") and not hero_mask_in.get("pending"):
+        hm_path = Path(str(hero_mask_in["path"]))
+        if not hm_path.is_file():
+            errs.append(f"Файл hero_mask не найден: {hm_path}")
+
+    draft_size_str = str((b.get("draft_size") or b.get("size") or "") if isinstance(b, dict) else "").strip()
+    try:
+        dw, dh = map(int, draft_size_str.lower().split("x")) if "x" in draft_size_str.lower() else (1344, 576)
+    except ValueError:
+        dw, dh = 1344, 576
+
+    plan: dict[str, Any] | None = None
+    if not fmt_errs and spatial_tile in ("high_vram", "low_vram", "custom", "off"):
+        try:
+            plan = tess.resolve_and_build_plan(
+                target_w=tw,
+                target_h=th,
+                draft_w=dw,
+                draft_h=dh,
+                spatial_tile=spatial_tile,
+                tile_w_px=tile_width,
+                tile_h_px=tile_height,
+                context_border_px=context_border,
+                seam_overlap_px=seam_overlap,
+                order=order,
+                hero_rect_px=hero_rect_px,
+            )
+            warns.extend(plan.get("warnings", []))
+        except tess.GeometryError as exc:
+            errs.append(str(exc))
+
+    ref_count = len(b.get("refs") or []) or int(b.get("refs_count") or 0) if isinstance(b, dict) else 0
+    has_refs = ref_count > 0
+    ref_size_mode, eff_ref_default, eff_ref_sizes, rs_errs = _resolve_stage2_ref_sizes(params, b, ref_count)
+    errs.extend(rs_errs)
+
+    base_models = resolve_base_models_root()
+    worker = _resolve_tessera_worker(_use_thermal_from_ctx(ctx))
+    tessera_models: list[str] = []
+    recipe_label = f"Tessera {recipe}"
+    recipe_reason = ""
+    if recipe in _TESSERA_RECIPES and knots_valid:
+        rcfg = tess.resolve_recipe_config(SimpleNamespace(
+            recipe=recipe,
+            video_ref_crop=video_ref_crop if video_ref_crop in ("auto", "per_tile", "global", "off") else "auto",
+            hero_knots="",
+            hero_lora=[],
+            hero_sampler="",
+            model=None,
+            sampler=None,
+            knots=(knots_raw or None),
+            shift=None,
+            lora=[],
+            spark="auto",
+        ))
+        head_k, tail_k = tess.split_knots_head_tail(rcfg["knots"], rcfg["fine_below_sigma"])
+        if tail_k is not None:
+            recipe_label = f"2 ст. · {rcfg['head_sampler']}→{rcfg['sampler']}"
+            head_s = ", ".join(f"{x:g}" for x in head_k)
+            tail_s = ", ".join(f"{x:g}" for x in tail_k)
+            recipe_reason = f"Голова ({head_s}) → хвост ({tail_s}); на окнах >124 к. голова берёт pin"
+        else:
+            recipe_label = f"1 ст. · {recipe} ({len(rcfg['knots']) - 1} ш.)"
+            knot_s = ", ".join(f"{x:g}" for x in rcfg["knots"])
+            recipe_reason = f"{rcfg['sampler']}: {knot_s}"
+        if rcfg["knots"][0] >= 1.0 - 1e-4 and seed_mode == "global" and (plan is None or plan["count"] > 1):
+            warns.append(
+                "При старте с σ=1.0 общий шум между тайлами отключается "
+                "(чтобы сохранить синхронный шум, задайте knots со стартом < 1, напр. 0.85,0.65,0.4,0.0)."
+            )
+        rpaths = tess.resolve_recipe_paths(base_models, rcfg)
+        req_files: list[Path] = [
+            worker,
+            rpaths["checkpoint"],
+            rpaths["text"],
+            rpaths["vae"],
+            rpaths["video_decoder"],
+            rpaths["audio_vae"],
+            rpaths["upscaler"],
+            *(lp for lp, _, _ in rpaths["loras"]),
+            *(lp for lp, _, _ in rpaths["head_loras"]),
+        ]
+        for p in dict.fromkeys(req_files):
+            tessera_models.append(str(p))
+            if not p.is_file():
+                errs.append(f"Отсутствует вес/воркер Tessera: {p}")
+
+    plan_label = (
+        f"{plan['cols']}×{plan['rows']} ({plan['count']}t, {plan['tile_w_px']}×{plan['tile_h_px']})"
+        if plan is not None else "ошибка сетки"
+    )
+    eff_vref = video_ref_crop
+    if video_ref_crop == "auto" and recipe in _TESSERA_RECIPES:
+        eff_vref = str(tess.RECIPES[recipe]["default_video_ref_crop"])
+
+    features = [
+        make_feature("recipe", recipe_label, "incompatible" if not knots_valid else "on", reason=recipe_reason),
+        make_feature("tile_plan", plan_label, "on" if plan is not None else "incompatible"),
+        make_feature("vae_enc", f"FP16 Ref VAE ({ref_count} реф.)" if has_refs else "FP16 Ref VAE (нет рефов)", "on" if has_refs else "off"),
+        make_feature(
+            "ref_size",
+            f"Рефы: {eff_ref_default}" + (" (инд.)" if len(set(eff_ref_sizes)) > 1 else ""),
+            "on" if has_refs else "off",
+        ),
+        make_feature("video_ref", f"Видео-реф: {eff_vref}", "on" if eff_vref != "off" else "off"),
+        make_feature("hero", "Hero: ON" if (hero_rect_px is not None or has_hero_mask) else "Hero: OFF",
+                     "on" if (hero_rect_px is not None or has_hero_mask) else "off"),
+        make_feature("cfg", "CFG 1 (Regenerate)", "on", locked=True),
+        make_feature("size", target_size, "incompatible" if fmt_errs else "on"),
+    ]
+
+    effective = {
+        "mode": "tessera",
+        "recipe": recipe,
+        "knots": knots_raw,
+        "spatial_tile": spatial_tile,
+        "tile_width": tile_width,
+        "tile_height": tile_height,
+        "context_border": context_border,
+        "seam_overlap": seam_overlap,
+        "order": order,
+        "video_ref_crop": video_ref_crop,
+        "hero_rect": hero_rect_raw,
+        "hero_min": hero_min,
+        "dc_match": dc_match,
+        "frame_match": frame_match,
+        "seed_mode": seed_mode,
+        "decode_mode": decode_mode,
+        "size_mode": str(params.get("size_mode") or "auto"),
+        "target_size": target_size,
+        "plan_summary": plan_label,
+        "window_frames": win_frames,
+        "out_name": clean_out,
+        "refine_spark": wf.REFINE_SPARK,
+        "refine_vae_encode": wf.REFINE_VAE_ENCODE if has_refs else None,
+        "ref_image_size_mode": ref_size_mode,
+        "ref_image_size": eff_ref_default,
+        "ref_sizes": eff_ref_sizes,
+        "cfg": 1,
+        "seed": wf.REFINE_SEED,
+        "latent_sha256": b.get("latent_sha256", ""),
+        "prompt_sha256": b.get("prompt_sha256", ""),
+        "ref_hashes": b.get("ref_hashes", []),
+        "hero_mask_sha256": hero_mask_in.get("sha256", "") if isinstance(hero_mask_in, dict) else "",
+    }
+    tess_script = ROOT / "tools" / "h3_tessera_refine.py"
+    script_fp = f"{tess_script.stat().st_size}:{tess_script.stat().st_mtime_ns}" if tess_script.is_file() else ""
+    worker_fp = f"{worker.name}:{sha256_file(worker)}" if worker.is_file() else worker.name
+    return {
+        "effective": effective,
+        "models": tessera_models,
+        "worker_fingerprint": f"{worker_fp}|script:{script_fp}",
+        "outputs_preview": {"video": {"pending": True, "size": target_size}},
+        "features": features,
+        "warnings": warns,
+        "errors": errs,
+    }
+
+
+def _execute_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -> dict[str, Any]:
+    b, errs = _validate_bundle_input(inputs)
+    if errs:
+        raise FileNotFoundError(errs[0])
+    eff = dict(ctx.plan_node["compiled"]["effective"])
+    base = resolve_base_models_root()
+    v_models = resolve_v_models_root()
+    py = resolve_regenerate_python()
+    script = ROOT / "tools" / "h3_tessera_refine.py"
+
+    stem = str(eff.get("out_name") or "").strip() or f"{ctx.node_id}_{eff['recipe']}_{ctx.plan_node['cache_key'][:8]}"
+    out_mp4 = unique_target_path(ctx.outputs_dir, stem, ".mp4")
+
+    target_size, fmt_errs, _ = resolve_regenerate_target(params, bundle=b, fallback_size="2688x1152")
+    if fmt_errs:
+        raise ValueError("; ".join(fmt_errs))
+
+    cmd = [
+        str(py), "-B", "-u", str(script),
+        "--models", str(base),
+        "--bin", str(BIN_DIR),
+        "--input", str(b["draft_mp4"]),
+        "--latent", str(b["latent_path"]),
+        "--prompt-file", str(b["prompt_file"]),
+        "--output", str(out_mp4),
+        "--size", target_size,
+        "--device", str(getattr(ctx, "gpu_device", 0)),
+        "--seed", str(eff["seed"]),
+        "--recipe", eff["recipe"],
+        "--spatial-tile", eff["spatial_tile"],
+        "--tile-width", str(eff["tile_width"]),
+        "--tile-height", str(eff["tile_height"]),
+        "--context-border", str(eff["context_border"]),
+        "--seam-overlap", str(eff["seam_overlap"]),
+        "--order", eff["order"],
+        "--video-ref-crop", eff["video_ref_crop"],
+        "--hero-min", str(eff["hero_min"]),
+        "--dc-match", eff["dc_match"],
+        "--frame-match", eff["frame_match"],
+        "--seed-mode", eff["seed_mode"],
+        "--window-frames", str(eff["window_frames"]),
+        "--decode-mode", eff["decode_mode"],
+    ]
+    if eff.get("knots"):
+        cmd.extend(["--knots", str(eff["knots"])])
+    if eff.get("hero_rect"):
+        cmd.extend(["--hero-rect", str(eff["hero_rect"])])
+    hero_mask = inputs.get("hero_mask") or {}
+    if isinstance(hero_mask, dict) and hero_mask.get("path"):
+        cmd.extend(["--hero-mask", str(hero_mask["path"])])
+
+    actual_refs = b.get("refs") or []
+    _, actual_ref_default, actual_ref_sizes, rs_errs = _resolve_stage2_ref_sizes(params, b, len(actual_refs))
+    if rs_errs:
+        raise ValueError(rs_errs[0])
+    if actual_refs:
+        cmd.extend(["--ref-image-size", actual_ref_default])
+        for rp, rs in zip(actual_refs, actual_ref_sizes):
+            cmd.extend(["--ref", str(rp), "--ref-size", rs])
+
+    env = ctx.make_env(extra={
+        "TELA_MODELS": str(v_models),
+        "COMFYUI_MODELS": "off",
+        "TELA_FLOW_EMBED_MP4": "0",
+    })
+
+    def on_line(line: str) -> None:
+        mt = _TILE_PROGRESS_RE.search(line)
+        if mt:
+            ctx.progress(int(mt.group(1)), int(mt.group(2)), f"Tessera tile {mt.group(1)}/{mt.group(2)}")
+            return
+        mw = _WINDOW_STEP_RE.search(line)
+        if mw:
+            ctx.progress(int(mw.group(1)), int(mw.group(2)), f"Tessera step {mw.group(1)}/{mw.group(2)}")
+
+    rc, lines = ctx.run_subprocess(cmd, env=env, cwd=ROOT, on_line=on_line)
+    if rc != 0 or not out_mp4.is_file():
+        raise RuntimeError(f"Tessera Refine завершился с ошибкой (rc={rc})")
+
+    models_used, timings_ms = parse_tela_log_metrics(lines)
+    telemetry = parse_tela_telemetry(lines)
+    worker = _resolve_tessera_worker(_use_thermal_from_ctx(ctx))
+    actual_has_refs = bool(actual_refs or eff.get("video_ref_crop") != "off")
+    return {
+        "effective": {
+            **eff,
+            "target_size": target_size,
+            "refine_vae_encode": wf.REFINE_VAE_ENCODE if actual_has_refs else None,
+            "ref_image_size": actual_ref_default,
+            "ref_sizes": actual_ref_sizes,
+        },
+        "launch": {
+            "backend": "native_cli",
+            "worker": worker.name,
+            "worker_sha256": sha256_file(worker) if worker.is_file() else "",
+            "argv": cmd,
+        },
+        "models": models_used or ctx.plan_node["compiled"]["models"],
+        "timings_ms": timings_ms,
+        "telemetry": telemetry,
+        "outputs": {
+            "video": {
+                "path": str(out_mp4),
+                "name": out_mp4.name,
+                "sha256": sha256_file(out_mp4),
+                "bytes": out_mp4.stat().st_size,
+                "stamp_mp4": True,
+            }
+        },
+    }
+
+
 PACK = PackManifest(
     pack_id="h3_regenerate",
     name="Open H3 Regenerate 2K (Stage 2)",
-    version="1.1.0",
-    description="Повышение детализации черновика до 2K через IC (hf8/up3/up4) или Classic (3/4/5 шагов + Tiles + Tail).",
+    version="1.2.0",
+    description="Повышение детализации черновика до 2K/4K через IC (hf8/up3/up4), Classic или Tessera 2D Tiles.",
     health_check=_health_check,
     nodes=(
         NodeSpec(
@@ -465,7 +904,7 @@ PACK = PackManifest(
             pack_id="h3_regenerate",
             title="Regenerate 2K (IC)",
             category="Генерация видео",
-            description="In-Context 2K проход (hf8 по умолчанию, Spark ON, FP16 VAE-энкодер).",
+            description="In-Context 2K проход (up4 без Sharp по умолчанию, Spark ON, FP16 VAE-энкодер).",
             inputs=(PortSpec("bundle", PORT_DRAFT_BUNDLE, "DraftBundle", required=True),),
             outputs=(PortSpec("video", PORT_VIDEO, "Видео 2K"),),
             widgets=(
@@ -473,10 +912,11 @@ PACK = PackManifest(
                     "sampler",
                     "select",
                     "IC Семплер",
-                    default="hf8",
+                    default=wf.DEFAULT_IC_SAMPLER,
                     options=(
-                        {"value": "hf8", "label": "IC hf8 (8 шагов с σ=1, по умолч.)"},
-                        {"value": "up4", "label": "IC up4 (4 шага)"},
+                        {"value": "up4_nosharp", "label": "IC up4 без Sharp (4 шага, B2, по умолч.)"},
+                        {"value": "hf8", "label": "IC hf8 (8 шагов с σ=1)"},
+                        {"value": "up4", "label": "IC up4 (4 шага, с Sharp)"},
                         {"value": "up3", "label": "IC up3 (3 шага)"},
                         {"value": "up3_full", "label": "IC up3 Full"},
                     ),
@@ -496,6 +936,15 @@ PACK = PackManifest(
                 WidgetSpec("mp", "select", "Целевой мегапиксель", default="auto", options=REFINE_MP_OPTIONS, section="advanced"),
                 WidgetSpec("target_size", "size_picker", "Разрешение W×H", default="auto", placeholder="2688x1152"),
                 WidgetSpec("window_frames", "int", "Окно (кадров)", default=124, min=39, max=360, step=1, section="advanced"),
+                WidgetSpec(
+                    "ref_image_size",
+                    "select",
+                    "Качество реф-картинок",
+                    default="auto",
+                    options=_REF_SIZE_OPTIONS,
+                    section="advanced",
+                    help="auto наследует настройки из DraftBundle или использует Max (до 2048 px).",
+                ),
                 WidgetSpec("out_name", "text", "Имя файла (опц.)", default="", section="advanced"),
             ),
             resource="gpu",
@@ -537,6 +986,15 @@ PACK = PackManifest(
                 WidgetSpec("mp", "select", "Целевой мегапиксель", default="auto", options=REFINE_MP_OPTIONS, section="advanced"),
                 WidgetSpec("target_size", "size_picker", "Разрешение W×H", default="auto", placeholder="2688x1152", section="advanced"),
                 WidgetSpec("window_frames", "int", "Окно (кадров)", default=124, min=39, max=360, step=1, section="advanced"),
+                WidgetSpec(
+                    "ref_image_size",
+                    "select",
+                    "Качество реф-картинок",
+                    default="auto",
+                    options=_REF_SIZE_OPTIONS,
+                    section="advanced",
+                    help="auto наследует настройки из DraftBundle или использует Max (до 2048 px).",
+                ),
                 WidgetSpec("out_name", "text", "Имя файла (опц.)", default="", section="advanced"),
             ),
             resource="gpu",
@@ -544,6 +1002,199 @@ PACK = PackManifest(
             color="#047857",
             compile=_compile_classic,
             execute=_execute_classic,
+        ),
+        NodeSpec(
+            type_id="h3.tessera_refine",
+            version=1,
+            pack_id="h3_regenerate",
+            title="Regenerate 2K/4K (Tessera Tiles)",
+            category="Генерация видео",
+            description="2D-тайловый рефайн 2K/4K нативного латента через Tela 0.5.20 (без ComfyUI). Переключается между 1-ступенчатым режимом (спокойный, ближе к черновику) и 2-ступенчатым Split (свободный старт ER-SDE + доводка деталей Euler), поддерживает кропы видео-рефа и Hero-окно для лиц.",
+            inputs=(
+                PortSpec("bundle", PORT_DRAFT_BUNDLE, "DraftBundle", required=True),
+                PortSpec("hero_mask", PORT_IMAGE, "Hero Mask (опц.)", accepts=(PORT_VIDEO,)),
+            ),
+            outputs=(PortSpec("video", PORT_VIDEO, "Видео 2K/4K"),),
+            widgets=(
+                WidgetSpec(
+                    "recipe",
+                    "select",
+                    "Режим / рецепт Tessera",
+                    default="tessera_lms",
+                    options=(
+                        {"value": "tessera_lms", "label": "1 ступень · Tessera LMS (Euler, σ=0.55 · по умолч.)"},
+                        {"value": "tessera_split", "label": "2 ступени · Tessera Split (ER-SDE σ=1→0.7 → Euler σ=0.7→0)"},
+                        {"value": "regen_std_nosharp", "label": "1 ступень · Regenerate Std no-sharp (FL2VA, 5 шагов)"},
+                        {"value": "turbo8_nosharp", "label": "1 ступень · Turbo 8-step no-sharp (FL2VA, 5 шагов)"},
+                    ),
+                    help=(
+                        "Выбор стратегии рефайна каждого тайла:\n"
+                        "• 1 ступень · Tessera LMS (по умолчанию) — «одной кистью»: стартует с увеличенного черновика (σ=0.55) и за 3 шага Euler (LMS 0.85) аккуратно дорисовывает детали. Быстрее, ближе к черновику и сохраняет общий шум между тайлами.\n"
+                        "• 2 ступени · Tessera Split — «двумя кистями» (3 шага, но 2 запуска tela на тайл):\n"
+                        "  1) «Голова» (ER-SDE, σ=1.0→0.7, LMS 0.75) — старт с чистого шума по видео-кропу и фото-рефам, чтобы перерисовать мыльные формы без «грязи» апскейла.\n"
+                        "  2) «Хвост» (Euler, σ=0.7→0.4→0.0, LMS 1.0) — точное продолжение без лишнего шума для резкой фактуры кожи и волос.\n"
+                        "  Плюс: больше шансов вытянуть замыленные лица. Минус: дольше, чуть выше риск отличий от черновика; при старте с σ=1.0 отключается общий шум между тайлами (чтобы вернуть общий шум — задайте в «Сетка σ / knots» старт < 1, напр. 0.85,0.65,0.4,0.0). На длинных клипах (>124 к.) «голова» автоматически использует window-blend=pin.\n"
+                        "• Regenerate Std / Turbo 8-step no-sharp — 5-шаговые рецепты FL2VA без Sharp LoRA поверх 2D-тайлов."
+                    ),
+                ),
+                WidgetSpec(
+                    "spatial_tile",
+                    "select",
+                    "Сетка тайлов",
+                    default="high_vram",
+                    options=(
+                        {"value": "high_vram", "label": "High VRAM (до 1024 px)"},
+                        {"value": "low_vram", "label": "Low VRAM (до 768 px)"},
+                        {"value": "custom", "label": "Вручную (tile_width × tile_height)"},
+                        {"value": "off", "label": "Один тайл (весь кадр)"},
+                    ),
+                    help="Ограничение размера одного тайла на сетке 32 px. High VRAM (≤1024 px) даёт оптимальную сетку 3×2 на 2K; Low VRAM дробит мельче; Off отключает пространственное деление.",
+                ),
+                WidgetSpec(
+                    "size_mode",
+                    "select",
+                    "Режим разрешения",
+                    default="auto",
+                    options=(
+                        {"value": "auto", "label": "Авто из DraftBundle"},
+                        {"value": "preset", "label": "Пресет пропорций + MP"},
+                        {"value": "custom", "label": "Вручную W×H (кратно 32)"},
+                    ),
+                ),
+                WidgetSpec("aspect", "select", "Пропорции (пресет)", default="21:9", options=ASPECT_CHOICES, section="advanced"),
+                WidgetSpec("mp", "select", "Целевой мегапиксель", default="auto", options=REFINE_MP_OPTIONS, section="advanced"),
+                WidgetSpec("target_size", "size_picker", "Разрешение W×H", default="auto", placeholder="2688x1152"),
+                WidgetSpec(
+                    "video_ref_crop",
+                    "select",
+                    "Видео-реф по тайлам",
+                    default="auto",
+                    options=(
+                        {"value": "auto", "label": "Авто (per_tile для Ref2VA)"},
+                        {"value": "per_tile", "label": "Кроп под каждый тайл"},
+                        {"value": "global", "label": "Целый черновик для всех тайлов"},
+                        {"value": "off", "label": "Без видео-рефа"},
+                    ),
+                    help="Как передавать исходное черновиковое видео: Авто (включает точный покадровый кроп под каждый тайл для Ref2VA), целый кадр или отключить.",
+                ),
+                WidgetSpec(
+                    "knots",
+                    "text",
+                    "Сетка σ / knots (опц.)",
+                    default="",
+                    placeholder="0.85,0.65,0.4,0.0",
+                    section="advanced",
+                    help="Необязательное переопределение шагов σ через запятую по убыванию (в пределах 0..1). Пусто = график выбранного рецепта. Для Tessera Split старт < 1.0 (напр. 0.85,0.65,0.4,0.0) сохраняет разбиение на 2 фазы (переключение на первом σ ≤ 0.75) и включает общий синхронный шум между тайлами.",
+                ),
+                WidgetSpec(
+                    "context_border",
+                    "int",
+                    "Контекстный бордюр (px, ×32)",
+                    default=96,
+                    min=0,
+                    max=512,
+                    step=32,
+                    section="advanced",
+                    help="Ширина захвата соседнего контекста вокруг каждого тайла (кратно 32 px). Больше — плавнее стыки, но больше пересечение.",
+                ),
+                WidgetSpec(
+                    "seam_overlap",
+                    "int",
+                    "Шов overlap-blend (px, ×32)",
+                    default=64,
+                    min=0,
+                    max=256,
+                    step=32,
+                    section="advanced",
+                    help="Ширина полосы взаимного линейного кроссфейда между соседними тайлами в латентном пространстве (кратно 32 px).",
+                ),
+                WidgetSpec("tile_width", "int", "Ширина тайла (custom, ×32)", default=1024, min=256, max=2048, step=32, section="advanced"),
+                WidgetSpec("tile_height", "int", "Высота тайла (custom, ×32)", default=672, min=256, max=2048, step=32, section="advanced"),
+                WidgetSpec(
+                    "order",
+                    "select",
+                    "Порядок обхода",
+                    default="serpentine",
+                    options=(
+                        {"value": "serpentine", "label": "Змейка (serpentine)"},
+                        {"value": "raster", "label": "Построчно (raster)"},
+                        {"value": "anchor_out", "label": "От героя наружу (anchor_out)"},
+                    ),
+                    section="advanced",
+                    help="Порядок обработки тайлов по сетке. «От героя наружу» начинает от центра Hero-области (или центра кадра).",
+                ),
+                WidgetSpec(
+                    "hero_rect",
+                    "text",
+                    "Hero Rect x0,y0,x1,y1 (опц.)",
+                    default="",
+                    section="advanced",
+                    help="Ручной прямоугольник приоритетного объекта в пикселях целевого кадра (x0,y0,x1,y1). Считается отдельным тайлом без швов на лице.",
+                ),
+                WidgetSpec(
+                    "hero_min",
+                    "int",
+                    "Мин. сторона Hero (px)",
+                    default=896,
+                    min=0,
+                    max=1536,
+                    step=32,
+                    section="advanced",
+                    help="Минимальный размер стороны Hero-окна (расширяет тесный кроп вокруг лица до рабочей шкалы модели; 0 — отключить).",
+                ),
+                WidgetSpec(
+                    "dc_match",
+                    "select",
+                    "DC-матчинг тайла",
+                    default="frame",
+                    options=("frame", "off"),
+                    section="advanced",
+                    help="Выравнивает среднюю яркость/цвет каждого кадра внутри тайла к апскейл-основе до склейки, убирая ступеньки экспозиции на стыках.",
+                ),
+                WidgetSpec(
+                    "frame_match",
+                    "select",
+                    "Якорь экспозиции",
+                    default="dc_transient",
+                    options=("dc_transient", "off"),
+                    section="advanced",
+                    help="Стабилизирует покадровые скачки яркости (мерцание на длинных окнах), не затирая общий контраст после рефайна.",
+                ),
+                WidgetSpec(
+                    "seed_mode",
+                    "select",
+                    "Режим сида",
+                    default="global",
+                    options=("global", "per_tile"),
+                    section="advanced",
+                    help="global — единое поле шума на весь кадр (при σ0 < 1, снижает видимость швов); per_tile — независимый сид на каждый тайл.",
+                ),
+                WidgetSpec("window_frames", "int", "Окно (кадров)", default=124, min=39, max=360, step=1, section="advanced"),
+                WidgetSpec(
+                    "decode_mode",
+                    "select",
+                    "Декодер финала",
+                    default="single",
+                    options=("single", "tiled"),
+                    section="advanced",
+                    help="single — декодирует собранный 2K-латент за 1 проход; tiled — режет декод на 2 полосы с мягкой сшивкой для 4K или экономии VRAM.",
+                ),
+                WidgetSpec(
+                    "ref_image_size",
+                    "select",
+                    "Качество реф-картинок",
+                    default="auto",
+                    options=_REF_SIZE_OPTIONS,
+                    section="advanced",
+                    help="auto наследует настройки из DraftBundle или использует Max (до 2048 px).",
+                ),
+                WidgetSpec("out_name", "text", "Имя файла (опц.)", default="", section="advanced"),
+            ),
+            resource="gpu",
+            is_output=True,
+            color="#0f766e",
+            compile=_compile_tessera,
+            execute=_execute_tessera,
         ),
     ),
 )

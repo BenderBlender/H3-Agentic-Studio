@@ -1216,11 +1216,13 @@ class TelaFlowCoreTests(unittest.TestCase):
 
         reg = FlowRegistry()
         self.assertEqual(len(reg.list_packs()), 11)
-        self.assertEqual(len(reg.list_nodes()), 27)
+        self.assertEqual(len(reg.list_nodes()), 28)
         self.assertEqual(reg._load_errors, {})
 
         tpls = list_templates(reg)
-        self.assertEqual(len(tpls), 22)
+        self.assertEqual(len(tpls), 23)
+        self.assertEqual(tpls[0]["id"], "open_h3_ic_up4_nosharp")
+        self.assertEqual(tpls[0]["graph"]["nodes"]["ic_up4_nosharp"]["params"]["sampler"], "up4_nosharp")
         for tpl in tpls:
             self.assertTrue(tpl.get("ready"), f"Template {tpl['id']} missing: {tpl.get('missing')}")
 
@@ -2102,6 +2104,206 @@ class TelaFlowCoreTests(unittest.TestCase):
             self.assertEqual(len(astreams), 0)
             self.assertTrue(ref_args[1].endswith(":prompt"))
             self.assertIn(f"_{po_vid.stem}_", ref_args[1])
+
+    def test_h3_tessera_refine_compile(self):
+        """Verify compilation, 1/2-stage help/chips, knots override, hero_mask wiring, and validation."""
+        from types import SimpleNamespace
+        from tela_flow.packs.h3_regenerate.pack import _execute_tessera
+
+        reg = FlowRegistry()
+        spec = reg.get_node("h3.tessera_refine")
+        self.assertEqual(spec.type_id, "h3.tessera_refine")
+        w_map = {w.name: w for w in spec.widgets}
+        self.assertIn("1 ступень", w_map["recipe"].help)
+        self.assertIn("2 ступени", w_map["recipe"].help)
+        self.assertIn("knots", w_map)
+        self.assertTrue(bool(w_map["knots"].help))
+
+        for recipe in ("tessera_lms", "tessera_split", "regen_std_nosharp", "turbo8_nosharp"):
+            g = {
+                "schema": GRAPH_SCHEMA,
+                "id": f"tess_{recipe}",
+                "revision": 1,
+                "nodes": {
+                    "p": {"type": "input.prompt", "version": 1, "xy": [0, 0], "params": {"text": "Riviera chase"}, "inputs": {}},
+                    "d": {"type": "h3.draft", "version": 1, "xy": [180, 0], "params": {"aspect": "21:9", "seed": "24107"}, "inputs": {"prompt": "p.text"}},
+                    "t": {
+                        "type": "h3.tessera_refine",
+                        "version": 1,
+                        "xy": [420, 0],
+                        "params": {"recipe": recipe},
+                        "inputs": {"bundle": "d.bundle"},
+                    },
+                },
+                "targets": ["t"],
+            }
+            pl = compile_graph(g, reg, fast_preview=True)
+            self.assertTrue(pl["ok"], f"{recipe} compile failed: {pl['errors']}")
+            node_pl = pl["nodes"]["t"]
+            feats = {f["id"]: f for f in node_pl["compiled"]["features"]}
+            self.assertEqual(feats["tile_plan"]["label"], "3×2 (6t, 1024×672)")
+            self.assertEqual(feats["hero"]["state"], "off")
+            self.assertEqual(node_pl["compiled"]["effective"]["recipe"], recipe)
+            warns = node_pl.get("warnings", [])
+            if recipe == "tessera_split":
+                self.assertTrue(feats["recipe"]["label"].startswith("2 ст."), feats["recipe"])
+                self.assertTrue(any("σ=1.0" in w for w in warns), warns)
+            else:
+                self.assertTrue(feats["recipe"]["label"].startswith("1 ст."), feats["recipe"])
+                self.assertFalse(any("σ=1.0" in w for w in warns), warns)
+
+        # Custom knots starting < 1.0 keep 2-stage split AND preserve shared noise (no σ=1.0 warning)
+        g_knots = {
+            "schema": GRAPH_SCHEMA,
+            "id": "tess_split_custom_knots",
+            "revision": 1,
+            "nodes": {
+                "p": {"type": "input.prompt", "version": 1, "xy": [0, 0], "params": {"text": "Riviera chase"}, "inputs": {}},
+                "d": {"type": "h3.draft", "version": 1, "xy": [180, 0], "params": {"aspect": "21:9", "seed": "24107"}, "inputs": {"prompt": "p.text"}},
+                "t": {
+                    "type": "h3.tessera_refine",
+                    "version": 1,
+                    "xy": [420, 0],
+                    "params": {"recipe": "tessera_split", "knots": "0.85,0.65,0.4,0.0"},
+                    "inputs": {"bundle": "d.bundle"},
+                },
+            },
+            "targets": ["t"],
+        }
+        pl_knots = compile_graph(g_knots, reg, fast_preview=True)
+        self.assertTrue(pl_knots["ok"], pl_knots["errors"])
+        node_k = pl_knots["nodes"]["t"]
+        feats_k = {f["id"]: f for f in node_k["compiled"]["features"]}
+        self.assertTrue(feats_k["recipe"]["label"].startswith("2 ст."), feats_k["recipe"])
+        self.assertEqual(node_k["compiled"]["effective"]["knots"], "0.85,0.65,0.4,0.0")
+        self.assertFalse(any("σ=1.0" in w for w in node_k.get("warnings", [])), node_k.get("warnings"))
+
+        # Invalid non-decreasing knots rejected
+        g_bad_knots = json.loads(json.dumps(g_knots))
+        g_bad_knots["id"] = "tess_bad_knots"
+        g_bad_knots["nodes"]["t"]["params"]["knots"] = "0.2,0.8,0.0"
+        pl_bad_k = compile_graph(g_bad_knots, reg, fast_preview=True)
+        self.assertFalse(pl_bad_k["ok"])
+        self.assertTrue(any("knots" in e.lower() or "decrease" in e.lower() for e in pl_bad_k["errors"]), pl_bad_k["errors"])
+
+        # Mocked _execute_tessera forwards --knots into h3_tessera_refine.py CLI argv
+        tmp_base = r"V:\Tela_Cache\tmp" if Path(r"V:\Tela_Cache\tmp").is_dir() else None
+        with tempfile.TemporaryDirectory(prefix="tf-tess-exec-", dir=tmp_base) as tmp:
+            root = Path(tmp)
+            bdir = root / "b.regenerate"
+            bdir.mkdir()
+            draft_mp4 = bdir / "draft.mp4"
+            latent_sf = bdir / "draft.safetensors"
+            prompt_txt = bdir / "prompt.txt"
+            draft_mp4.write_bytes(b"mp4-stub")
+            latent_sf.write_bytes(b"sf-stub")
+            prompt_txt.write_text("Riviera chase", encoding="utf-8")
+            out_dir = root / "out"
+            out_dir.mkdir()
+            recorded_cmds = []
+
+            def _fake_run(cmd, env=None, cwd=None, on_line=None):
+                recorded_cmds.append([str(x) for x in cmd])
+                out_p = Path(cmd[cmd.index("--output") + 1])
+                out_p.write_bytes(b"refined-mp4-stub")
+                return 0, []
+
+            ctx = SimpleNamespace(
+                plan_node={"cache_key": "0123456789abcdef", "compiled": node_k["compiled"]},
+                node_id="t",
+                outputs_dir=out_dir,
+                gpu_device=0,
+                use_thermal=False,
+                thermal_env={},
+                make_env=lambda extra=None: dict(extra or {}),
+                run_subprocess=_fake_run,
+                progress=lambda *_a, **_kw: None,
+            )
+            bundle_in = {
+                "bundle_path": str(bdir),
+                "draft_mp4": str(draft_mp4),
+                "latent_path": str(latent_sf),
+                "prompt_file": str(prompt_txt),
+                "refs": [],
+                "draft_size": "1344x576",
+                "output_size": "2688x1152",
+            }
+            exec_res = _execute_tessera(g_knots["nodes"]["t"]["params"], {"bundle": bundle_in}, ctx)
+            self.assertEqual(len(recorded_cmds), 1)
+            argv = recorded_cmds[0]
+            self.assertIn("--knots", argv)
+            self.assertEqual(argv[argv.index("--knots") + 1], "0.85,0.65,0.4,0.0")
+            self.assertTrue(Path(exec_res["outputs"]["video"]["path"]).is_file())
+
+        # Optional hero_mask input wiring
+        with tempfile.TemporaryDirectory(dir=tmp_base) as tmp:
+            mask_png = Path(tmp) / "mask.png"
+            mask_png.write_bytes(b"png-mask-stub")
+            g_hero = {
+                "schema": GRAPH_SCHEMA,
+                "id": "tess_hero",
+                "revision": 1,
+                "nodes": {
+                    "p": {"type": "input.prompt", "version": 1, "xy": [0, 0], "params": {"text": "Riviera chase"}, "inputs": {}},
+                    "d": {"type": "h3.draft", "version": 1, "xy": [180, 0], "params": {"aspect": "21:9", "seed": "24107"}, "inputs": {"prompt": "p.text"}},
+                    "m": {"type": "input.image", "version": 1, "xy": [180, 220], "params": {"file": str(mask_png)}, "inputs": {}},
+                    "t": {
+                        "type": "h3.tessera_refine",
+                        "version": 1,
+                        "xy": [420, 0],
+                        "params": {"recipe": "tessera_lms"},
+                        "inputs": {"bundle": "d.bundle", "hero_mask": "m.image"},
+                    },
+                },
+                "targets": ["t"],
+            }
+            pl_hero = compile_graph(g_hero, reg, fast_preview=True, runtime_ctx={"restrict_media_roots": False})
+            self.assertTrue(pl_hero["ok"], pl_hero["errors"])
+            feats_h = {f["id"]: f for f in pl_hero["nodes"]["t"]["compiled"]["features"]}
+            self.assertEqual(feats_h["hero"]["state"], "on")
+
+        # Reject unaligned context_border (48) and invalid hero_rect ("100,100,50,50")
+        g_bad_border = {
+            "schema": GRAPH_SCHEMA,
+            "id": "tess_bad_border",
+            "revision": 1,
+            "nodes": {
+                "p": {"type": "input.prompt", "version": 1, "xy": [0, 0], "params": {"text": "x"}, "inputs": {}},
+                "d": {"type": "h3.draft", "version": 1, "xy": [180, 0], "params": {"aspect": "21:9", "seed": "1"}, "inputs": {"prompt": "p.text"}},
+                "t": {
+                    "type": "h3.tessera_refine",
+                    "version": 1,
+                    "xy": [420, 0],
+                    "params": {"context_border": 48},
+                    "inputs": {"bundle": "d.bundle"},
+                },
+            },
+            "targets": ["t"],
+        }
+        pl_bad_b = compile_graph(g_bad_border, reg, fast_preview=True)
+        self.assertFalse(pl_bad_b["ok"])
+        self.assertTrue(any("32" in e or "border" in e.lower() for e in pl_bad_b["errors"]), pl_bad_b["errors"])
+
+        g_bad_hero = {
+            "schema": GRAPH_SCHEMA,
+            "id": "tess_bad_hero",
+            "revision": 1,
+            "nodes": {
+                "p": {"type": "input.prompt", "version": 1, "xy": [0, 0], "params": {"text": "x"}, "inputs": {}},
+                "d": {"type": "h3.draft", "version": 1, "xy": [180, 0], "params": {"aspect": "21:9", "seed": "1"}, "inputs": {"prompt": "p.text"}},
+                "t": {
+                    "type": "h3.tessera_refine",
+                    "version": 1,
+                    "xy": [420, 0],
+                    "params": {"hero_rect": "100,100,50,50"},
+                    "inputs": {"bundle": "d.bundle"},
+                },
+            },
+            "targets": ["t"],
+        }
+        pl_bad_h = compile_graph(g_bad_hero, reg, fast_preview=True)
+        self.assertFalse(pl_bad_h["ok"])
+        self.assertTrue(any("hero_rect" in e for e in pl_bad_h["errors"]), pl_bad_h["errors"])
 
 
 if __name__ == "__main__":

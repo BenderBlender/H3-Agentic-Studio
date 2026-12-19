@@ -82,7 +82,10 @@ def _compile_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str
     raw_steps = params.get("steps")
     steps_override = 0 if (raw_steps is None or raw_steps == "") else int(raw_steps)
 
-    sigma_refiner = bool(params.get("sigma_refiner", wf.DEFAULT_DRAFT_SIGMA_REFINER))
+    if "sigma_refiner" in raw_params and raw_params["sigma_refiner"] is not None:
+        sigma_refiner = bool(params.get("sigma_refiner"))
+    else:
+        sigma_refiner = wf.DEFAULT_DRAFT_SIGMA_REFINER and profile != "pdd_8step"
     distance_attn = bool(params.get("distance_attention", wf.DEFAULT_DRAFT_DISTANCE_ATTENTION))
     prompt_by_window = bool(params.get("prompt_by_window", False))
     win_frames = int(params.get("window_frames") or 0)
@@ -134,6 +137,28 @@ def _compile_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str
     has_prompt_only = any(ref_prompt_only)
     if has_prompt_only:
         errs.append("H3 Draft (Stage 1) не поддерживает :prompt на картинках-референсах — снимите :prompt или используйте блок Tela 0.5.20 Native.")
+    raw_node_ref_size = str(params.get("ref_image_size") or wf.DEFAULT_REF_IMAGE_SIZE)
+    try:
+        node_ref_size = wf.normalize_ref_size(raw_node_ref_size, default=wf.DEFAULT_REF_IMAGE_SIZE)
+    except ValueError as exc:
+        errs.append(str(exc))
+        node_ref_size = wf.DEFAULT_REF_IMAGE_SIZE
+    ref_sizes: list[str] = []
+    custom_ref_size_count = 0
+    for r in refs:
+        if not isinstance(r, dict):
+            continue
+        item_size = str(r.get("ref_size") or "").strip()
+        if item_size not in ("", "auto"):
+            custom_ref_size_count += 1
+            try:
+                eff_rs = wf.normalize_ref_size(item_size, default=node_ref_size)
+            except ValueError as exc:
+                errs.append(str(exc))
+                eff_rs = node_ref_size
+        else:
+            eff_rs = node_ref_size
+        ref_sizes.append(eff_rs)
     legacy_compat = (
         size_mode in ("legacy", "legacy_aspect", "aspect_default", "")
         and aspect in wf.SIZES
@@ -163,6 +188,12 @@ def _compile_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str
             f"FP16 Ref VAE ({len(refs)})" if refs else "FP16 Ref VAE (нет рефов)",
             "on" if refs else "off",
             reason="Референсные картинки кодируются в FP16" if refs else "Входных картинок нет — VAE-энкодер референсов не нужен",
+        ),
+        make_feature(
+            "ref_size",
+            f"Рефы: {node_ref_size}" + (f" (+{custom_ref_size_count} инд.)" if custom_ref_size_count else ""),
+            "on" if refs else "off",
+            reason="Режим разрешения референсов в Regenerate (для 0.5.18 пересчитывается в точные MP)",
         ),
         make_feature(
             "sigma_refiner",
@@ -213,6 +244,8 @@ def _compile_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str
         "draft_library": lib_name,
         "workflow_version": wf.WORKFLOW_VERSION,
         "refs_count": len(refs),
+        "ref_image_size": node_ref_size,
+        "ref_sizes": ref_sizes,
         "ref_hashes": ref_hashes,
         "ref_prompt_only": ref_prompt_only,
     }
@@ -254,6 +287,8 @@ def _compile_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str
                 "frames": frames,
                 "refs": [r.get("abs_path", "") for r in refs if isinstance(r, dict)],
                 "refs_count": len(refs),
+                "ref_image_size": node_ref_size,
+                "ref_sizes": ref_sizes,
             },
             "video": {"pending": True, "size": draft_size},
         },
@@ -277,7 +312,12 @@ def _execute_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -> 
         prompt_path.write_text(prompt_text + "\n", encoding="utf-8")
 
     refs = inputs.get("references") or []
-    ref_paths = [r["abs_path"] for r in refs if isinstance(r, dict) and r.get("abs_path")]
+    eff_ref_default = str(eff.get("ref_image_size") or wf.DEFAULT_REF_IMAGE_SIZE)
+    ref_entries = [
+        (r["abs_path"], wf.normalize_ref_size(str(r.get("ref_size") or ""), default=eff_ref_default))
+        for r in refs
+        if isinstance(r, dict) and r.get("abs_path")
+    ]
 
     base_models = resolve_base_models_root()
     v_models = resolve_v_models_root()
@@ -327,8 +367,10 @@ def _execute_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -> 
         cmd.append("--prompt-by-window")
     elif eff["window_frames"] > 0:
         cmd.extend(["--draft-window-frames", str(eff["window_frames"]), "--draft-window-overlap", str(eff["window_overlap"])])
-    for rp in ref_paths:
-        cmd.extend(["--ref", rp])
+    if ref_entries:
+        cmd.extend(["--ref-image-size", eff_ref_default])
+        for rp, rs in ref_entries:
+            cmd.extend(["--ref", rp, "--ref-size", rs])
     cmd.extend(["--output", str(out_mp4)])
 
     env = ctx.make_env(extra={
@@ -458,7 +500,23 @@ PACK = PackManifest(
                     section="advanced",
                     help="-1 берёт силу из профиля (0.8 для #09/#10, 1.0 для Turbo v4), 0 выключает LoRA.",
                 ),
-                WidgetSpec("sigma_refiner", "bool", "Draft Sigma Refiner", default=False, section="advanced"),
+                WidgetSpec(
+                    "ref_image_size",
+                    "select",
+                    "Качество реф-картинок",
+                    default=wf.DEFAULT_REF_IMAGE_SIZE,
+                    options=(
+                        {"value": "comfy_max", "label": "Max (до 2048 px, по умолч.)"},
+                        {"value": "hd_2mp", "label": "HD (2.0 MP)"},
+                        {"value": "h3_1_5mp", "label": "H3 Стандарт (1.5 MP)"},
+                        {"value": "comfy_match", "label": "Match (под размер кадра)"},
+                        {"value": "tela_eco", "label": "Эко (0.92 / 0.5 MP)"},
+                        {"value": "previz_0_25mp", "label": "Превиз (0.25 MP)"},
+                    ),
+                    section="advanced",
+                    help="Размер реф-картинок (автоматически переводится в точные MP для бинарников 0.5.18; перекрывается выбором на карточках).",
+                ),
+                WidgetSpec("sigma_refiner", "bool", "Draft Sigma Refiner", default=wf.DEFAULT_DRAFT_SIGMA_REFINER, section="advanced"),
                 WidgetSpec("distance_attention", "bool", "Distance Attention (Preset B)", default=False, section="advanced"),
                 WidgetSpec("prompt_by_window", "bool", "Prompt Relay по окнам (||)", default=False, section="advanced"),
                 WidgetSpec("window_frames", "int", "Окно кадров (0 = авто)", default=0, min=0, max=360, step=1, section="advanced"),

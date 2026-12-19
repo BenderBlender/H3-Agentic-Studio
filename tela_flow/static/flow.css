@@ -394,6 +394,7 @@ html, body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 6px;
 }
 .tf-input, .tf-select, .tf-textarea {
   width: 100%;
@@ -850,6 +851,7 @@ html, body {
 }
 .tf-ref-help-box.open { display: block; }
 .tf-ref-help-box code { font-family: var(--mono); color: #93c5fd; }
+.tf-widget-help-box { margin: 2px 0 4px; white-space: pre-line; }
 
 .tf-tag-bar {
   display: flex;

@@ -545,6 +545,7 @@ def read_bundle_info(bundle_path: Path, *, skip_hash: bool = False) -> dict[str,
             prompt_sha_mismatch = True
 
     refs: list[str] = []
+    ref_sizes: list[str] = []
     missing_refs: list[str] = []
     ref_hashes: list[dict[str, str]] = []
     for ref_meta in manifest.get("references") or []:
@@ -572,6 +573,8 @@ def read_bundle_info(bundle_path: Path, *, skip_hash: bool = False) -> dict[str,
                 missing_refs.append(f"{fname} (sha256 mismatch)")
                 continue
         refs.append(str(rf))
+        sz = str(ref_meta.get("size_mode") or ref_meta.get("ref_size") or "") if isinstance(ref_meta, dict) else ""
+        ref_sizes.append(sz)
         ref_hashes.append({"file": fname, "sha256": actual_sha})
 
     latent_available = (not is_reparse_or_symlink(latent)) and latent.is_file() and latent.resolve().parent == bp_res
@@ -597,6 +600,8 @@ def read_bundle_info(bundle_path: Path, *, skip_hash: bool = False) -> dict[str,
         "prompt_sha256": actual_prompt_sha or expected_prompt_sha,
         "prompt_sha_mismatch": prompt_sha_mismatch,
         "refs": refs,
+        "ref_image_size": str(manifest.get("ref_image_size") or ""),
+        "ref_sizes": ref_sizes,
         "ref_hashes": ref_hashes,
         "missing_refs": missing_refs,
         "manifest": manifest,

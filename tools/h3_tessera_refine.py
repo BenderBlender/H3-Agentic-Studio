@@ -1,0 +1,2341 @@
+"""Native 2D Tessera tiled latent refinement on top of Tela 0.5.20 CLI."""
+
+from __future__ import annotations
+
+import argparse
+from contextlib import ExitStack
+from functools import reduce
+import json
+import logging
+from math import lcm
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import wave
+from typing import Any
+
+import numpy as np
+from safetensors.numpy import load_file as load_np_safetensors, save_file as save_np_safetensors
+
+_TOOLS_DIR = Path(__file__).resolve().parent
+if str(_TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(_TOOLS_DIR))
+
+from h3_regenerate_tiles import (  # noqa: E402
+    DECODE_SIGMAS,
+    LATENT_PIXELS,
+    cosine_overlap,
+    shared_noise_canvas,
+    spatial_spans,
+    tela_noise,
+)
+from h3_regenerate_workflow import (  # noqa: E402
+    DEFAULT_REF_IMAGE_SIZE,
+    FPS,
+    MAX_FRAMES,
+    MODEL_FILES,
+    REFINE_SEED,
+    REFINE_SPARK,
+    REFINE_VAE_ENCODE,
+    ROOT,
+    TURBO_8STEP_LORA,
+    WINDOW_FRAMES,
+    add_ref_size_options,
+    ic_prompt,
+    normalize_ref_size,
+    publish_video,
+    resolve_ref_megapixels,
+    resolve_ref_size_options,
+    spark_mode,
+)
+
+
+LOG = logging.getLogger("tela.tessera")
+
+CELL = LATENT_PIXELS  # 16 px per latent cell
+PATCH = 2             # 2 latent cells per H3 DiT patch
+UNIT = CELL * PATCH   # 32 px DiT alignment unit
+GROUP_PHASE = 5       # H3 FRAME_PER_TOKEN cycle length in latent frames
+SAMPLE_RATE = 32000
+
+SPATIAL_CAPS = {
+    "high_vram": 1024,
+    "low_vram": 768,
+}
+
+TAOMATE_LORA = "loras/H3/TaoMate-H3/KJ/minimax_h3_taomate_3step_lora_avg_rank_19_bf16.safetensors"
+LMS_LORA = "loras/H3/Minimax-H3-ComfyUI/loras/minimax_h3_lms_v1.0_r64.safetensors"
+
+ZERO_HISTORY_SAMPLERS = frozenset({"lcm", "euler", "piflow", "res_2s", "euler_ancestral"})
+VALID_SAMPLERS = frozenset({
+    "lcm", "euler", "piflow", "res_multistep", "res_2s",
+    "er_sde", "euler_ancestral", "dpmpp_2m", "dpmpp_2m_sde", "dpmpp_3m_sde",
+})
+
+RECIPES: dict[str, dict[str, Any]] = {
+    "tessera_lms": {
+        "model": "ref2va",
+        "sampler": "euler",
+        "knots": (0.55, 0.35, 0.16, 0.0),
+        "shift": "6/6",
+        "default_video_ref_crop": "per_tile",
+        "loras": ((TAOMATE_LORA, 1.0, "branch"), (LMS_LORA, 0.85, "branch")),
+        "fine_below_sigma": 0.0,
+    },
+    "tessera_split": {
+        "model": "ref2va",
+        "sampler": "euler",
+        "knots": (1.0, 0.7, 0.4, 0.0),
+        "shift": "6/6",
+        "default_video_ref_crop": "per_tile",
+        "loras": ((TAOMATE_LORA, 1.0, "branch"), (LMS_LORA, 1.0, "branch")),
+        "fine_below_sigma": 0.75,
+        "head_sampler": "er_sde",
+        "head_loras": ((TAOMATE_LORA, 1.0, "branch"), (LMS_LORA, 0.75, "branch")),
+    },
+    "regen_std_nosharp": {
+        "model": "fl2va",
+        "sampler": "euler",
+        "knots": (0.48, 0.40, 0.30, 0.18, 0.08, 0.0),
+        "shift": "6/6",
+        "default_video_ref_crop": "off",
+        "loras": ((MODEL_FILES["lora"], 1.0, "branch"),),
+        "fine_below_sigma": 0.0,
+    },
+    "turbo8_nosharp": {
+        "model": "fl2va",
+        "sampler": "euler",
+        "knots": (0.48, 0.40, 0.30, 0.18, 0.08, 0.0),
+        "shift": "6/6",
+        "default_video_ref_crop": "off",
+        "loras": ((TURBO_8STEP_LORA, 0.8, "branch"),),
+        "fine_below_sigma": 0.0,
+    },
+    "custom": {
+        "model": "ref2va",
+        "sampler": "euler",
+        "knots": (),
+        "shift": "6/6",
+        "default_video_ref_crop": "off",
+        "loras": (),
+        "fine_below_sigma": 0.0,
+    },
+}
+
+
+class GeometryError(ValueError):
+    """Raised when image, tile, border, or mask coordinates violate H3 alignment."""
+
+
+def command(*args: Any, env: dict[str, str] | None = None, cwd: Path | None = None) -> None:
+    """Run an external command, raising on non-zero exit."""
+    subprocess.run([str(arg) for arg in args], check=True, env=env, cwd=str(cwd) if cwd else None)
+
+
+def probe(path: Path, ffprobe: Path) -> dict[str, Any]:
+    """Inspect media streams via ffprobe JSON output."""
+    info = subprocess.check_output([
+        str(ffprobe), "-v", "error", "-show_streams", "-of", "json", str(path),
+    ])
+    return json.loads(info)
+
+
+def video_stream(info: dict[str, Any]) -> dict[str, Any]:
+    """Return the first video stream descriptor or raise ValueError."""
+    stream = next((item for item in info.get("streams", []) if item.get("codec_type") == "video"), None)
+    if stream is None:
+        raise ValueError("The input has no video stream")
+    return stream
+
+
+def padded_frames(count: int) -> int:
+    """Round pixel frame count up to the causal H3 VAE 5 + 17*k grid."""
+    return 5 + 17 * max(0, (count - 5 + 16) // 17)
+
+
+def parse_size(value: str) -> tuple[int, int]:
+    """Parse WIDTHxHEIGHT validating positive 32 px grid alignment."""
+    try:
+        width, height = map(int, value.lower().split("x"))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("--size must be WIDTHxHEIGHT") from exc
+    if min(width, height) < UNIT or width % UNIT or height % UNIT:
+        raise argparse.ArgumentTypeError("--size dimensions must be positive multiples of 32")
+    return width, height
+
+
+def parse_knots_csv(raw: str) -> tuple[float, ...]:
+    """Parse comma-separated strictly decreasing sigma schedule ending at >= 0."""
+    parts = [p.strip() for p in str(raw or "").split(",") if p.strip()]
+    if len(parts) < 2:
+        raise ValueError("knots must contain at least 2 comma-separated floats")
+    vals = tuple(float(p) for p in parts)
+    if not all(np.isfinite(vals)):
+        raise ValueError("knots contain non-finite values")
+    if any(vals[i] <= vals[i + 1] for i in range(len(vals) - 1)):
+        raise ValueError(f"knots must strictly decrease: {vals}")
+    if vals[0] > 1.0 or vals[-1] < 0.0:
+        raise ValueError(f"knots must lie within [0, 1]: {vals}")
+    return vals
+
+
+def write_silence(path: Path, frames: int) -> None:
+    """Write a stereo 32 kHz silent WAV matching the padded clip duration."""
+    with wave.open(str(path), "wb") as stream:
+        stream.setparams((2, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
+        stream.writeframes(bytes(4 * round(frames * SAMPLE_RATE / FPS)))
+
+
+def export_video(
+    ffmpeg: Path,
+    ffprobe: Path,
+    rendered: Path,
+    source: Path,
+    output: Path,
+    count: int,
+    width: int,
+    height: int,
+) -> None:
+    """Trim padded frames to exact draft count and mux original soundtrack."""
+    streams = probe(source, ffprobe)["streams"]
+    audio_codec = next((item["codec_name"] for item in streams if item["codec_type"] == "audio"), None)
+    video_options = ["-c:v", "copy"]
+    if int(video_stream(probe(rendered, ffprobe))["nb_frames"]) != count:
+        video_options = [
+            "-vf", f"trim=end_frame={count},setpts=PTS-STARTPTS,setsar=1",
+            "-c:v", "libx264", "-crf", "15", "-preset", "fast", "-pix_fmt", "yuv420p",
+        ]
+    command(
+        ffmpeg, "-nostdin", "-v", "error", "-i", rendered, "-i", source,
+        "-map", "0:v:0", "-map", "1:a:0?", *video_options,
+        "-c:a", "copy" if audio_codec == "aac" else "aac",
+        "-t", f"{count / FPS:.9f}", "-movflags", "+faststart", output,
+    )
+    info = probe(output, ffprobe)
+    video = video_stream(info)
+    if (video["width"], video["height"], int(video["nb_frames"])) != (width, height, count):
+        raise RuntimeError(f"Exported video does not match the {count}-frame {width}x{height} refine")
+    if audio_codec and not any(item["codec_type"] == "audio" for item in info["streams"]):
+        raise RuntimeError("The draft's soundtrack is missing from the export")
+
+
+def load_latent_video(path: Path) -> np.ndarray:
+    """Load an H3 latent tensor [24, T, H, W] (accepting F32, F16, or BF16) without torch."""
+    with path.open("rb") as fh:
+        raw_len = fh.read(8)
+        if len(raw_len) < 8:
+            raise ValueError(f"Truncated safetensors header: {path}")
+        hdr_len = struct.unpack("<Q", raw_len)[0]
+        header = json.loads(fh.read(hdr_len).decode("utf-8"))
+        data_start = 8 + hdr_len
+        tensor_keys = [k for k in header.keys() if k != "__metadata__"]
+        key = next((cand for cand in ("video", "latent", "samples") if cand in header), None)
+        if key is None:
+            raise KeyError(f"Missing 'video' latent tensor in {path.name}; keys={tensor_keys}")
+        meta = header[key]
+        dtype = meta.get("dtype")
+        shape = tuple(int(d) for d in meta.get("shape", ()))
+        offsets = meta.get("data_offsets")
+        if dtype == "BF16":
+            fh.seek(data_start + int(offsets[0]))
+            nbytes = int(offsets[1]) - int(offsets[0])
+            raw_u16 = np.frombuffer(fh.read(nbytes), dtype=np.uint16)
+            arr = (raw_u16.astype(np.uint32) << 16).view(np.float32).reshape(shape).copy()
+        else:
+            arr = np.asarray(load_np_safetensors(str(path))[key], dtype=np.float32)
+
+    if arr.ndim == 5 and arr.shape[0] == 1:
+        arr = arr[0]
+    if arr.ndim != 4 or arr.shape[0] != 24:
+        raise ValueError(f"Expected H3 latent shape [24, T, H, W] (or [1, 24, ...]), got {tuple(arr.shape)}")
+    if not np.isfinite(arr).all():
+        raise ValueError(f"Non-finite values found in latent file: {path}")
+    return np.ascontiguousarray(arr, dtype=np.float32)
+
+
+def save_latent_video(path: Path, array: np.ndarray) -> None:
+    """Validate [24, T, H, W] float32 latent and write `'video'` safetensors."""
+    arr = np.asarray(array, dtype=np.float32)
+    if arr.ndim != 4 or arr.shape[0] != 24:
+        raise ValueError(f"Cannot save latent with shape {tuple(arr.shape)}; expected [24, T, H, W]")
+    if not np.isfinite(arr).all():
+        raise ValueError(f"Refusing to write non-finite latent to {path}")
+    save_np_safetensors({"video": np.ascontiguousarray(arr, dtype=np.float32)}, str(path))
+
+
+# ---------------------------------------------------------------------------
+# Pure-NumPy 2D Tile Geometry & Hero Handling (ported from ComfyUI-Tessera)
+# ---------------------------------------------------------------------------
+
+def _axis_positions(total: int, tile: int, stride: int) -> list[int]:
+    if tile > total:
+        raise GeometryError(f"tile ({tile}) larger than image ({total}) on this axis")
+    pos: list[int] = []
+    v = 0
+    while True:
+        if v + tile >= total:
+            pos.append(total - tile)
+            break
+        pos.append(v)
+        v += stride
+    return list(dict.fromkeys(pos))
+
+
+def _axis_positions_anchored(total: int, tile: int, stride: int, center: int) -> list[int]:
+    c = max(0, min(total - tile, center - tile // 2))
+    positions = [c]
+    p = c - stride
+    while p > 0:
+        positions.insert(0, p)
+        p -= stride
+    if positions[0] > 0:
+        positions.insert(0, 0)
+    p = c + stride
+    while p + tile < total:
+        positions.append(p)
+        p += stride
+    if positions[-1] + tile < total:
+        positions.append(total - tile)
+    return list(dict.fromkeys(positions))
+
+
+def _axis_positions_even(total: int, tile: int, stride: int) -> list[int]:
+    if tile >= total:
+        return [max(0, total - tile)]
+    n = -((total - tile) // -stride) + 1
+    span = total - tile
+    positions = [round(i * span / (n - 1)) for i in range(n)]
+    for i in range(n - 2, -1, -1):
+        positions[i] = max(positions[i], positions[i + 1] - stride)
+    positions[0] = 0
+    return list(dict.fromkeys(positions))
+
+
+def _axis_positions_even_snapped(total: int, tile: int, stride: int, snap: int) -> list[int] | None:
+    base = _axis_positions_even(total, tile, stride)
+    if snap <= 1 or len(base) <= 2:
+        return base
+    pos = [base[0]]
+    for p in base[1:-1]:
+        pos.append(min(total - tile, max(0, int(round(p / snap)) * snap)))
+    pos.append(base[-1])
+    out = list(dict.fromkeys(pos))
+    if any(out[i + 1] <= out[i] for i in range(len(out) - 1)):
+        return None
+    if any(out[i + 1] - out[i] > stride for i in range(len(out) - 1)):
+        return None
+    return out
+
+
+def _axis_positions_even_hero(
+    total: int, tile: int, border: int, snap: int, h0: int, h1: int,
+) -> list[int]:
+    stride = tile - 2 * border
+    base = _axis_positions_even_snapped(total, tile, stride, snap) or _axis_positions_even(total, tile, stride)
+    n = len(base)
+    if n < 2 or h1 <= h0:
+        return base
+    tb = tile - border
+    snap = max(1, snap)
+
+    def bounds(pos: list[int]) -> list[int]:
+        return [0] + [p + tb for p in pos[:-1]] + [total]
+
+    def valid(pos: list[int]) -> bool:
+        if pos[0] != 0 or pos[-1] != total - tile:
+            return False
+        return all(0 < b - a <= stride for a, b in zip(pos, pos[1:]))
+
+    def score(pos: list[int]) -> tuple[int, float]:
+        bnds = bounds(pos)
+        swallowed = sum(1 for i in range(len(pos)) if bnds[i] >= h0 and bnds[i + 1] <= h1)
+        gaps = [b - a for a, b in zip(pos, pos[1:])]
+        mean = sum(gaps) / len(gaps)
+        return (swallowed, -sum((g - mean) ** 2 for g in gaps))
+
+    def respread(fixed: dict[int, int]) -> list[int]:
+        pos = [0] * n
+        for k, v in fixed.items():
+            pos[k] = v
+        anchors = sorted(fixed)
+        for a, b in zip(anchors, anchors[1:]):
+            for j in range(1, b - a):
+                val = pos[a] + (pos[b] - pos[a]) * j / (b - a)
+                pos[a + j] = int(round(val / snap)) * snap
+        return pos
+
+    best, best_s = base, score(base)
+    lo_need = h0 - tb
+    hi_need = h1 - tb
+    for i in range(n):
+        for k in range(1, min(3, n - i) + 1):
+            j = i + k - 1
+            fixed = {0: 0, n - 1: total - tile}
+            if i == 0:
+                if h0 > 0:
+                    continue
+            elif i - 1 == 0:
+                if 0 < lo_need:
+                    continue
+            else:
+                v = max(base[i - 1], -((-lo_need) // snap) * snap)
+                if not (0 <= v <= total - tile):
+                    continue
+                fixed[i - 1] = v
+            if j == n - 1:
+                if h1 < total:
+                    continue
+            elif j >= n - 1:
+                continue
+            elif j == 0:
+                if 0 > hi_need:
+                    continue
+            else:
+                v = min(base[j], (hi_need // snap) * snap)
+                if not (0 <= v <= total - tile):
+                    continue
+                if j in fixed and fixed[j] != v:
+                    continue
+                fixed[j] = v
+            if any(fixed[a] >= fixed[b] for a, b in zip(sorted(fixed), sorted(fixed)[1:])):
+                continue
+            out = list(dict.fromkeys(respread(fixed)))
+            if len(out) == n and valid(out):
+                sc = score(out)
+                if sc > best_s:
+                    best, best_s = out, sc
+    return best
+
+
+def auto_tile_axis(total: int, cap: int, border: int, snap: int = 1) -> tuple[int, list[int]]:
+    """Smallest tile count first, then smallest patch-snapped tile for one axis."""
+    snap = max(1, snap)
+    if cap >= total:
+        return total, [0]
+    b2 = 2 * border
+    if cap - b2 <= 0:
+        raise GeometryError(f"tile cap {cap} too small for context border {border} (stride {cap - b2})")
+    n = -((total - b2) // -(cap - b2))
+    need = -((total + (n - 1) * b2) // -n)
+    s0 = -(need // -snap) * snap
+    for s in range(s0, cap + 1, snap):
+        pos = _axis_positions_even_snapped(total, s, s - b2, snap)
+        if pos is not None:
+            return s, pos
+    s = min(cap, s0) if s0 > b2 else need
+    return s, _axis_positions_even(total, s, s - b2)
+
+
+def axis_plan(
+    total: int,
+    tile: int,
+    border: int,
+    anchor: int | None = None,
+    placement: str = "even",
+    pos_snap: int = 1,
+    hero: tuple[int, int] | None = None,
+) -> list[tuple[int, int, int, bool]]:
+    """Plan [(tile_start, mask_start_within_tile, mask_end_within_tile, clamped), ...] in patch units."""
+    if tile > total:
+        raise GeometryError(f"tile ({tile}) larger than image ({total})")
+    if border < 0:
+        raise GeometryError(f"context border cannot be negative ({border})")
+    if tile == total:
+        return [(0, 0, total, False)]
+    stride = tile - 2 * border
+    if stride <= 0:
+        raise GeometryError(f"border {border} too large for tile {tile}: stride would be {stride}")
+    if placement == "even":
+        if hero is not None:
+            positions = _axis_positions_even_hero(total, tile, border, pos_snap, hero[0], hero[1])
+        else:
+            positions = _axis_positions_even_snapped(total, tile, stride, pos_snap) if pos_snap > 1 else None
+            if positions is None:
+                positions = _axis_positions_even(total, tile, stride)
+    elif anchor is None:
+        positions = _axis_positions(total, tile, stride)
+    else:
+        positions = _axis_positions_anchored(total, tile, stride, anchor)
+
+    plan: list[tuple[int, int, int, bool]] = []
+    gen_start = 0
+    last = len(positions) - 1
+    for i, p in enumerate(positions):
+        gen_end = total if i == last else p + tile - border
+        ms, me = gen_start - p, gen_end - p
+        if ms < 0 or me > tile or ms >= me:
+            raise GeometryError(f"degenerate mask on tile {i} at {p}: [{ms}, {me}) within tile of {tile}")
+        if placement == "even":
+            clamped = (
+                (i > 0 and positions[i] - positions[i - 1] < stride - 1)
+                or (i < last and positions[i + 1] - p < stride - 1)
+            )
+        elif anchor is None:
+            clamped = p != i * stride
+        else:
+            clamped = (
+                (i > 0 and p - positions[i - 1] < stride)
+                or (i < last and positions[i + 1] - p < stride)
+            )
+        plan.append((p, ms, me, clamped))
+        gen_start = gen_end
+    return plan
+
+
+def build_tile_plan(
+    width_px: int,
+    height_px: int,
+    tile_w_px: int,
+    tile_h_px: int,
+    border_px: int,
+    order: str = "serpentine",
+    placement: str = "even",
+    pos_snap_px: int = 0,
+    anchor_x_px: int = -1,
+    anchor_y_px: int = -1,
+    hero_rect_px: tuple[int, int, int, int] | None = None,
+) -> dict[str, Any]:
+    """Build patch-aligned 2D tile grid plan returning cell coordinates."""
+    for name, val, allow_zero in (
+        ("width", width_px, False),
+        ("height", height_px, False),
+        ("tile_width", tile_w_px, False),
+        ("tile_height", tile_h_px, False),
+        ("context_border", border_px, True),
+    ):
+        if (val < 0 if allow_zero else val <= 0) or val % UNIT:
+            lo = (max(0, val) // UNIT) * UNIT
+            raise GeometryError(
+                f"{name}={val} is not a valid multiple of {UNIT} (cell {CELL} x patch {PATCH}). "
+                f"Use {lo} or {lo + UNIT}."
+            )
+
+    w_u, h_u = width_px // UNIT, height_px // UNIT
+    tw_u, th_u = tile_w_px // UNIT, tile_h_px // UNIT
+    b_u = border_px // UNIT
+    snap_u = (pos_snap_px // UNIT) if (pos_snap_px > 0 and pos_snap_px % UNIT == 0) else 1
+
+    anchored = anchor_x_px >= 0 and anchor_y_px >= 0
+    if not anchored and order == "anchor_out" and hero_rect_px is not None:
+        hx0, hy0, hx1, hy1 = hero_rect_px
+        anchor_x_px = (hx0 + hx1) // 2
+        anchor_y_px = (hy0 + hy1) // 2
+        anchored = True
+    ax_u = int(round(anchor_x_px / UNIT)) if anchored else None
+    ay_u = int(round(anchor_y_px / UNIT)) if anchored else None
+
+    hero_x = hero_y = None
+    if hero_rect_px is not None:
+        hx0, hy0, hx1, hy1 = hero_rect_px
+        hero_x = (-((-hx0) // UNIT), hx1 // UNIT)
+        hero_y = (-((-hy0) // UNIT), hy1 // UNIT)
+
+    cols = axis_plan(w_u, tw_u, b_u, anchor=ax_u, placement=placement, pos_snap=snap_u, hero=hero_x)
+    rows = axis_plan(h_u, th_u, b_u, anchor=ay_u, placement=placement, pos_snap=snap_u, hero=hero_y)
+
+    eff_order = order
+    if eff_order == "anchor_out" and not anchored:
+        eff_order = "raster"
+
+    tiles: list[dict[str, Any]] = []
+    idx = 0
+    for r, (y, my0, my1, cy) in enumerate(rows):
+        row_iter = enumerate(cols) if (eff_order != "serpentine" or r % 2 == 0) else reversed(list(enumerate(cols)))
+        for c, (x, mx0, mx1, cx) in row_iter:
+            tiles.append({
+                "index": idx,
+                "row": r,
+                "col": c,
+                "x": x * PATCH,
+                "y": y * PATCH,
+                "w": tw_u * PATCH,
+                "h": th_u * PATCH,
+                "mx0": mx0 * PATCH,
+                "mx1": mx1 * PATCH,
+                "my0": my0 * PATCH,
+                "my1": my1 * PATCH,
+                "clamped": bool(cx or cy),
+                "hero_tile": False,
+            })
+            idx += 1
+
+    if eff_order == "anchor_out" and anchored and ax_u is not None and ay_u is not None:
+        axc, ayc = ax_u * PATCH, ay_u * PATCH
+
+        def _dist(tile: dict[str, Any]) -> tuple[float, int, int]:
+            cx = tile["x"] + (tile["mx0"] + tile["mx1"]) / 2.0
+            cy = tile["y"] + (tile["my0"] + tile["my1"]) / 2.0
+            return ((cx - axc) ** 2 + (cy - ayc) ** 2, tile["row"], tile["col"])
+
+        tiles.sort(key=_dist)
+        for new_idx, tile in enumerate(tiles):
+            tile["index"] = new_idx
+
+    return {
+        "cell": CELL,
+        "patch": PATCH,
+        "unit": UNIT,
+        "width_px": width_px,
+        "height_px": height_px,
+        "lw": w_u * PATCH,
+        "lh": h_u * PATCH,
+        "tile_w_px": tile_w_px,
+        "tile_h_px": tile_h_px,
+        "border_px": border_px,
+        "cols": len(cols),
+        "rows": len(rows),
+        "count": len(tiles),
+        "order": eff_order,
+        "placement": placement,
+        "pos_snap_px": pos_snap_px if snap_u > 1 else 0,
+        "tiles": tiles,
+    }
+
+
+def verify_coverage(plan: dict[str, Any]) -> None:
+    """Assert every latent cell is owned exactly once across tiles (respecting holes)."""
+    lw, lh = int(plan["lw"]), int(plan["lh"])
+    hits = np.zeros((lh, lw), dtype=np.int32)
+    for tile in plan["tiles"]:
+        x0, y0 = int(tile["x"]), int(tile["y"])
+        hits[y0 + tile["my0"]:y0 + tile["my1"], x0 + tile["mx0"]:x0 + tile["mx1"]] += 1
+        if tile.get("hole"):
+            hx0, hy0, hx1, hy1 = tile["hole"]
+            hits[y0 + hy0:y0 + hy1, x0 + hx0:x0 + hx1] -= 1
+    bad = hits != 1
+    if np.any(bad):
+        gaps = int(np.sum(hits == 0))
+        dbl = int(np.sum(hits > 1))
+        neg = int(np.sum(hits < 0))
+        raise GeometryError(f"Tile coverage invariant failed (gaps={gaps}, double={dbl}, negative={neg})")
+
+
+def compute_pos_snap_px(target_w: int, target_h: int, draft_w: int, draft_h: int) -> int:
+    """Return ref-cell snap step in pixels so tile origins land cleanly on draft grid cells."""
+    if draft_w > 0 and draft_h > 0 and target_w % draft_w == 0 and target_h % draft_h == 0:
+        return reduce(lcm, (UNIT, (target_w // draft_w) * CELL, (target_h // draft_h) * CELL))
+    return UNIT
+
+
+def resolve_tile_size(
+    target_w: int,
+    target_h: int,
+    spatial_tile: str,
+    border_px: int,
+    tile_w_px: int = 0,
+    tile_h_px: int = 0,
+    pos_snap_px: int = UNIT,
+) -> tuple[int, int]:
+    """Resolve 32-aligned `(tile_w_px, tile_h_px)` from preset or explicit bounds."""
+    for name, val in (("target_w", target_w), ("target_h", target_h)):
+        if val < UNIT or val % UNIT:
+            raise GeometryError(f"{name}={val} must be a positive multiple of {UNIT}")
+    if border_px < 0 or border_px % UNIT:
+        raise GeometryError(f"context_border={border_px} must be a non-negative multiple of {UNIT}")
+
+    mode = str(spatial_tile or "high_vram").strip().lower()
+    if mode == "off":
+        return target_w, target_h
+    if mode == "custom":
+        if tile_w_px <= 0 or tile_h_px <= 0 or tile_w_px % UNIT or tile_h_px % UNIT:
+            raise GeometryError(f"Custom tile size {tile_w_px}x{tile_h_px} must be positive multiples of {UNIT}")
+        if tile_w_px > target_w or tile_h_px > target_h:
+            raise GeometryError(f"Custom tile {tile_w_px}x{tile_h_px} exceeds target frame {target_w}x{target_h}")
+        return tile_w_px, tile_h_px
+    if mode not in SPATIAL_CAPS:
+        raise GeometryError(f"Unsupported spatial_tile mode: {spatial_tile!r}")
+
+    cap_u = SPATIAL_CAPS[mode] // UNIT
+    snap_u = max(1, (pos_snap_px // UNIT) if (pos_snap_px > 0 and pos_snap_px % UNIT == 0) else 1)
+    border_u = border_px // UNIT
+    tw_u, _ = auto_tile_axis(target_w // UNIT, cap_u, border_u, snap=snap_u)
+    th_u, _ = auto_tile_axis(target_h // UNIT, cap_u, border_u, snap=snap_u)
+    return tw_u * UNIT, th_u * UNIT
+
+
+def parse_hero_rect(spec: str, plate_w: int, plate_h: int) -> tuple[int, int, int, int]:
+    """Parse `'x0,y0,x1,y1'` hero rect and align outward to 32 px grid with >= 64 px per axis."""
+    parts = [p.strip() for p in str(spec or "").split(",") if p.strip()]
+    if len(parts) != 4:
+        raise GeometryError(f"hero_rect must be 'x0,y0,x1,y1', got {spec!r}")
+    try:
+        x0, y0, x1, y1 = (int(p) for p in parts)
+    except ValueError as exc:
+        raise GeometryError(f"hero_rect coordinates must be integers: {spec!r}") from exc
+    if not (0 <= x0 < x1 <= plate_w and 0 <= y0 < y1 <= plate_h):
+        raise GeometryError(f"hero_rect {(x0, y0, x1, y1)} out of bounds for {plate_w}x{plate_h}")
+
+    sx0 = max(0, (x0 // UNIT) * UNIT)
+    sy0 = max(0, (y0 // UNIT) * UNIT)
+    sx1 = min(plate_w, -((-x1) // UNIT) * UNIT)
+    sy1 = min(plate_h, -((-y1) // UNIT) * UNIT)
+    if sx1 - sx0 < 2 * UNIT:
+        sx1 = min(plate_w, sx0 + 2 * UNIT)
+        sx0 = max(0, min(sx0, sx1 - 2 * UNIT))
+    if sy1 - sy0 < 2 * UNIT:
+        sy1 = min(plate_h, sy0 + 2 * UNIT)
+        sy0 = max(0, min(sy0, sy1 - 2 * UNIT))
+    if (sx0, sy0, sx1, sy1) != (x0, y0, x1, y1):
+        LOG.info("Snapped hero_rect %s -> %s (32 px grid)", (x0, y0, x1, y1), (sx0, sy0, sx1, sy1))
+    return sx0, sy0, sx1, sy1
+
+
+def load_mask_gray(path: Path, ffprobe: Path, ffmpeg: Path) -> np.ndarray:
+    """Decode PNG or video mask to float32 [N, H, W] in [0, 1] using ffprobe/ffmpeg only."""
+    st = video_stream(probe(path, ffprobe))
+    mw, mh = int(st["width"]), int(st["height"])
+    if mw <= 0 or mh <= 0:
+        raise ValueError(f"Invalid mask dimensions in {path}: {mw}x{mh}")
+    raw = subprocess.check_output([
+        str(ffmpeg), "-nostdin", "-v", "error", "-i", str(path),
+        "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1",
+    ])
+    frame_bytes = mw * mh
+    if not raw or len(raw) % frame_bytes != 0:
+        raise ValueError(f"Unexpected gray mask payload size {len(raw)} for {mw}x{mh} from {path}")
+    arr = np.frombuffer(raw, dtype=np.uint8).reshape(-1, mh, mw)
+    return (arr.astype(np.float32) / 255.0).copy()
+
+
+def hero_bbox_from_mask(
+    mask: np.ndarray,
+    plate_w: int,
+    plate_h: int,
+    pad_px: int = 64,
+    fit: str = "median",
+    warnings: list[str] | None = None,
+) -> tuple[int, int, int, int] | None:
+    """Compute unit-aligned hero bbox (x0, y0, x1, y1) from a binary/soft [N, H, W] mask."""
+    m = np.asarray(mask, dtype=np.float32)
+    if m.ndim == 2:
+        m = m[None]
+    if m.ndim != 3 or m.shape[0] == 0:
+        raise ValueError(f"Expected 2D or 3D mask array, got {tuple(m.shape)}")
+    mh, mw = m.shape[-2], m.shape[-1]
+    mask_ar = mw / max(1, mh)
+    plate_ar = plate_w / max(1, plate_h)
+    if abs(mask_ar - plate_ar) / max(0.01, plate_ar) > 0.02:
+        msg = (
+            f"hero_mask is {mw}x{mh} (AR {mask_ar:.3f}) while plate is {plate_w}x{plate_h} "
+            f"(AR {plate_ar:.3f}); supply a full-frame mask."
+        )
+        LOG.warning("[tessera] %s", msg)
+        if warnings is not None:
+            warnings.append(msg)
+
+    sx, sy = plate_w / mw, plate_h / mh
+    boxes: list[tuple[float, float, float, float]] = []
+    for f in range(m.shape[0]):
+        ys, xs = np.nonzero(m[f] > 0.5)
+        if xs.size:
+            boxes.append((float(xs.min()), float(ys.min()), float(xs.max()) + 1.0, float(ys.max()) + 1.0))
+    if not boxes:
+        return None
+    bx = np.asarray(boxes, dtype=np.float64)
+    if fit == "median" and len(boxes) > 2:
+        cx = float(np.median((bx[:, 0] + bx[:, 2]) * 0.5))
+        cy = float(np.median((bx[:, 1] + bx[:, 3]) * 0.5))
+        bw = float(np.median(bx[:, 2] - bx[:, 0]))
+        bh = float(np.median(bx[:, 3] - bx[:, 1]))
+        x0, x1 = (cx - bw * 0.5) * sx - pad_px, (cx + bw * 0.5) * sx + pad_px
+        y0, y1 = (cy - bh * 0.5) * sy - pad_px, (cy + bh * 0.5) * sy + pad_px
+    else:
+        x0 = float(bx[:, 0].min()) * sx - pad_px
+        y0 = float(bx[:, 1].min()) * sy - pad_px
+        x1 = float(bx[:, 2].max()) * sx + pad_px
+        y1 = float(bx[:, 3].max()) * sy + pad_px
+
+    ix0 = max(0, int(x0 // UNIT) * UNIT)
+    iy0 = max(0, int(y0 // UNIT) * UNIT)
+    ix1 = min(plate_w, int(-((-x1) // UNIT)) * UNIT)
+    iy1 = min(plate_h, int(-((-y1) // UNIT)) * UNIT)
+    if ix1 - ix0 < 2 * UNIT:
+        ix1 = min(plate_w, ix0 + 2 * UNIT)
+        ix0 = max(0, min(ix0, ix1 - 2 * UNIT))
+    if iy1 - iy0 < 2 * UNIT:
+        iy1 = min(plate_h, iy0 + 2 * UNIT)
+        iy0 = max(0, min(iy0, iy1 - 2 * UNIT))
+    return ix0, iy0, ix1, iy1
+
+
+def hero_floor(
+    hb: tuple[int, int, int, int], min_px: int, plate_w: int, plate_h: int,
+) -> tuple[int, int, int, int]:
+    """Expand hero rect around its center to at least `min_px` (aligned to 32 px grid)."""
+    if min_px <= 0:
+        return hb
+    x0, y0, x1, y1 = hb
+    res: list[tuple[int, int]] = []
+    for lo, hi, total in ((x0, x1, plate_w), (y0, y1, plate_h)):
+        m = ((min_px + UNIT - 1) // UNIT) * UNIT
+        m = min(m, (total // UNIT) * UNIT)
+        if hi - lo >= m:
+            res.append((lo, hi))
+            continue
+        c = (lo + hi) // 2
+        nlo = ((c - m // 2) // UNIT) * UNIT
+        nlo = max(0, min(nlo, ((total - m) // UNIT) * UNIT))
+        res.append((nlo, nlo + m))
+    (nx0, nx1), (ny0, ny1) = res
+    return nx0, ny0, nx1, ny1
+
+
+def insert_hero_and_holes(
+    tiles: list[dict[str, Any]], hero_rect_px: tuple[int, int, int, int],
+) -> tuple[list[dict[str, Any]], list[int]]:
+    """Prepend hero tile, drop grid tiles swallowed by hero, and punch local `'hole'` rects."""
+    hx0, hy0, hx1, hy1 = hero_rect_px
+    lx0, ly0, lx1, ly1 = hx0 // CELL, hy0 // CELL, hx1 // CELL, hy1 // CELL
+    hero_tile = {
+        "index": -1,
+        "row": -1,
+        "col": -1,
+        "x": lx0,
+        "y": ly0,
+        "w": lx1 - lx0,
+        "h": ly1 - ly0,
+        "mx0": 0,
+        "my0": 0,
+        "mx1": lx1 - lx0,
+        "my1": ly1 - ly0,
+        "clamped": False,
+        "hero_tile": True,
+    }
+    kept: list[dict[str, Any]] = []
+    swallowed: list[int] = []
+    for tile in tiles:
+        copy = dict(tile)
+        gx0 = copy["x"] + copy["mx0"]
+        gy0 = copy["y"] + copy["my0"]
+        gx1 = copy["x"] + copy["mx1"]
+        gy1 = copy["y"] + copy["my1"]
+        if gx0 >= lx0 and gx1 <= lx1 and gy0 >= ly0 and gy1 <= ly1:
+            swallowed.append(int(copy["index"]))
+            continue
+        ox0, oy0 = max(gx0, lx0), max(gy0, ly0)
+        ox1, oy1 = min(gx1, lx1), min(gy1, ly1)
+        if ox0 < ox1 and oy0 < oy1:
+            copy["hole"] = (ox0 - copy["x"], oy0 - copy["y"], ox1 - copy["x"], oy1 - copy["y"])
+        kept.append(copy)
+    return [hero_tile, *kept], swallowed
+
+
+def apply_seam_regen(
+    tiles: list[dict[str, Any]],
+    seam_e: int,
+    lw: int,
+    lh: int,
+    patch: int = PATCH,
+    forward: bool = True,
+    warnings: list[str] | None = None,
+) -> tuple[list[dict[str, Any]], int, int, int]:
+    """Grow mask edges by `seam_e` cells across partitions and shrink hero holes cleanly."""
+    working = [dict(t) for t in tiles]
+    if seam_e <= 0:
+        return working, 0, 0, 0
+    if seam_e % patch:
+        raise GeometryError(f"seam_overlap cells ({seam_e}) must be a multiple of patch ({patch})")
+
+    def rect(t: dict[str, Any]) -> tuple[int, int, int, int]:
+        return t["x"] + t["mx0"], t["y"] + t["my0"], t["x"] + t["mx1"], t["y"] + t["my1"]
+
+    base = [dict(t) for t in working]
+    n_edges = n_cells = 0
+    for pos, t in enumerate(list(working)):
+        if t.get("hero_tile"):
+            continue
+        bx0, by0, bx1, by1 = rect(t)
+        new = dict(t)
+        for side in ("left", "right", "top", "bottom"):
+            if side == "left":
+                if bx0 <= 0:
+                    continue
+                seg = [(o, oy0, oy1) for o, (ox0, oy0, ox1, oy1) in ((o2, rect(o2)) for o2 in base)
+                       if ox1 == bx0 and oy0 < by1 and oy1 > by0]
+            elif side == "right":
+                if bx1 >= lw:
+                    continue
+                seg = [(o, oy0, oy1) for o, (ox0, oy0, ox1, oy1) in ((o2, rect(o2)) for o2 in base)
+                       if ox0 == bx1 and oy0 < by1 and oy1 > by0]
+            elif side == "top":
+                if by0 <= 0:
+                    continue
+                seg = [(o, ox0, ox1) for o, (ox0, oy0, ox1, oy1) in ((o2, rect(o2)) for o2 in base)
+                       if oy1 == by0 and ox0 < bx1 and ox1 > bx0]
+            else:
+                if by1 >= lh:
+                    continue
+                seg = [(o, ox0, ox1) for o, (ox0, oy0, ox1, oy1) in ((o2, rect(o2)) for o2 in base)
+                       if oy0 == by1 and ox0 < bx1 and ox1 > bx0]
+            if not seg or any(o.get("hero_tile") for o, _, _ in seg):
+                continue
+            oid_match = [idx_b for idx_b, b_t in enumerate(base) if any(b_t is o for o, _, _ in seg)]
+            if forward:
+                if any(idx_b <= pos for idx_b in oid_match):
+                    continue
+            elif any(idx_b >= pos for idx_b in oid_match):
+                continue
+            lo = (by0, bx0)[side in ("top", "bottom")]
+            hi = (by1, bx1)[side in ("top", "bottom")]
+            reach = lo
+            for a, b in sorted((max(a, lo), min(b, hi)) for _, a, b in seg):
+                if a > reach:
+                    break
+                reach = max(reach, b)
+            if reach < hi:
+                continue
+
+            if side == "left":
+                e = min(seam_e, new["mx0"] - patch)
+                if e >= patch:
+                    new["mx0"] -= e
+                    n_cells += e * (by1 - by0)
+            elif side == "right":
+                e = min(seam_e, (new["w"] - new["mx1"]) - patch)
+                if e >= patch:
+                    new["mx1"] += e
+                    n_cells += e * (by1 - by0)
+            elif side == "top":
+                e = min(seam_e, new["my0"] - patch)
+                if e >= patch:
+                    new["my0"] -= e
+                    n_cells += e * (bx1 - bx0)
+            else:
+                e = min(seam_e, (new["h"] - new["my1"]) - patch)
+                if e >= patch:
+                    new["my1"] += e
+                    n_cells += e * (bx1 - bx0)
+
+            if e >= patch:
+                n_edges += 1
+            else:
+                msg = (
+                    f"seam_overlap on tile {t['index']} ({side}) skipped: raise context_border "
+                    f"(needs >= seam_overlap + {patch * CELL} px border)"
+                )
+                LOG.warning("[tessera] %s", msg)
+                if warnings is not None:
+                    warnings.append(msg)
+        if new != t:
+            working[pos] = new
+
+    hero_t = next((t for t in working if t.get("hero_tile")), None)
+    n_rim = 0
+    if hero_t is not None:
+        hx0_g, hy0_g = int(hero_t["x"]), int(hero_t["y"])
+        hx1_g, hy1_g = hx0_g + int(hero_t["w"]), hy0_g + int(hero_t["h"])
+        ix0, iy0, ix1, iy1 = hx0_g, hy0_g, hx1_g, hy1_g
+        if hx0_g > 0 and (ix1 - ix0) > seam_e + 2 * patch:
+            ix0 += seam_e
+        if hx1_g < lw and (ix1 - ix0) > seam_e + 2 * patch:
+            ix1 -= seam_e
+        if hy0_g > 0 and (iy1 - iy0) > seam_e + 2 * patch:
+            iy0 += seam_e
+        if hy1_g < lh and (iy1 - iy0) > seam_e + 2 * patch:
+            iy1 -= seam_e
+
+        for pos, t in enumerate(working):
+            if t.get("hero_tile"):
+                continue
+            gx0 = t["x"] + t["mx0"]
+            gy0 = t["y"] + t["my0"]
+            gx1 = t["x"] + t["mx1"]
+            gy1 = t["y"] + t["my1"]
+            ox0, oy0 = max(gx0, ix0), max(gy0, iy0)
+            ox1, oy1 = min(gx1, ix1), min(gy1, iy1)
+            new = dict(t)
+            old_hole = new.get("hole")
+            if ox0 < ox1 and oy0 < oy1:
+                new["hole"] = (ox0 - t["x"], oy0 - t["y"], ox1 - t["x"], oy1 - t["y"])
+                if old_hole != new["hole"]:
+                    n_rim += 1
+            elif "hole" in new:
+                new.pop("hole", None)
+                n_rim += 1
+            working[pos] = new
+    return working, n_edges, n_cells, n_rim
+
+
+def resolve_and_build_plan(
+    *,
+    target_w: int,
+    target_h: int,
+    draft_w: int = 0,
+    draft_h: int = 0,
+    spatial_tile: str = "high_vram",
+    tile_w_px: int = 0,
+    tile_h_px: int = 0,
+    context_border_px: int = 96,
+    seam_overlap_px: int = 64,
+    order: str = "serpentine",
+    placement: str = "even",
+    anchor_x_px: int = -1,
+    anchor_y_px: int = -1,
+    hero_rect_px: tuple[int, int, int, int] | None = None,
+) -> dict[str, Any]:
+    """Resolve full 2D grid geometry, verify disjoint coverage, and apply seam overlap."""
+    if seam_overlap_px < 0 or seam_overlap_px % UNIT:
+        raise GeometryError(f"seam_overlap={seam_overlap_px} must be a non-negative multiple of {UNIT}")
+
+    warnings: list[str] = []
+    pos_snap_px = compute_pos_snap_px(target_w, target_h, draft_w, draft_h)
+    eff_tw, eff_th = resolve_tile_size(
+        target_w, target_h, spatial_tile, context_border_px,
+        tile_w_px=tile_w_px, tile_h_px=tile_h_px, pos_snap_px=pos_snap_px,
+    )
+    if eff_tw == target_w and eff_th == target_h:
+        # Single full-frame tile covers the canvas directly; hero/seam splitting is unnecessary.
+        base_plan = build_tile_plan(
+            target_w, target_h, eff_tw, eff_th, context_border_px,
+            order=order, placement=placement, pos_snap_px=pos_snap_px,
+            anchor_x_px=anchor_x_px, anchor_y_px=anchor_y_px, hero_rect_px=hero_rect_px,
+        )
+        verify_coverage(base_plan)
+        base_plan["seam_overlap_px"] = seam_overlap_px
+        base_plan["seam_e"] = seam_overlap_px // CELL
+        base_plan["hero_rect_px"] = hero_rect_px
+        base_plan["swallowed_tiles"] = []
+        base_plan["seam_stats"] = {"edges": 0, "cells": 0, "rim_edges": 0}
+        base_plan["warnings"] = warnings
+        return base_plan
+
+    base_plan = build_tile_plan(
+        target_w, target_h, eff_tw, eff_th, context_border_px,
+        order=order, placement=placement, pos_snap_px=pos_snap_px,
+        anchor_x_px=anchor_x_px, anchor_y_px=anchor_y_px, hero_rect_px=hero_rect_px,
+    )
+    tiles = base_plan["tiles"]
+    swallowed: list[int] = []
+    if hero_rect_px is not None:
+        tiles, swallowed = insert_hero_and_holes(tiles, hero_rect_px)
+    pre_seam_plan = {**base_plan, "tiles": tiles}
+    verify_coverage(pre_seam_plan)
+
+    seam_e = seam_overlap_px // CELL
+    grown_tiles, n_edges, n_cells, n_rim = apply_seam_regen(
+        tiles, seam_e, int(base_plan["lw"]), int(base_plan["lh"]),
+        patch=PATCH, forward=True, warnings=warnings,
+    )
+    return {
+        **base_plan,
+        "count": len(grown_tiles),
+        "seam_overlap_px": seam_overlap_px,
+        "seam_e": seam_e,
+        "hero_rect_px": hero_rect_px,
+        "swallowed_tiles": swallowed,
+        "seam_stats": {"edges": n_edges, "cells": n_cells, "rim_edges": n_rim},
+        "warnings": warnings,
+        "tiles": grown_tiles,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Latent Compositor, DC Matching, Noise Compensation & Head/Tail Split
+# ---------------------------------------------------------------------------
+
+def tile_weight(tile: dict[str, Any], seam_e: int, lw: int, lh: int) -> np.ndarray:
+    """Compute float32 [my1 - my0, mx1 - mx0] paste weights with boundary pinning and hole ramp."""
+    h = int(tile["my1"] - tile["my0"])
+    w = int(tile["mx1"] - tile["mx0"])
+    if seam_e <= 0:
+        wmat = np.ones((h, w), dtype=np.float32)
+    else:
+        def _ramp(n: int, lo_open: bool, hi_open: bool) -> np.ndarray:
+            v = np.ones(n, dtype=np.float32)
+            m = min(seam_e, n)
+            r = np.arange(1, m + 1, dtype=np.float32) / np.float32(seam_e + 1)
+            if not lo_open:
+                v[:m] = np.minimum(v[:m], r)
+            if not hi_open:
+                v[n - m:] = np.minimum(v[n - m:], r[::-1])
+            return v
+
+        ax0, ay0 = int(tile["x"] + tile["mx0"]), int(tile["y"] + tile["my0"])
+        wx = _ramp(w, ax0 <= 0, ax0 + w >= lw)
+        wy = _ramp(h, ay0 <= 0, ay0 + h >= lh)
+        wmat = np.minimum(wy[:, None], wx[None, :]).astype(np.float32)
+
+    if tile.get("hole"):
+        hx0, hy0, hx1, hy1 = (int(v) for v in tile["hole"])
+        hx0 -= int(tile["mx0"])
+        hx1 -= int(tile["mx0"])
+        hy0 -= int(tile["my0"])
+        hy1 -= int(tile["my0"])
+        ix = np.arange(w, dtype=np.float32)
+        iy = np.arange(h, dtype=np.float32)
+        dx = np.maximum(np.maximum(hx0 - ix, ix - (hx1 - 1)), 0.0)
+        dy = np.maximum(np.maximum(hy0 - iy, iy - (hy1 - 1)), 0.0)
+        dist = np.maximum(dy[:, None], dx[None, :])
+        wmat = np.minimum(wmat, np.clip(dist / np.float32(max(1, seam_e + 1)), 0.0, 1.0))
+    return np.ascontiguousarray(wmat, dtype=np.float32)
+
+
+def tile_active_mask(tile: dict[str, Any]) -> np.ndarray:
+    """Boolean [h, w] mask in tile coordinates covering owned cells outside any hero hole."""
+    h, w = int(tile["h"]), int(tile["w"])
+    mask = np.zeros((h, w), dtype=bool)
+    mask[int(tile["my0"]):int(tile["my1"]), int(tile["mx0"]):int(tile["mx1"])] = True
+    if tile.get("hole"):
+        hx0, hy0, hx1, hy1 = (int(v) for v in tile["hole"])
+        mask[hy0:hy1, hx0:hx1] = False
+    return mask
+
+
+def match_dc_frame(out: np.ndarray, ref: np.ndarray, active_mask: np.ndarray | None = None) -> np.ndarray:
+    """Match per-channel per-temporal-frame spatial DC offset over `active_mask` back to `ref`."""
+    out_f = np.asarray(out, dtype=np.float32)
+    ref_f = np.asarray(ref, dtype=np.float32)
+    if out_f.shape != ref_f.shape:
+        raise ValueError(f"DC match shape mismatch: {tuple(out_f.shape)} vs {tuple(ref_f.shape)}")
+    if active_mask is None:
+        m = np.ones(out_f.shape[-2:], dtype=bool)
+    else:
+        m = np.asarray(active_mask, dtype=bool)
+        if m.shape != out_f.shape[-2:]:
+            raise ValueError(f"active_mask shape {tuple(m.shape)} != {out_f.shape[-2:]}")
+    if not np.any(m):
+        return out_f.copy()
+    om = out_f[..., m].mean(axis=-1)[..., None, None]
+    rm = ref_f[..., m].mean(axis=-1)[..., None, None]
+    res = out_f.copy()
+    res[..., m] = (out_f + (rm - om))[..., m]
+    return res
+
+
+def match_frame_dc_transient(
+    work: np.ndarray, plate: np.ndarray, active_mask: np.ndarray | None = None,
+) -> np.ndarray:
+    """Anchor per-frame transient exposure arc to `plate` while preserving the static offset."""
+    work_f = np.asarray(work, dtype=np.float32)
+    plate_f = np.asarray(plate, dtype=np.float32)
+    if work_f.shape != plate_f.shape:
+        raise ValueError(f"Transient DC shape mismatch: {tuple(work_f.shape)} vs {tuple(plate_f.shape)}")
+    if work_f.ndim != 4 or work_f.shape[1] < 2:
+        return work_f.copy()
+    if active_mask is not None:
+        m = np.asarray(active_mask, dtype=bool)
+        if not np.any(m):
+            return work_f.copy()
+        w_mean = work_f[..., m].mean(axis=-1)[..., None, None]
+        p_mean = plate_f[..., m].mean(axis=-1)[..., None, None]
+    else:
+        w_mean = work_f.mean(axis=(-2, -1), keepdims=True)
+        p_mean = plate_f.mean(axis=(-2, -1), keepdims=True)
+    delta = p_mean - w_mean
+    delta = delta - delta.mean(axis=1, keepdims=True)
+    return np.ascontiguousarray(work_f + delta, dtype=np.float32)
+
+
+def accumulate_tiles(
+    plate: np.ndarray, entries: list[tuple[dict[str, Any], np.ndarray]], seam_e: int,
+) -> np.ndarray:
+    """Blend owned tile latents with `tile_weight` normalization, keeping `plate` where weight is zero."""
+    plate_f = np.asarray(plate, dtype=np.float32)
+    c_dim, t_dim, lh, lw = plate_f.shape
+    acc = np.zeros_like(plate_f, dtype=np.float32)
+    wsum = np.zeros((lh, lw), dtype=np.float32)
+    for tile, owned in entries:
+        owned_f = np.asarray(owned, dtype=np.float32)
+        wt = tile_weight(tile, seam_e, lw, lh)
+        exp_shape = (c_dim, t_dim, wt.shape[0], wt.shape[1])
+        if owned_f.shape != exp_shape:
+            raise ValueError(f"Owned slice shape {tuple(owned_f.shape)} != expected {exp_shape}")
+        ax0 = int(tile["x"] + tile["mx0"])
+        ay0 = int(tile["y"] + tile["my0"])
+        ah, aw = wt.shape
+        acc[:, :, ay0:ay0 + ah, ax0:ax0 + aw] += owned_f * wt[None, None, :, :]
+        wsum[ay0:ay0 + ah, ax0:ax0 + aw] += wt
+    lit = wsum > 1e-6
+    denom = np.where(lit, wsum, 1.0)[None, None, :, :]
+    blended = acc / denom
+    return np.ascontiguousarray(np.where(lit[None, None, :, :], blended, plate_f), dtype=np.float32)
+
+
+def compute_tile_canvas(
+    plate_slice: np.ndarray,
+    global_noise_slice: np.ndarray | None,
+    seed: int,
+    sigma0: float,
+    warnings: list[str] | None = None,
+) -> tuple[np.ndarray, bool]:
+    """Build tile canvas with shared global-noise compensation when `0 < sigma0 < 1`."""
+    arr = np.ascontiguousarray(plate_slice, dtype=np.float32)
+    if global_noise_slice is None:
+        return arr, False
+    if not (0.0 < sigma0 < 1.0 - 1e-4):
+        msg = f"Shared-noise compensation disabled at entry sigma={sigma0:g} (1 - sigma0 == 0)"
+        if warnings is None or msg not in warnings:
+            LOG.warning("[tessera] %s", msg)
+            if warnings is not None:
+                warnings.append(msg)
+        return arr, False
+    return shared_noise_canvas(arr, np.asarray(global_noise_slice, dtype=np.float32), seed, sigma0), True
+
+
+def split_knots_head_tail(
+    knots: tuple[float, ...], fine_below_sigma: float,
+) -> tuple[tuple[float, ...], tuple[float, ...] | None]:
+    """Split strictly decreasing sigma schedule at the first knot <= `fine_below_sigma`."""
+    if fine_below_sigma <= 0.0 or len(knots) < 3:
+        return knots, None
+    split_idx = next((idx for idx in range(1, len(knots) - 1) if knots[idx] <= fine_below_sigma), None)
+    if split_idx is None:
+        return knots, None
+    return knots[:split_idx + 1], knots[split_idx:]
+
+
+def tail_handoff_canvas(x_mid: np.ndarray, tail_seed: int, sigma_k: float) -> np.ndarray:
+    """Invert `(1 - s_k)*canvas + s_k*local_noise == x_mid` for zero-noise head->tail handoff."""
+    if not (0.0 < sigma_k < 1.0 - 1e-4):
+        raise ValueError(f"tail handoff requires 0 < sigma_k < 1, got {sigma_k}")
+    x_arr = np.asarray(x_mid, dtype=np.float32)
+    local_noise = tela_noise(x_arr.shape, tail_seed)
+    denom = np.float32(1.0) - np.float32(sigma_k)
+    return np.ascontiguousarray((x_arr - np.float32(sigma_k) * local_noise) / denom, dtype=np.float32)
+
+
+# ---------------------------------------------------------------------------
+# Temporal Oracles & Group-Phase Chunk Planner
+# ---------------------------------------------------------------------------
+
+def lat_to_px_frame(lat_idx: int) -> int:
+    """Approximate pixel frame index for latent index `lat_idx` on H3's 2 + 5*k grid."""
+    return 0 if lat_idx < 2 else round((lat_idx - 2) * 17 / 5 + 5)
+
+
+def px_to_lat_count(total_frames: int) -> int:
+    """Convert padded H3 pixel frame count to latent frame count."""
+    return (total_frames - 5) // 17 * 5 + 2
+
+
+def lat_to_px_count(t_lat: int) -> int:
+    """Convert latent frame count `2 + 5*k` back to padded pixel frames."""
+    if t_lat < 2 or (t_lat - 2) % GROUP_PHASE != 0:
+        raise ValueError(f"Invalid H3 latent time length {t_lat}; expected 2 + 5*k")
+    return 5 + 17 * ((t_lat - 2) // GROUP_PHASE)
+
+
+def motion_oracle(
+    z: np.ndarray, thresh: float = 2.0, min_span: int = 2, fast_abs: float = 1.2,
+) -> tuple[list[float], list[tuple[int, int, float]], float | None]:
+    """Per-latent-frame motion displacement oracle on `[C, T, H, W]` latent."""
+    zf = np.asarray(z, dtype=np.float32)
+    if zf.ndim != 4 or zf.shape[1] < 3:
+        return [], [], None
+    dt = np.abs(zf[:, 1:] - zf[:, :-1]).mean(axis=(0, 2, 3))
+    dx = np.abs(zf[:, :, :, 1:] - zf[:, :, :, :-1]).mean(axis=(0, 2, 3))
+    dy = np.abs(zf[:, :, 1:, :] - zf[:, :, :-1, :]).mean(axis=(0, 2, 3))
+    sg = np.maximum((dx[1:] + dy[1:]) * 0.5, 1e-6)
+    disp = dt / sg
+    med = float(np.median(disp))
+    hot = ((disp > fast_abs) | (disp > thresh * max(med, 1e-6))).tolist()
+    spans: list[tuple[int, int, float]] = []
+    start: int | None = None
+    for i, flag in enumerate(hot):
+        if flag and start is None:
+            start = i
+        elif not flag and start is not None:
+            if i - start >= min_span:
+                spans.append((start + 1, i + 1, float(disp[start:i].max())))
+            start = None
+    if start is not None and len(hot) - start >= min_span:
+        spans.append((start + 1, len(hot) + 1, float(disp[start:].max())))
+    global_fast = med if sum(hot) > 0.7 * len(hot) else None
+    return [float(x) for x in disp], spans, global_fast
+
+
+def cut_oracle(z: np.ndarray) -> tuple[list[int], float, float]:
+    """Detect scene cuts via 2-step latent cosine correlation dips."""
+    zf = np.asarray(z, dtype=np.float32)
+    t_lat = zf.shape[1] if zf.ndim == 4 else 0
+    if t_lat <= 8:
+        return [], 1.0, 0.72
+    zt = np.transpose(zf, (1, 0, 2, 3)).reshape(t_lat, -1)
+    zt = zt - zt.mean(axis=1, keepdims=True)
+    norms = np.maximum(np.linalg.norm(zt, axis=1, keepdims=True), 1e-6)
+    zn = zt / norms
+    cs = (zn[:-2] * zn[2:]).sum(axis=1)
+    csl = [float(c) for c in cs]
+    cmed = sorted(csl)[len(csl) // 2]
+    thr = min(0.72, 0.8 * cmed)
+    cand = [(c, i + 1) for i, c in enumerate(csl) if c < thr]
+    walls: list[int] = []
+    while cand:
+        _, seedw = min(cand)
+        walls.append(seedw)
+        cand = [(c, w_) for c, w_ in cand if abs(w_ - seedw) > 3]
+    walls.sort()
+    return walls, float(cmed), float(thr)
+
+
+def plan_temporal_chunks(
+    t_lat: int,
+    chunk_frames: int = WINDOW_FRAMES,
+    temporal_border: int = 4,
+    motions: list[float] | None = None,
+    warnings: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Plan phase-aligned (`start_lat % 5 == 0`) temporal chunks with DP motion awareness."""
+    if t_lat < 2 or (t_lat - 2) % GROUP_PHASE != 0:
+        raise ValueError(f"Expected H3 latent time length 2 + 5*k, got {t_lat}")
+    chunk_lat = px_to_lat_count(padded_frames(max(5, chunk_frames)))
+    wl = min(chunk_lat, t_lat)
+    while wl > 7 and 0 < t_lat - wl < max(4, temporal_border):
+        wl -= GROUP_PHASE
+    if t_lat <= wl:
+        return [{
+            "start_lat": 0,
+            "end_lat": t_lat,
+            "px_frames": lat_to_px_count(t_lat),
+            "overlap_prev": 0,
+            "phase_ok": True,
+        }]
+
+    if wl < 17:
+        msg = (
+            f"Temporal chunk width {wl} latent (~{lat_to_px_frame(wl)} px) falls below "
+            f"H3 content-time floor (~56 px frames); expect mild texture churn."
+        )
+        LOG.warning("[tessera] %s", msg)
+        if warnings is not None:
+            warnings.append(msg)
+
+    stride_s = max(1, wl - temporal_border)
+    last_s = t_lat - wl
+    n_mv = max(1, -(-last_s // stride_s))
+    pos = sorted({round(i * last_s / n_mv) for i in range(n_mv + 1)})
+
+    if motions and len(pos) > 2:
+        def _bcost(idx: int) -> float:
+            k = min(len(motions) - 1, max(0, idx - 1))
+            return float(motions[k])
+
+        even = list(pos)
+        n_p = len(pos)
+        dp: list[dict[int, tuple[float, int]]] = [{} for _ in range(n_p)]
+        dp[0][0] = (0.0, -1)
+        for i in range(1, n_p):
+            fixed_last = i == n_p - 1
+            cands = [last_s] if fixed_last else list(range(1, last_s))
+            for p in cands:
+                best: tuple[float, int] | None = None
+                for pp, (cst, _) in dp[i - 1].items():
+                    if 1 <= p - pp <= stride_s:
+                        if best is None or cst < best[0]:
+                            best = (cst, pp)
+                if best is None:
+                    continue
+                cost = best[0] + (0.0 if fixed_last else _bcost(p + wl) + 0.02 * abs(p - even[i]))
+                old = dp[i].get(p)
+                if old is None or cost < old[0]:
+                    dp[i][p] = (cost, best[1])
+        if last_s in dp[-1]:
+            seq = [last_s]
+            i, p = n_p - 1, last_s
+            while i > 0:
+                p = dp[i][p][1]
+                seq.append(p)
+                i -= 1
+            pos = sorted(seq)
+
+    # Snap mid-span starts to multiples of 5 so H3's FRAME_PER_TOKEN cadence stays in phase.
+    if len(pos) > 2:
+        snapped = [pos[0]]
+        for p in pos[1:-1]:
+            q = GROUP_PHASE * round(p / float(GROUP_PHASE))
+            while q - snapped[-1] > stride_s:
+                q -= GROUP_PHASE
+            if q - snapped[-1] >= 1 and q < last_s:
+                snapped.append(q)
+        if last_s - snapped[-1] > stride_s:
+            q = last_s - stride_s
+            q += (-q) % GROUP_PHASE
+            if q - snapped[-1] >= 1 and last_s - q >= 1:
+                snapped.append(q)
+        snapped.append(last_s)
+        pos = snapped
+
+    chunks: list[dict[str, Any]] = []
+    prev_end = 0
+    for idx, start_l in enumerate(pos):
+        end_l = start_l + wl
+        overlap = max(0, prev_end - start_l) if idx > 0 else 0
+        phase_ok = (start_l % GROUP_PHASE == 0)
+        if not phase_ok:
+            msg = f"Temporal chunk {idx} start latent={start_l} is not divisible by {GROUP_PHASE}"
+            LOG.warning("[tessera] %s", msg)
+            if warnings is not None:
+                warnings.append(msg)
+        chunks.append({
+            "start_lat": start_l,
+            "end_lat": end_l,
+            "px_frames": lat_to_px_count(wl),
+            "overlap_prev": overlap,
+            "phase_ok": phase_ok,
+        })
+        prev_end = end_l
+    return chunks
+
+
+# ---------------------------------------------------------------------------
+# Engine Resolution, Command Building & Execution
+# ---------------------------------------------------------------------------
+
+def resolve_tela_binary(bin_dir: Path, use_thermal: bool | None = None) -> Path:
+    """Resolve `bin/tela_thermal.exe` (when Studio duty file active) or `bin/tela.exe`."""
+    if use_thermal is None:
+        use_thermal = bool((os.getenv("TELA_STUDIO_DUTY_FILE") or "").strip())
+    if use_thermal:
+        therm = bin_dir / "tela_thermal.exe"
+        if therm.is_file():
+            return therm
+    return bin_dir / "tela.exe"
+
+
+def parse_lora_spec(raw: str) -> tuple[str, float, str]:
+    """Parse `<path>[:strength[:fold|branch|ref]]` without breaking Windows drive letters."""
+    text = str(raw or "").strip()
+    if not text:
+        raise ValueError("Empty --lora spec")
+    sep = max(text.rfind("/"), text.rfind("\\"))
+    tail_idx = max(sep, 1)
+    first_colon = text.find(":", tail_idx)
+    if first_colon < 0:
+        return text, 1.0, "branch"
+    path_part = text[:first_colon]
+    rest = text[first_colon + 1:].split(":")
+    if len(rest) > 2:
+        raise ValueError(f"Invalid --lora spec: {raw!r}")
+    strength = float(rest[0]) if rest[0] else 1.0
+    mode = rest[1].strip().lower() if len(rest) == 2 and rest[1].strip() else "branch"
+    if mode not in ("fold", "branch", "ref"):
+        raise ValueError(f"Invalid LoRA attach mode {mode!r} in {raw!r}")
+    return path_part, strength, mode
+
+
+def resolve_recipe_config(args: argparse.Namespace) -> dict[str, Any]:
+    """Merge recipe preset defaults with explicit CLI overrides."""
+    name = str(getattr(args, "recipe", "tessera_lms") or "tessera_lms")
+    if name not in RECIPES:
+        raise ValueError(f"Unknown recipe: {name!r}")
+    base = RECIPES[name]
+
+    model = getattr(args, "model", None) or base["model"]
+    sampler = getattr(args, "sampler", None) or base["sampler"]
+    if sampler not in VALID_SAMPLERS:
+        raise ValueError(f"Unsupported sampler: {sampler!r}")
+    shift = getattr(args, "shift", None) or base["shift"]
+    raw_knots = getattr(args, "knots", None)
+    knots = parse_knots_csv(raw_knots) if raw_knots else tuple(base["knots"])
+    if not knots:
+        raise ValueError(f"Recipe {name!r} requires --knots")
+
+    raw_loras = list(getattr(args, "lora", None) or [])
+    loras = tuple(parse_lora_spec(spec) for spec in raw_loras) if raw_loras else tuple(base["loras"])
+
+    raw_crop = str(getattr(args, "video_ref_crop", "auto") or "auto").strip().lower()
+    video_ref_crop = base["default_video_ref_crop"] if raw_crop == "auto" else raw_crop
+
+    head_sampler = base.get("head_sampler", sampler)
+    head_loras = tuple(base.get("head_loras", loras))
+    fine_below = float(base.get("fine_below_sigma", 0.0))
+
+    spark_choice = str(getattr(args, "spark", "auto") or "auto").strip().lower()
+    spark_on = REFINE_SPARK if spark_choice == "auto" else (spark_choice == "on")
+
+    hero_knots = parse_knots_csv(args.hero_knots) if getattr(args, "hero_knots", "") else None
+    raw_h_loras = list(getattr(args, "hero_lora", None) or [])
+    hero_loras = tuple(parse_lora_spec(spec) for spec in raw_h_loras) if raw_h_loras else None
+    hero_sampler = str(getattr(args, "hero_sampler", "") or "").strip() or None
+    if hero_sampler and hero_sampler not in VALID_SAMPLERS:
+        raise ValueError(f"Unsupported --hero-sampler: {hero_sampler!r}")
+
+    return {
+        "recipe": name,
+        "model": model,
+        "sampler": sampler,
+        "knots": knots,
+        "shift": shift,
+        "loras": loras,
+        "head_sampler": head_sampler,
+        "head_loras": head_loras,
+        "fine_below_sigma": fine_below,
+        "video_ref_crop": video_ref_crop,
+        "spark": spark_on,
+        "hero_knots": hero_knots,
+        "hero_loras": hero_loras,
+        "hero_sampler": hero_sampler,
+    }
+
+
+def _resolve_asset(models: Path, raw: str) -> Path:
+    p = Path(raw)
+    return p if p.is_absolute() else (models / p)
+
+
+def resolve_recipe_paths(models: Path, cfg: dict[str, Any]) -> dict[str, Any]:
+    """Resolve checkpoint, codecs, upscaler, and all LoRA paths under `models`."""
+    ckpt_key = "curve_base" if cfg["model"] == "ref2va" else "checkpoint"
+    paths: dict[str, Any] = {
+        "checkpoint": models / MODEL_FILES[ckpt_key],
+        "text": models / MODEL_FILES["text"],
+        "vae": models / MODEL_FILES["vae"],
+        "video_decoder": models / MODEL_FILES["video_decoder"],
+        "audio_vae": models / MODEL_FILES["audio_vae"],
+        "upscaler": models / MODEL_FILES["upscaler"],
+        "loras": [(_resolve_asset(models, p), s, m) for p, s, m in cfg["loras"]],
+        "head_loras": [(_resolve_asset(models, p), s, m) for p, s, m in cfg["head_loras"]],
+    }
+    if cfg.get("hero_loras") is not None:
+        paths["hero_loras"] = [(_resolve_asset(models, p), s, m) for p, s, m in cfg["hero_loras"]]
+    return paths
+
+
+def compute_draft_crop(
+    tile: dict[str, Any], target_w: int, target_h: int, draft_w: int, draft_h: int,
+) -> tuple[int, int, int, int, bool]:
+    """Map tile pixel coordinates back onto even yuv420p crop bounds on the draft video."""
+    px0, py0 = int(tile["x"]) * CELL, int(tile["y"]) * CELL
+    pw, ph = int(tile["w"]) * CELL, int(tile["h"]) * CELL
+    sx0_f = px0 * draft_w / float(target_w)
+    sy0_f = py0 * draft_h / float(target_h)
+    sx1_f = (px0 + pw) * draft_w / float(target_w)
+    sy1_f = (py0 + ph) * draft_h / float(target_h)
+
+    even_w = draft_w - (draft_w % 2)
+    even_h = draft_h - (draft_h % 2)
+    ix0 = max(0, min(even_w - 2, (int(round(sx0_f)) // 2) * 2))
+    iy0 = max(0, min(even_h - 2, (int(round(sy0_f)) // 2) * 2))
+    ix1 = max(ix0 + 2, min(even_w, ((int(round(sx1_f)) + 1) // 2) * 2))
+    iy1 = max(iy0 + 2, min(even_h, ((int(round(sy1_f)) + 1) // 2) * 2))
+    sw, sh = ix1 - ix0, iy1 - iy0
+    exact = (
+        abs(sx0_f - ix0) < 1e-4
+        and abs(sy0_f - iy0) < 1e-4
+        and abs((sx1_f - sx0_f) - sw) < 1e-4
+        and abs((sy1_f - sy0_f) - sh) < 1e-4
+    )
+    return ix0, iy0, sw, sh, exact
+
+
+def build_crop_guide_cmd(
+    ffmpeg: Path,
+    draft_mp4: Path,
+    out_mp4: Path,
+    total_frames: int,
+    crop: tuple[int, int, int, int] | None = None,
+    trim_start: int = 0,
+    count_frames: int | None = None,
+) -> list[str]:
+    """Build deterministic lossless x264 command extracting a video reference guide."""
+    filters = [f"tpad=stop_mode=clone:stop={total_frames}"]
+    if trim_start > 0:
+        filters.append(f"trim=start_frame={trim_start},setpts=PTS-STARTPTS")
+    if crop is not None:
+        sx0, sy0, sw, sh = crop
+        filters.append(f"crop={sw}:{sh}:{sx0}:{sy0}")
+    filters.append("setsar=1")
+    out_frames = count_frames if count_frames is not None else total_frames
+    return [
+        str(ffmpeg), "-nostdin", "-v", "error", "-i", str(draft_mp4), "-an",
+        "-vf", ",".join(filters), "-frames:v", str(out_frames),
+        "-c:v", "libx264", "-crf", "0", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        str(out_mp4),
+    ]
+
+
+def resolve_window_args(
+    total_frames: int, window_frames: int, window_overlap: int, window_blend: str, sampler: str,
+) -> list[str]:
+    """Build `--window-*` CLI arguments ensuring compatibility with sampler history."""
+    if not (0 < window_frames < total_frames):
+        return ["--window-frames", str(total_frames)]
+    raw_blend = str(window_blend or "auto").strip().lower()
+    if raw_blend == "auto":
+        blend = "average" if sampler in ZERO_HISTORY_SAMPLERS else "pin"
+    else:
+        head = raw_blend.split(":", 1)[0]
+        if head in ("average", "warmup") and sampler not in ZERO_HISTORY_SAMPLERS:
+            raise ValueError(
+                f"Sampler {sampler!r} requires --window-blend pin (or auto), not {window_blend!r}"
+            )
+        blend = raw_blend
+    return [
+        "--window-frames", str(window_frames),
+        "--window-overlap", str(window_overlap),
+        "--window-blend", blend,
+    ]
+
+
+def _format_knot(val: float) -> str:
+    txt = f"{float(val):.9f}".rstrip("0")
+    return f"{txt}0" if txt.endswith(".") else txt
+
+
+def build_tela_tile_cmd(
+    *,
+    tla: Path,
+    models: Path,
+    paths: dict[str, Any],
+    device: int,
+    loras: list[tuple[Path, float, str]] | tuple[tuple[Path, float, str], ...],
+    canvas_path: Path,
+    width_px: int,
+    height_px: int,
+    frames: int,
+    window_args: list[str],
+    sampler: str,
+    knots: tuple[float, ...],
+    shift: str,
+    spark_on: bool,
+    audio_path: Path,
+    ref_args: list[str],
+    seed: int,
+    prompt_file: Path,
+    output_path: Path,
+    decode_off: bool = True,
+    extra_video_args: list[str] | None = None,
+) -> list[str]:
+    """Build a complete `tela.exe render` invocation for tile sampling or decode."""
+    cmd = [
+        str(tla), "render",
+        "--models", str(models),
+        "--video-vae", str(paths["vae"]),
+        "--video-vae-decode", str(paths["video_decoder"]),
+        "--audio-vae", str(paths["audio_vae"]),
+        "--checkpoint", str(paths["checkpoint"]),
+        "--text-encoder", str(paths["text"]),
+        "--device", str(device),
+        "--quant", "dit=int8",
+        "--quant", "text=int8",
+        "--quant", "vae-video-dec=int8:bf16",
+    ]
+    if ref_args:
+        cmd.extend(["--quant", f"vae-video-enc={REFINE_VAE_ENCODE}"])
+    if loras:
+        for lp, strength, mode in loras:
+            cmd.extend(["--lora", f"{lp}:{strength:g}:{mode}"])
+    else:
+        cmd.extend(["--lora", "none"])
+    cmd.extend([
+        "--canvas", str(canvas_path),
+        "--size", f"{width_px}x{height_px}",
+        "--frames", str(frames),
+        *window_args,
+        "--sampler", sampler,
+        "--knots", ",".join(_format_knot(k) for k in knots),
+        "--shift", shift,
+        "--cfg", "1",
+        "--spark", spark_mode(spark_on),
+        "--audio", str(audio_path),
+        "--ref-tokens", "full",
+        *ref_args,
+        "--seed", str(seed),
+        "--prompt", "@" + str(prompt_file),
+        "--preview", "off",
+        "--metadata", "none",
+    ])
+    if decode_off:
+        cmd.append("--decode=off")
+    if extra_video_args:
+        cmd.extend(extra_video_args)
+    cmd.extend(["-o", str(output_path)])
+    return cmd
+
+
+def _resolve_reference_args(
+    args: argparse.Namespace, ffprobe: Path, target_size: tuple[int, int],
+) -> tuple[list[str], list[dict[str, Any]]]:
+    refs = list(getattr(args, "ref", None) or [])
+    if not refs:
+        return [], []
+    ref_default = normalize_ref_size(getattr(args, "ref_image_size", DEFAULT_REF_IMAGE_SIZE))
+    raw_sizes = list(getattr(args, "ref_size", None) or [])
+    if raw_sizes and len(raw_sizes) != len(refs):
+        raise ValueError("--ref-size must match the number of --ref arguments")
+    ref_sizes = raw_sizes or [ref_default] * len(refs)
+    ref_args: list[str] = []
+    meta: list[dict[str, Any]] = []
+    for idx, (path, raw_mode) in enumerate(zip(refs, ref_sizes), 1):
+        st = video_stream(probe(path, ffprobe))
+        rw, rh = int(st["width"]), int(st["height"])
+        mode, mp = resolve_ref_megapixels(
+            raw_mode, rw, rh, total_refs=len(refs), target_size=target_size, default=ref_default,
+        )
+        LOG.info("Ref %d/%d: %s (%dx%d, mode=%s -> %.6fmp)", idx, len(refs), path.name, rw, rh, mode, mp)
+        ref_args.extend(["--ref", f"{path}:{mp:.9f}mp" if mp > 0 else str(path)])
+        meta.append({"path": str(path), "width": rw, "height": rh, "mode": mode, "mp": mp})
+    return ref_args, meta
+
+
+def _upscale_latent(latent_4d: np.ndarray, target_w: int, target_h: int, upscaler_path: Path, device: int) -> np.ndarray:
+    """Lazy-import PyTorch + CUDA upscaler only during live execution when `--canvas` is omitted."""
+    import torch
+    from h3_latent_upscale import upscale
+
+    torch.cuda.set_device(device)
+    ten = torch.from_numpy(np.ascontiguousarray(latent_4d, dtype=np.float32)).unsqueeze(0)
+    up = upscale(ten, target_w, target_h, upscaler_path).numpy()
+    del ten
+    torch.cuda.empty_cache()
+    if not np.isfinite(up).all():
+        raise RuntimeError("The 3D latent upscaler returned non-finite values")
+    return np.ascontiguousarray(up, dtype=np.float32)
+
+
+def _decode_merged_latent(
+    *,
+    decode_mode: str,
+    merged: np.ndarray,
+    tla: Path,
+    ffmpeg: Path,
+    args: argparse.Namespace,
+    paths: dict[str, Any],
+    work: Path,
+    silence_wav: Path,
+    prompt_file: Path,
+    target_w: int,
+    target_h: int,
+    total_frames: int,
+    env: dict[str, str],
+) -> Path:
+    """Decode assembled `[24, T, H, W]` latent using single pass or 2-strip cosine blend."""
+    out_mp4 = work / "decoded.mp4"
+    win_args = resolve_window_args(
+        total_frames, args.window_frames, args.window_overlap, "average", "euler",
+    )
+    if decode_mode == "single":
+        merged_sf = work / "merged_decode.safetensors"
+        save_latent_video(merged_sf, merged)
+        cmd = build_tela_tile_cmd(
+            tla=tla, models=args.models, paths=paths, device=args.device,
+            loras=(), canvas_path=merged_sf, width_px=target_w, height_px=target_h,
+            frames=total_frames, window_args=win_args, sampler="euler", knots=DECODE_SIGMAS,
+            shift="6/6", spark_on=False, audio_path=silence_wav, ref_args=[], seed=args.seed,
+            prompt_file=prompt_file, output_path=out_mp4, decode_off=False,
+        )
+        command(*cmd, env=env)
+        return out_mp4
+
+    horizontal = merged.shape[-1] >= merged.shape[-2]
+    extent = merged.shape[-1 if horizontal else -2]
+    spans = spatial_spans(extent)
+    overlap_px = (spans[0][1] - spans[1][0]) * CELL
+    blend = cosine_overlap(overlap_px).reshape((-1, 1, 1) if not horizontal else (1, -1, 1))
+    strip_mp4s: list[Path] = []
+    strip_shapes: list[tuple[int, int, int]] = []
+    for idx, (s0, s1) in enumerate(spans):
+        sub = merged[..., s0:s1] if horizontal else merged[..., s0:s1, :]
+        sw_px = sub.shape[-1] * CELL
+        sh_px = sub.shape[-2] * CELL
+        strip_sf = work / f"decode_strip_{idx}.safetensors"
+        strip_mp4 = work / f"decode_strip_{idx}.mp4"
+        save_latent_video(strip_sf, sub)
+        cmd = build_tela_tile_cmd(
+            tla=tla, models=args.models, paths=paths, device=args.device,
+            loras=(), canvas_path=strip_sf, width_px=sw_px, height_px=sh_px,
+            frames=total_frames, window_args=win_args, sampler="euler", knots=DECODE_SIGMAS,
+            shift="6/6", spark_on=False, audio_path=silence_wav, ref_args=[], seed=args.seed,
+            prompt_file=prompt_file, output_path=strip_mp4, decode_off=False,
+            extra_video_args=["--crf", "0", "--pix-fmt", "yuv444p"],
+        )
+        command(*cmd, env=env)
+        strip_mp4s.append(strip_mp4)
+        strip_shapes.append((sh_px, sw_px, 3))
+
+    writer_cmd = [
+        str(ffmpeg), "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+        "-s", f"{target_w}x{target_h}", "-r", str(FPS), "-i", "pipe:0", "-an",
+        "-c:v", "libx264", "-preset", "fast", "-crf", "15", "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart", str(out_mp4),
+    ]
+    with ExitStack() as stack:
+        readers = [
+            stack.enter_context(subprocess.Popen(
+                [str(ffmpeg), "-nostdin", "-v", "error", "-i", str(mp4), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+                stdout=subprocess.PIPE,
+            ))
+            for mp4 in strip_mp4s
+        ]
+        writer = stack.enter_context(subprocess.Popen(writer_cmd, stdin=subprocess.PIPE))
+        assert writer.stdin is not None
+        frame_sizes = [sh * sw * ch for (sh, sw, ch) in strip_shapes]
+        for _ in range(total_frames):
+            buf0 = readers[0].stdout.read(frame_sizes[0]) if readers[0].stdout else b""
+            buf1 = readers[1].stdout.read(frame_sizes[1]) if readers[1].stdout else b""
+            if len(buf0) != frame_sizes[0] or len(buf1) != frame_sizes[1]:
+                raise RuntimeError("Tiled strip decoder terminated early")
+            a = np.frombuffer(buf0, dtype=np.uint8).reshape(strip_shapes[0])
+            b = np.frombuffer(buf1, dtype=np.uint8).reshape(strip_shapes[1])
+            if horizontal:
+                seam = np.rint(a[:, -overlap_px:] * (1.0 - blend) + b[:, :overlap_px] * blend).astype(np.uint8)
+                joined = np.concatenate((a[:, :-overlap_px], seam, b[:, overlap_px:]), axis=1)
+            else:
+                seam = np.rint(a[-overlap_px:, :] * (1.0 - blend) + b[:overlap_px, :] * blend).astype(np.uint8)
+                joined = np.concatenate((a[:-overlap_px, :], seam, b[overlap_px:, :]), axis=0)
+            writer.stdin.write(memoryview(np.ascontiguousarray(joined)).cast("B"))
+        writer.stdin.close()
+        for proc in (*readers, writer):
+            rc = proc.wait()
+            if rc:
+                raise RuntimeError(f"FFmpeg tiled decode pipe failed (rc={rc})")
+    return out_mp4
+
+
+def _build_env(work: Path) -> dict[str, str]:
+    return dict(
+        os.environ,
+        TELA_CACHE=os.environ.get("TELA_CACHE") or str(work),
+        TELA_OVERWRITE="0",
+        COMFYUI_MODELS="off",
+        TEMP=str(work),
+        TMP=str(work),
+        TMPDIR=str(work),
+    )
+
+
+def _select_active_tiles(
+    plan: dict[str, Any], plate: np.ndarray | None, flat_skip: float,
+) -> tuple[list[dict[str, Any]], list[int]]:
+    if flat_skip <= 0.0 or plate is None:
+        return list(plan["tiles"]), []
+    active: list[dict[str, Any]] = []
+    skipped: list[int] = []
+    for tile in plan["tiles"]:
+        if tile.get("hero_tile"):
+            active.append(tile)
+            continue
+        gx0 = int(tile["x"] + tile["mx0"])
+        gy0 = int(tile["y"] + tile["my0"])
+        gx1 = int(tile["x"] + tile["mx1"])
+        gy1 = int(tile["y"] + tile["my1"])
+        if float(np.std(plate[:, :, gy0:gy1, gx0:gx1])) < flat_skip:
+            skipped.append(int(tile["index"]))
+        else:
+            active.append(tile)
+    return active, skipped
+
+
+def _run_tile_pass(
+    *,
+    tile: dict[str, Any],
+    tile_pos: int,
+    tile_total: int,
+    tla: Path,
+    models: Path,
+    paths: dict[str, Any],
+    cfg: dict[str, Any],
+    device: int,
+    plate_sub: np.ndarray,
+    global_noise_sub: np.ndarray | None,
+    seed: int,
+    frames: int,
+    window_frames: int,
+    window_overlap: int,
+    window_blend: str,
+    audio_path: Path,
+    ref_args: list[str],
+    prompt_file: Path,
+    work: Path,
+    tag: str,
+    env: dict[str, str],
+    dry_run: bool,
+    planned_cmds: list[list[str]],
+    warnings: list[str],
+) -> np.ndarray | None:
+    """Execute (or record for dry-run) head (+ optional tail) sampling on a single tile slice."""
+    is_hero = bool(tile.get("hero_tile"))
+    knots = cfg["hero_knots"] if (is_hero and cfg.get("hero_knots")) else cfg["knots"]
+    sampler = cfg["hero_sampler"] if (is_hero and cfg.get("hero_sampler")) else cfg["sampler"]
+    if is_hero and paths.get("hero_loras") is not None:
+        loras = paths["hero_loras"]
+    else:
+        loras = paths["loras"]
+
+    head_knots, tail_knots = split_knots_head_tail(
+        knots, 0.0 if is_hero else float(cfg.get("fine_below_sigma", 0.0)),
+    )
+    head_sampler = sampler if (is_hero or tail_knots is None) else cfg["head_sampler"]
+    head_loras = loras if (is_hero or tail_knots is None) else paths["head_loras"]
+
+    tw_px, th_px = int(tile["w"]) * CELL, int(tile["h"]) * CELL
+    canvas_in, _ = compute_tile_canvas(plate_sub, global_noise_sub, seed, head_knots[0], warnings=warnings)
+    head_canvas = work / f"tile_{tag}_head_canvas.safetensors"
+    head_out = work / f"tile_{tag}_head_out.safetensors"
+    head_win = resolve_window_args(frames, window_frames, window_overlap, window_blend, head_sampler)
+    head_cmd = build_tela_tile_cmd(
+        tla=tla, models=models, paths=paths, device=device, loras=head_loras,
+        canvas_path=head_canvas, width_px=tw_px, height_px=th_px, frames=frames,
+        window_args=head_win, sampler=head_sampler, knots=head_knots, shift=cfg["shift"],
+        spark_on=cfg["spark"], audio_path=audio_path, ref_args=ref_args, seed=seed,
+        prompt_file=prompt_file, output_path=head_out, decode_off=True,
+    )
+
+    msg = f"[tessera] tile {tile_pos}/{tile_total} idx={tile['index']} rect={int(tile['x']) * CELL},{int(tile['y']) * CELL},{tw_px}x{th_px}"
+    if is_hero:
+        msg += " [hero]"
+    print(msg, flush=True)
+    planned_cmds.append(head_cmd)
+
+    x_head: np.ndarray | None = None
+    if not dry_run:
+        save_latent_video(head_canvas, canvas_in)
+        command(*head_cmd, env=env)
+        x_head = load_latent_video(head_out)
+
+    if tail_knots is None:
+        return x_head
+
+    tail_seed = seed + 1 if seed >= 0 else seed
+    tail_canvas = work / f"tile_{tag}_tail_canvas.safetensors"
+    tail_out = work / f"tile_{tag}_tail_out.safetensors"
+    tail_win = resolve_window_args(frames, window_frames, window_overlap, window_blend, sampler)
+    tail_cmd = build_tela_tile_cmd(
+        tla=tla, models=models, paths=paths, device=device, loras=loras,
+        canvas_path=tail_canvas, width_px=tw_px, height_px=th_px, frames=frames,
+        window_args=tail_win, sampler=sampler, knots=tail_knots, shift=cfg["shift"],
+        spark_on=cfg["spark"], audio_path=audio_path, ref_args=ref_args, seed=tail_seed,
+        prompt_file=prompt_file, output_path=tail_out, decode_off=True,
+    )
+    planned_cmds.append(tail_cmd)
+    if dry_run:
+        return None
+    assert x_head is not None
+    handoff = tail_handoff_canvas(x_head, tail_seed, tail_knots[0])
+    save_latent_video(tail_canvas, handoff)
+    command(*tail_cmd, env=env)
+    return load_latent_video(tail_out)
+
+
+def refine(args: argparse.Namespace) -> dict[str, Any]:
+    """Plan, dry-run, or execute Tessera 2D tiled latent refinement."""
+    cfg = resolve_recipe_config(args)
+    paths = resolve_recipe_paths(args.models, cfg)
+    tla = resolve_tela_binary(args.bin)
+    ffmpeg, ffprobe = args.bin / "ffmpeg.exe", args.bin / "ffprobe.exe"
+
+    if args.output.suffix.lower() != ".mp4" or args.output.exists():
+        raise ValueError(f"Output must be a new .mp4 file: {args.output}")
+    if not args.prompt_file.is_file():
+        raise FileNotFoundError(f"Missing prompt file: {args.prompt_file}")
+    prompt_raw = args.prompt_file.read_text(encoding="utf-8-sig").strip()
+    if not prompt_raw:
+        raise ValueError("The text prompt is empty")
+
+    required_weights: list[Path] = [
+        args.input, args.prompt_file, tla, ffmpeg, ffprobe,
+        paths["checkpoint"], paths["text"], paths["vae"], paths["video_decoder"], paths["audio_vae"],
+        *(lp for lp, _, _ in paths["loras"]),
+        *(lp for lp, _, _ in paths["head_loras"]),
+        *(lp for lp, _, _ in paths.get("hero_loras", ())),
+        *list(getattr(args, "ref", None) or ()),
+    ]
+    if getattr(args, "canvas", None) is not None:
+        required_weights.append(args.canvas)
+    else:
+        if args.latent is None:
+            raise ValueError("Provide --latent (or pre-upscaled --canvas)")
+        required_weights.extend((args.latent, paths["upscaler"]))
+    if getattr(args, "hero_mask", None) is not None:
+        required_weights.append(args.hero_mask)
+
+    missing = [p for p in dict.fromkeys(required_weights) if not p.is_file()]
+    if missing:
+        raise FileNotFoundError("Missing Tessera input or weight:\n" + "\n".join(map(str, missing)))
+
+    preview = video_stream(probe(args.input, ffprobe))
+    count = int(preview["nb_frames"])
+    draft_w, draft_h = int(preview["width"]), int(preview["height"])
+    if not 5 <= count <= MAX_FRAMES or preview.get("r_frame_rate") != f"{FPS}/1":
+        raise ValueError("The draft preview must be a 24 fps MP4 (5..360 frames)")
+    if min(draft_w, draft_h) < UNIT or draft_w % UNIT or draft_h % UNIT:
+        raise ValueError("The draft preview dimensions must be positive multiples of 32")
+
+    total_frames = padded_frames(count)
+    time_grid = px_to_lat_count(total_frames)
+    default_size = (2560, 1440) if draft_w >= draft_h else (1440, 2560)
+    target_w, target_h = args.size or default_size
+    if target_w < draft_w or target_h < draft_h:
+        raise ValueError(f"Output dimensions {target_w}x{target_h} cannot be smaller than draft {draft_w}x{draft_h}")
+
+    plate: np.ndarray | None = None
+    draft_latent: np.ndarray | None = None
+    if getattr(args, "canvas", None) is not None:
+        plate = load_latent_video(args.canvas)
+        exp_plate = (24, time_grid, target_h // CELL, target_w // CELL)
+        if tuple(plate.shape) != exp_plate:
+            raise RuntimeError(f"Expected --canvas shape {exp_plate}, got {tuple(plate.shape)}")
+    else:
+        assert args.latent is not None
+        draft_latent = load_latent_video(args.latent)
+        exp_draft = (24, time_grid, draft_h // CELL, draft_w // CELL)
+        if tuple(draft_latent.shape) != exp_draft:
+            raise RuntimeError(f"Expected --latent shape {exp_draft}, got {tuple(draft_latent.shape)}")
+
+    oracle_src = plate if plate is not None else draft_latent
+    assert oracle_src is not None
+    motions, motion_spans, global_fast = motion_oracle(oracle_src)
+    cut_walls, cut_med, cut_thr = cut_oracle(oracle_src)
+
+    warnings: list[str] = []
+    if global_fast is not None:
+        warnings.append(f"motion_oracle: uniformly fast clip (median={global_fast:.2f} cells/lat)")
+    if motion_spans:
+        warnings.append(f"motion_oracle: fast spans at latents {motion_spans}")
+    if cut_walls:
+        wpx = [lat_to_px_frame(w) for w in cut_walls]
+        warnings.append(f"cut_oracle: detected scene cut(s) at latent {cut_walls} (~px {wpx})")
+
+    hero_rect: tuple[int, int, int, int] | None = None
+    if getattr(args, "hero_rect", ""):
+        hero_rect = hero_floor(parse_hero_rect(args.hero_rect, target_w, target_h), args.hero_min, target_w, target_h)
+    elif getattr(args, "hero_mask", None) is not None:
+        mask_arr = load_mask_gray(args.hero_mask, ffprobe, ffmpeg)
+        raw_hb = hero_bbox_from_mask(
+            mask_arr, target_w, target_h, pad_px=args.hero_pad, fit=args.hero_fit, warnings=warnings,
+        )
+        if raw_hb is not None:
+            hero_rect = hero_floor(raw_hb, args.hero_min, target_w, target_h)
+        else:
+            warnings.append("hero_mask produced no foreground pixels (>0.5); hero tile skipped")
+
+    plan = resolve_and_build_plan(
+        target_w=target_w,
+        target_h=target_h,
+        draft_w=draft_w,
+        draft_h=draft_h,
+        spatial_tile=args.spatial_tile,
+        tile_w_px=args.tile_width,
+        tile_h_px=args.tile_height,
+        context_border_px=args.context_border,
+        seam_overlap_px=args.seam_overlap,
+        order=args.order,
+        placement=args.placement,
+        anchor_x_px=args.anchor_x,
+        anchor_y_px=args.anchor_y,
+        hero_rect_px=hero_rect,
+    )
+    warnings.extend(plan.get("warnings", []))
+
+    temporal_chunks = [{"start_lat": 0, "end_lat": time_grid, "px_frames": total_frames, "overlap_prev": 0, "phase_ok": True}]
+    if args.temporal_mode == "chunked":
+        temporal_chunks = plan_temporal_chunks(time_grid, chunk_frames=args.window_frames, motions=motions, warnings=warnings)
+        if len(temporal_chunks) > 1:
+            warnings.append("temporal_mode=chunked resets H3 head timing at interior chunk boundaries (no temporal mask with --canvas)")
+        planned_temporal_chunks = temporal_chunks
+    else:
+        planned_temporal_chunks = plan_temporal_chunks(time_grid, chunk_frames=args.window_frames, motions=motions, warnings=None)
+
+    ref_args_images, ref_meta = _resolve_reference_args(args, ffprobe, (target_w, target_h))
+    active_tiles, skipped_flat = _select_active_tiles(plan, plate, args.flat_skip)
+    plan_only = bool(getattr(args, "plan_only", False))
+    dry_run = bool(getattr(args, "dry_run", False))
+    plan_summary = {
+        "recipe": cfg["recipe"],
+        "binary": str(tla),
+        "draft_size": f"{draft_w}x{draft_h}",
+        "target_size": f"{target_w}x{target_h}",
+        "frames": count,
+        "padded_frames": total_frames,
+        "time_grid": time_grid,
+        "spatial_tile": args.spatial_tile,
+        "grid": f"{plan['cols']}x{plan['rows']}",
+        "tile_size_px": f"{plan['tile_w_px']}x{plan['tile_h_px']}",
+        "tile_count": len(plan["tiles"]),
+        "active_tiles": len(active_tiles),
+        "swallowed_tiles": plan.get("swallowed_tiles", []),
+        "skipped_flat_tiles": skipped_flat,
+        "hero_rect_px": hero_rect,
+        "seam_stats": plan.get("seam_stats", {}),
+        "video_ref_crop": cfg["video_ref_crop"],
+        "temporal_mode": args.temporal_mode,
+        "temporal_chunks": temporal_chunks,
+        "planned_temporal_chunks": planned_temporal_chunks,
+        "decode_mode": args.decode_mode,
+        "refs": ref_meta,
+        "oracles": {
+            "oracle_source": "upscaled_canvas" if plate is not None else "draft_latent",
+            "motion_median": round(float(np.median(motions)), 4) if motions else 0.0,
+            "motion_spans": motion_spans,
+            "cut_median": round(cut_med, 4),
+            "cut_threshold": round(cut_thr, 4),
+            "cut_walls": cut_walls,
+        },
+        "warnings": warnings,
+        "tiles": plan["tiles"],
+    }
+
+    if plan_only and not dry_run:
+        if getattr(args, "save_plan", None):
+            args.save_plan.parent.mkdir(parents=True, exist_ok=True)
+            args.save_plan.write_text(json.dumps(plan_summary, indent=2), encoding="utf-8")
+        print(json.dumps(plan_summary, indent=2))
+        return plan_summary
+
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    planned_cmds: list[list[str]] = []
+    started = time.perf_counter()
+
+    with tempfile.TemporaryDirectory(prefix="tessera-h3-", dir=args.output.parent) as tmp_dir:
+        work = Path(tmp_dir)
+        env = _build_env(work)
+
+        if not dry_run and plate is None:
+            assert draft_latent is not None
+            LOG.info("Upscaling draft latent to %dx%d", target_w, target_h)
+            plate = _upscale_latent(draft_latent, target_w, target_h, paths["upscaler"], args.device)
+            del draft_latent
+            active_tiles, skipped_flat = _select_active_tiles(plan, plate, args.flat_skip)
+            plan_summary["active_tiles"] = len(active_tiles)
+            plan_summary["skipped_flat_tiles"] = skipped_flat
+
+        use_video_guide = cfg["video_ref_crop"] != "off"
+        prompt_text = (
+            ic_prompt(prompt_raw)
+            if (use_video_guide and "<Video 1>" not in prompt_raw and not getattr(args, "no_enhance_prompt", False))
+            else prompt_raw
+        )
+        prompt_file = work / "prompt.txt"
+        prompt_file.write_bytes(prompt_text.encode("utf-8"))
+        silence_wav = work / "silence.wav"
+        if not dry_run:
+            write_silence(silence_wav, total_frames)
+
+        # Shared global noise covers the full upscaled canvas cleanly.
+        global_noise = (
+            None if (dry_run or args.seed_mode != "global" or len(active_tiles) <= 1)
+            else tela_noise((24, time_grid, int(plan["lh"]), int(plan["lw"])), args.seed)
+        )
+
+        # Optional whole-frame video guide (or pre-extracted per-chunk whole guides)
+        whole_guides: dict[int, Path] = {}
+        if cfg["video_ref_crop"] == "global":
+            for ci, ch in enumerate(temporal_chunks):
+                gpath = work / f"guide_global_c{ci}.mp4"
+                gcmd = build_crop_guide_cmd(
+                    ffmpeg, args.input, gpath, total_frames,
+                    crop=None, trim_start=lat_to_px_frame(ch["start_lat"]), count_frames=ch["px_frames"],
+                )
+                planned_cmds.append(gcmd)
+                if not dry_run:
+                    command(*gcmd, env=env)
+                whole_guides[ci] = gpath
+
+        work_latent = None if (dry_run or plate is None) else plate.copy()
+        crop_cache: dict[tuple[int, int, int, int, int], Path] = {}
+
+        for ci, ch in enumerate(temporal_chunks):
+            s_l, e_l = int(ch["start_lat"]), int(ch["end_lat"])
+            ch_frames = int(ch["px_frames"])
+            ch_silence = silence_wav
+            if len(temporal_chunks) > 1:
+                ch_silence = work / f"silence_c{ci}.wav"
+                if not dry_run:
+                    write_silence(ch_silence, ch_frames)
+
+            chunk_entries: list[tuple[dict[str, Any], np.ndarray]] = []
+            for t_idx, tile in enumerate(active_tiles, 1):
+                x0, y0 = int(tile["x"]), int(tile["y"])
+                w_l, h_l = int(tile["w"]), int(tile["h"])
+                tile_seed = args.seed if args.seed_mode == "global" else (args.seed + t_idx - 1)
+
+                ref_args = list(ref_args_images)
+                if cfg["video_ref_crop"] == "per_tile":
+                    sx0, sy0, sw, sh, exact = compute_draft_crop(tile, target_w, target_h, draft_w, draft_h)
+                    if not exact:
+                        LOG.debug("Tile idx=%s draft crop %dx%d+%d+%d was even-rounded", tile["index"], sw, sh, sx0, sy0)
+                    ckey = (ci, sx0, sy0, sw, sh)
+                    gpath = crop_cache.get(ckey)
+                    if gpath is None:
+                        gpath = work / f"guide_c{ci}_{sx0}_{sy0}_{sw}x{sh}.mp4"
+                        gcmd = build_crop_guide_cmd(
+                            ffmpeg, args.input, gpath, total_frames,
+                            crop=(sx0, sy0, sw, sh),
+                            trim_start=lat_to_px_frame(s_l),
+                            count_frames=ch_frames,
+                        )
+                        planned_cmds.append(gcmd)
+                        if not dry_run:
+                            command(*gcmd, env=env)
+                        crop_cache[ckey] = gpath
+                    ref_args.extend(["--ref", str(gpath)])
+                elif cfg["video_ref_crop"] == "global":
+                    ref_args.extend(["--ref", str(whole_guides[ci])])
+
+                if dry_run:
+                    plate_sub = np.zeros((24, e_l - s_l, h_l, w_l), dtype=np.float32)
+                    gnoise_sub = None
+                else:
+                    assert work_latent is not None
+                    plate_sub = work_latent[:, s_l:e_l, y0:y0 + h_l, x0:x0 + w_l]
+                    gnoise_sub = (
+                        None if global_noise is None
+                        else global_noise[:, s_l:e_l, y0:y0 + h_l, x0:x0 + w_l]
+                    )
+
+                out_tile = _run_tile_pass(
+                    tile=tile,
+                    tile_pos=t_idx,
+                    tile_total=len(active_tiles),
+                    tla=tla,
+                    models=args.models,
+                    paths=paths,
+                    cfg=cfg,
+                    device=args.device,
+                    plate_sub=plate_sub,
+                    global_noise_sub=gnoise_sub,
+                    seed=tile_seed,
+                    frames=ch_frames,
+                    window_frames=args.window_frames,
+                    window_overlap=args.window_overlap,
+                    window_blend=args.window_blend,
+                    audio_path=ch_silence,
+                    ref_args=ref_args,
+                    prompt_file=prompt_file,
+                    work=work,
+                    tag=f"c{ci}_i{t_idx}",
+                    env=env,
+                    dry_run=dry_run,
+                    planned_cmds=planned_cmds,
+                    warnings=warnings,
+                )
+                if out_tile is not None:
+                    if args.dc_match == "frame":
+                        out_tile = match_dc_frame(out_tile, plate_sub, tile_active_mask(tile))
+                    owned = out_tile[:, :, tile["my0"]:tile["my1"], tile["mx0"]:tile["mx1"]]
+                    chunk_entries.append((tile, owned))
+
+            if not dry_run and work_latent is not None and chunk_entries:
+                ch_plate = work_latent[:, s_l:e_l]
+                ch_refined = accumulate_tiles(ch_plate, chunk_entries, int(plan["seam_e"]))
+                ov = int(ch["overlap_prev"])
+                if ov > 0 and ci > 0:
+                    alpha = np.linspace(0.0, 1.0, ov + 2, dtype=np.float32)[1:-1].reshape(1, ov, 1, 1)
+                    ch_refined[:, :ov] = ch_plate[:, :ov] * (1.0 - alpha) + ch_refined[:, :ov] * alpha
+                work_latent[:, s_l:e_l] = ch_refined
+
+        plan_summary["planned_commands"] = [[str(x) for x in c] for c in planned_cmds]
+        if dry_run:
+            if getattr(args, "save_plan", None):
+                args.save_plan.parent.mkdir(parents=True, exist_ok=True)
+                args.save_plan.write_text(json.dumps(plan_summary, indent=2), encoding="utf-8")
+            print(json.dumps(plan_summary, indent=2))
+            return plan_summary
+
+        assert work_latent is not None and plate is not None
+        del global_noise
+        if args.frame_match == "dc_transient":
+            work_latent = match_frame_dc_transient(work_latent, plate)
+
+        if getattr(args, "save_latent", None):
+            args.save_latent.parent.mkdir(parents=True, exist_ok=True)
+            save_latent_video(args.save_latent, work_latent)
+
+        decoded = _decode_merged_latent(
+            decode_mode=args.decode_mode,
+            merged=work_latent,
+            tla=tla,
+            ffmpeg=ffmpeg,
+            args=args,
+            paths=paths,
+            work=work,
+            silence_wav=silence_wav,
+            prompt_file=prompt_file,
+            target_w=target_w,
+            target_h=target_h,
+            total_frames=total_frames,
+            env=env,
+        )
+        ready = work / "ready.mp4"
+        export_video(ffmpeg, ffprobe, decoded, args.input, ready, count, target_w, target_h)
+        publish_video(ready, args.output)
+
+    plan_summary["elapsed_s"] = round(time.perf_counter() - started, 3)
+    plan_summary["output"] = str(args.output)
+    if getattr(args, "save_plan", None):
+        args.save_plan.parent.mkdir(parents=True, exist_ok=True)
+        args.save_plan.write_text(json.dumps(plan_summary, indent=2), encoding="utf-8")
+    LOG.info("Published Tessera refine to %s in %.1fs", args.output, plan_summary["elapsed_s"])
+    return plan_summary
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    """Create the CLI argument parser for native Tessera tiled refinement."""
+    parser = argparse.ArgumentParser(description="Native Tessera 2D tiled refinement using Tela 0.5.20 CLI.")
+    parser.add_argument("--models", type=Path, default=Path(r"M:\Models"), help="Base H3 models directory.")
+    parser.add_argument("--bin", type=Path, default=ROOT / "bin", help="Directory with tela.exe, ffmpeg.exe, ffprobe.exe.")
+    parser.add_argument("--input", type=Path, required=True, help="Original draft MP4.")
+    parser.add_argument("--latent", type=Path, default=None, help="Original native draft.safetensors.")
+    parser.add_argument("--canvas", type=Path, default=None, help="Pre-upscaled latent canvas .safetensors (skips upscaler).")
+    parser.add_argument("--prompt-file", type=Path, required=True, help="UTF-8 prompt text file.")
+    parser.add_argument("--output", type=Path, required=True, help="Target .mp4 file path (must not exist).")
+    parser.add_argument("--size", type=parse_size, default=None, help="Target WxH (multiple of 32).")
+    parser.add_argument("--device", type=int, default=0, help="CUDA device ordinal.")
+    parser.add_argument("--seed", type=int, default=REFINE_SEED, help="Base sampling seed.")
+
+    parser.add_argument("--recipe", choices=tuple(RECIPES), default="tessera_lms")
+    parser.add_argument("--model", choices=("ref2va", "fl2va"), default=None)
+    parser.add_argument("--sampler", choices=sorted(VALID_SAMPLERS), default=None)
+    parser.add_argument("--knots", default=None, help="Comma-separated decreasing sigma schedule.")
+    parser.add_argument("--shift", default=None, help="Flow shift ratio, e.g. 6/6 or 12/12.")
+    parser.add_argument("--lora", action="append", default=[], help="Repeatable path[:strength[:fold|branch|ref]].")
+    parser.add_argument("--spark", choices=("auto", "on", "off"), default="auto")
+
+    parser.add_argument("--spatial-tile", choices=("high_vram", "low_vram", "custom", "off"), default="high_vram")
+    parser.add_argument("--tile-width", type=int, default=1024)
+    parser.add_argument("--tile-height", type=int, default=672)
+    parser.add_argument("--context-border", type=int, default=96)
+    parser.add_argument("--seam-overlap", type=int, default=64)
+    parser.add_argument("--order", choices=("serpentine", "raster", "anchor_out"), default="serpentine")
+    parser.add_argument("--placement", choices=("even", "flush"), default="even")
+    parser.add_argument("--anchor-x", type=int, default=-1)
+    parser.add_argument("--anchor-y", type=int, default=-1)
+
+    parser.add_argument("--video-ref-crop", choices=("auto", "per_tile", "global", "off"), default="auto")
+    parser.add_argument("--hero-rect", default="", help="Manual hero rectangle 'x0,y0,x1,y1'.")
+    parser.add_argument("--hero-mask", type=Path, default=None, help="Optional PNG or video hero mask.")
+    parser.add_argument("--hero-fit", choices=("median", "union"), default="median")
+    parser.add_argument("--hero-pad", type=int, default=64)
+    parser.add_argument("--hero-min", type=int, default=896)
+    parser.add_argument("--hero-knots", default="")
+    parser.add_argument("--hero-lora", action="append", default=[])
+    parser.add_argument("--hero-sampler", default="")
+
+    parser.add_argument("--dc-match", choices=("frame", "off"), default="frame")
+    parser.add_argument("--frame-match", choices=("dc_transient", "off"), default="dc_transient")
+    parser.add_argument("--seed-mode", choices=("global", "per_tile"), default="global")
+    parser.add_argument("--temporal-mode", choices=("native", "chunked"), default="native")
+    parser.add_argument("--window-frames", type=int, default=WINDOW_FRAMES)
+    parser.add_argument("--window-overlap", type=int, default=22)
+    parser.add_argument("--window-blend", default="auto")
+    parser.add_argument("--decode-mode", choices=("single", "tiled"), default="single")
+    parser.add_argument("--flat-skip", type=float, default=0.0)
+    parser.add_argument("--no-enhance-prompt", action="store_true")
+
+    parser.add_argument("--save-latent", type=Path, default=None)
+    parser.add_argument("--save-plan", type=Path, default=None)
+    parser.add_argument("--plan-only", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+
+    parser.add_argument("--ref", action="append", default=[], help="Ordered image reference path[:size].")
+    add_ref_size_options(parser)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entry point."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+    resolve_ref_size_options(parser, args)
+    refine(args)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

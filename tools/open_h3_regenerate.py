@@ -21,9 +21,10 @@ from safetensors.torch import load_file, save_file
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from h3_latent_upscale import upscale
 from h3_regenerate_workflow import (
-    FPS, IMAGE_SUFFIXES, MAX_FRAMES, REFINE_SEED, REFINE_SPARK, REFINE_VAE_ENCODE, ROOT, resolve_refine_options,
-    spark_mode, IC_GRID, IC_STEPS, add_refine_step_options, ic_prompt, publish_video, recipe_paths, refine_sigmas,
-    tail_inputs,
+    DEFAULT_REF_IMAGE_SIZE, FPS, IMAGE_SUFFIXES, MAX_FRAMES, REFINE_SEED, REFINE_SPARK, REFINE_VAE_ENCODE, ROOT,
+    add_ref_size_options, ic_uses_sharp, normalize_ref_size, resolve_ref_megapixels, resolve_ref_size_options,
+    resolve_refine_options, spark_mode, IC_GRID, IC_STEPS, add_refine_step_options, ic_prompt,
+    publish_video, recipe_paths, refine_sigmas, tail_inputs,
 )
 
 
@@ -243,7 +244,8 @@ def refine(args: argparse.Namespace) -> None:
         if not ic:
             make_curve_adapter(paths, curves, sigmas)
 
-        LOG.info("Refining with Regenerate 2K and Sharp (Euler sigmas %s)", sigmas)
+        LOG.info("Refining with Regenerate 2K%s (Euler sigmas %s)",
+                 " and Sharp" if (not ic or ic_uses_sharp(ic)) else "", sigmas)
         if args.ref:
             LOG.info("Conditioning the refine on %d original image references", len(args.ref))
         pins = [(0 if end == "first" else count - 1, path) for end, path in anchors]
@@ -265,13 +267,28 @@ def refine(args: argparse.Namespace) -> None:
             save_file({"video": native}, str(canvas))
             del native
             if ic:
-                adapters = [(paths["ic_time"], "fold"), (paths["hyperflow"], "branch"),
-                            (paths["sharp"], "branch"), (paths["ic"], "branch")]
+                adapters = [(paths["ic_time"], "fold"), (paths["hyperflow"], "branch")]
+                if ic_uses_sharp(ic):
+                    adapters.append((paths["sharp"], "branch"))
+                adapters.append((paths["ic"], "branch"))
             else:
                 write_silence(audio, total_frames)
                 adapters = [(paths["lora"], "branch"), (curves, "branch")]
             knots = ",".join(map(str, sigmas))
-            reference_args = [arg for path in args.ref for arg in ("--ref", f"{path}:1.5mp")]
+            ref_default = normalize_ref_size(getattr(args, "ref_image_size", DEFAULT_REF_IMAGE_SIZE))
+            raw_ref_sizes = list(getattr(args, "ref_size", None) or [])
+            if raw_ref_sizes and len(raw_ref_sizes) != len(args.ref):
+                raise ValueError("--ref-size must match the number of --ref arguments")
+            ref_sizes = raw_ref_sizes or [ref_default] * len(args.ref)
+            reference_args = []
+            for idx, (path, raw_mode) in enumerate(zip(args.ref, ref_sizes), 1):
+                st = video_stream(probe(path, ffprobe))
+                rw, rh = int(st["width"]), int(st["height"])
+                mode, mp = resolve_ref_megapixels(
+                    raw_mode, rw, rh, total_refs=len(args.ref), target_size=(target_w, target_h), default=ref_default,
+                )
+                LOG.info("Refine ref %d/%d: %s (%dx%d, mode=%s -> %.6fmp)", idx, len(args.ref), path.name, rw, rh, mode, mp)
+                reference_args.extend(("--ref", f"{path}:{mp:.9f}mp" if mp > 0 else str(path)))
             if pins:
                 reference_args.extend(arg for _, path in pins for arg in ("--ref", f"{path}:1mp"))
                 pin_list = ",".join(["none"] * len(args.ref) + [str(index) for index, _ in pins])
@@ -375,12 +392,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--tail-first", type=Path, help="Optional image to guide the first refined frame")
     parser.add_argument("--tail-last", type=Path, help="Optional image to guide the last published frame")
     parser.add_argument("--size", type=parse_size, help="Override the default 2K output grid (WIDTHxHEIGHT)")
-    parser.add_argument("--ref", action="append", type=lambda value: Path(value).resolve(), default=[],
+    parser.add_argument("--ref", action="append", type=str, default=[],
                         help="Image reference, repeat in the prompt's <Picture N> order")
+    add_ref_size_options(parser)
     parser.add_argument("--window-frames", type=int, default=0,
                         help="Refine in overlapping windows of this many frames, 0 uses the complete draft")
     args = parser.parse_args()
     resolve_refine_options(parser, args)
+    resolve_ref_size_options(parser, args)
     if any(path.suffix.lower() not in IMAGE_SUFFIXES for _, path in tail_inputs(args.tail_first, args.tail_last)):
         parser.error("Tail requires image files")
     if args.window_frames and not 39 <= args.window_frames <= MAX_FRAMES:

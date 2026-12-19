@@ -244,8 +244,32 @@ export function renderWidgetControl(
 
   const lbl = document.createElement("label");
   lbl.className = "tf-widget-lbl";
-  lbl.textContent = widget.label || widget.name;
-  if (widget.help && !compact) lbl.title = widget.help;
+  const lblTxt = document.createElement("span");
+  lblTxt.textContent = widget.label || widget.name;
+  lbl.appendChild(lblTxt);
+
+  let helpBox = null;
+  if (widget.help) {
+    lbl.title = widget.help;
+    const helpBtn = document.createElement("button");
+    helpBtn.type = "button";
+    helpBtn.className = "tf-mini-btn tf-ref-help-btn";
+    helpBtn.textContent = "?";
+    helpBtn.title = "Показать / скрыть пояснение";
+    helpBtn.setAttribute("aria-expanded", "false");
+
+    helpBox = document.createElement("div");
+    helpBox.className = "tf-ref-help-box tf-widget-help-box";
+    helpBox.textContent = widget.help;
+
+    helpBtn.onclick = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const open = helpBox.classList.toggle("open");
+      helpBtn.setAttribute("aria-expanded", String(open));
+    };
+    lbl.appendChild(helpBtn);
+  }
 
   if (widget.kind === "bool") {
     const wrap = document.createElement("div");
@@ -257,10 +281,12 @@ export function renderWidgetControl(
     chk.onchange = () => onChange(chk.checked);
     wrap.append(lbl, chk);
     row.appendChild(wrap);
+    if (helpBox) row.appendChild(helpBox);
     return row;
   }
 
   row.appendChild(lbl);
+  if (helpBox) row.appendChild(helpBox);
 
   if (widget.kind === "readonly_info") {
     const div = document.createElement("div");

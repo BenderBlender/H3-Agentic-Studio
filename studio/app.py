@@ -4968,6 +4968,12 @@ def _compile_regenerate_plan(
     refs = [p.strip() for p in (req.ref_items if req.video_submode == "multiref" else [req.ref_image]) if p.strip()]
     require(len(refs) <= 9 and all(Path(ref).suffix.lower() in regenerate.IMAGE_SUFFIXES for ref in refs),
             "regenerate_refs", "Open H3 Regenerate accepts up to nine ordered image references.")
+    raw_ref_size = req.ref_image_size if "ref_image_size" in req.model_fields_set else regenerate.DEFAULT_REF_IMAGE_SIZE
+    try:
+        norm_ref_size = regenerate.normalize_ref_size(raw_ref_size, default=regenerate.DEFAULT_REF_IMAGE_SIZE)
+    except ValueError as exc:
+        require(False, "regenerate_ref_size", str(exc))
+        norm_ref_size = regenerate.DEFAULT_REF_IMAGE_SIZE
     require(not (req.extra_args.strip() or req.refmods or req.first_frame or req.last_frame or req.canvas_path or req.mask_path),
             "regenerate_options", "Clear extra arguments, keyframes, masks, and refmods for the fixed Open H3 recipe.")
     tail = [(end, value.strip()) for end, value in (("first", req.regenerate_tail_first),
@@ -5036,6 +5042,7 @@ def _compile_regenerate_plan(
            "--aspect", aspect, "--frames", str(frames), "--seed", str(seed), "--device", str(device),
            *(["--ic-sampler", ic] if ic else ["--refine-steps", str(refine_steps),
               "--start-sigma", str(req.regenerate_start_sigma)])]
+    cmd.extend(("--ref-image-size", norm_ref_size))
     cmd.extend(item for ref in refs for item in ("--ref", ref))
     if req.draft_x2:
         cmd.extend(("--draft-x2", str(x2_vae or "<x2_vae>")))
@@ -5054,6 +5061,7 @@ def _compile_regenerate_plan(
             "video_pipeline": req.video_pipeline, "workflow_version": regenerate.WORKFLOW_VERSION,
             "refine_steps": refine_steps,
             "ic_sampler": ic,
+            "ic_sharp": regenerate.ic_uses_sharp(ic) if ic else None,
             "start_sigma": regenerate.IC_GRID[-refine_steps-1] if ic else req.regenerate_start_sigma,
             "refine_checkpoint": Path(regenerate.MODEL_FILES["curve_base" if ic else "checkpoint"]).name,
             "draft_profile": req.draft_profile, "draft_lora_strength": strength,
@@ -5070,7 +5078,7 @@ def _compile_regenerate_plan(
             "draft_window_frames": relay_window[0] if relay_window else 0,
             "draft_window_overlap": relay_window[1] if relay_window else 0,
             "video_submode": req.video_submode, "size": draft_size, "output_size": final_size, "frames": frames,
-            "seed": seed, "cfg": 1.0, "refs": len(refs), "ref_image_size": "1.5mp",
+            "seed": seed, "cfg": 1.0, "refs": len(refs), "ref_image_size": norm_ref_size,
             "checkpoint": Path(regenerate.MODEL_FILES["checkpoint"]).name,
             "lora": Path(regenerate.TURBO_8STEP_LORA).name if turbo8 else regenerate.DRAFT_LORAS[1][0],
             "use_window": frames > regenerate.WINDOW_FRAMES,
@@ -10826,7 +10834,7 @@ def _build_mcp_bridge() -> McpBridge:
             ref_tokens=str(args.get("ref_tokens") or "full"),
             use_codecopsd=str(args.get("ref_tokens") or "").strip().lower().startswith("codec"),
             ref_vlm_drop=str(args.get("ref_vlm_drop") or "auto"),
-            ref_image_size=str(args.get("ref_image_size") or "comfy_match"),
+            **({"ref_image_size": str(args["ref_image_size"])} if args.get("ref_image_size") else {}),
             canvas_path=canvas_p,
             mask_path=mask_p,
             mask_invert=bool(args.get("mask_invert", False)),

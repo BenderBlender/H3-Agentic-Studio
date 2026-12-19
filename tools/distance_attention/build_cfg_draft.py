@@ -66,7 +66,7 @@ def build():
     wf=edit(wf,'str(ROOT / "tools" / "h3_generate_latent.py")','str(Path(__file__).with_name("h3_generate_latent.py"))')
     wf=edit(wf,'    env.pop("TELA_TEST_DYNAMIC_CFG", None)\n    env.pop("TELA_TEST_BASE_CFG", None)', '')
     wf=edit(wf,'DEFAULT_DRAFT_PROFILE = DYNAMIC_PROFILE', 'DEFAULT_DRAFT_PROFILE = "turbo_v4"')
-    wf=edit(wf,'DEFAULT_DRAFT_SIGMA_REFINER = False', 'DEFAULT_DRAFT_SIGMA_REFINER = True')
+    wf=wf.replace('DEFAULT_DRAFT_SIGMA_REFINER = False', 'DEFAULT_DRAFT_SIGMA_REFINER = True')
     wf=edit(wf,'    if library != "h3.dll":', '    if library == DISTANCE_DLL:')
     # Archived CFG comparisons must use the attention mode of their control.
     wf=edit(wf,'    spark: bool = DRAFT_SPARK','    spark: bool = os.getenv("DISTANCE_DENSE") == "0"')

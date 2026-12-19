@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -71,12 +72,13 @@ class OpenH3RegenerateTests(unittest.TestCase):
                         self.assertEqual(plan["effective"]["draft_vae_encode"], "fp16")
                         self.assertEqual(plan["effective"]["refine_vae_encode"], "fp16")
                         self.assertIs(plan["effective"]["refine_spark"], True)
-                        self.assertFalse(plan["effective"]["draft_sigma_refiner"])
+                        self.assertTrue(plan["effective"]["draft_sigma_refiner"])
                         self.assertTrue(plan["effective"]["draft_dynamic_cfg"])
                         self.assertFalse(plan["effective"]["draft_distance_attention"])
                         self.assertIn("--no-draft-distance-attention", cmd)
                         self.assertNotIn("--draft-distance-attention", cmd)
-                        self.assertIn("--no-draft-sigma-refiner", cmd)
+                        self.assertIn("--draft-sigma-refiner", cmd)
+                        self.assertNotIn("--no-draft-sigma-refiner", cmd)
                         self.assertNotIn("--prompt-by-window", cmd)
                         self.assertNotIn("--spatial-tiles", cmd)
                         self.assertNotIn("--tail-last", cmd)
@@ -108,7 +110,7 @@ class OpenH3RegenerateTests(unittest.TestCase):
                 req = submit.call_args.args[1]
                 self.assertIs(req.draft_distance_attention, choice is True)
                 self.assertIs(req.draft_x2, choice is True)
-                self.assertFalse(req.draft_sigma_refiner)
+                self.assertTrue(req.draft_sigma_refiner)
                 self.assertEqual(req.draft_profile, "turbo_8step_dynamic_cfg")
 
     def test_ic_and_sigma_profiles_are_separate(self):
@@ -139,12 +141,13 @@ class OpenH3RegenerateTests(unittest.TestCase):
                 self.assertNotIn("--draft-x2", default["cmd"])
                 self.assertNotIn("--x2-detail-ref", default["cmd"])
                 self.assertNotIn(str(x2), default["cmd"])
-                self.assertEqual(default["effective"]["ic_sampler"], "hf8")
-                self.assertEqual(default["effective"]["refine_steps"], 8)
-                self.assertEqual(default["effective"]["start_sigma"], 1.0)
-                self.assertFalse(default["effective"]["draft_sigma_refiner"])
+                self.assertEqual(default["effective"]["ic_sampler"], "up4_nosharp")
+                self.assertIs(default["effective"]["ic_sharp"], False)
+                self.assertEqual(default["effective"]["refine_steps"], 4)
+                self.assertEqual(default["effective"]["start_sigma"], workflow.IC_GRID[-5])
+                self.assertTrue(default["effective"]["draft_sigma_refiner"])
                 self.assertEqual(default["effective"]["draft_cfg_schedule"], "0.9 1.1 3.0 0.0")
-                self.assertEqual(default["effective"]["draft_steps"], 8)
+                self.assertEqual(default["effective"]["draft_steps"], 9)
                 self.assertEqual(default["effective"]["draft_profile"], "turbo_8step_dynamic_cfg")
                 self.assertEqual(default["effective"]["draft_lora_strength"], 0.8)
                 turbo8 = models / workflow.TURBO_8STEP_LORA
@@ -152,11 +155,11 @@ class OpenH3RegenerateTests(unittest.TestCase):
                 turbo8.touch()
                 other = plan(workflow.DEFAULT_VIDEO_PIPELINE, draft_profile="turbo_8step")
                 self.assertTrue(other["ok"], other["conflicts"])
-                self.assertEqual(other["effective"]["draft_steps"], 8)
+                self.assertEqual(other["effective"]["draft_steps"], 9)
                 self.assertIsNone(other["effective"]["draft_cfg_schedule"])
                 self.assertFalse(other["effective"]["draft_dynamic_cfg"])
                 self.assertEqual(other["effective"]["draft_lora_strength"], 0.8)
-                self.assertEqual(other["effective"]["ic_sampler"], "hf8")
+                self.assertEqual(other["effective"]["ic_sampler"], "up4_nosharp")
                 for profile in workflow.STUDIO_DRAFT_STRENGTH:
                     with self.subTest(profile=profile):
                         unmasked = plan(workflow.DEFAULT_VIDEO_PIPELINE, draft_profile=profile, spark_mode="on")
@@ -185,6 +188,10 @@ class OpenH3RegenerateTests(unittest.TestCase):
                 self.assertEqual(cmd[cmd.index("--draft-lora-strength") + 1], "0.8")
                 self.assertEqual(workflow.recipe_paths(models, "up3_full")["ic_worker"], full)
                 self.assertNotIn("upscaler", workflow.recipe_paths(models, "hf8"))
+                self.assertNotIn("sharp", workflow.recipe_paths(models, "up4_nosharp"))
+                self.assertIn("upscaler", workflow.recipe_paths(models, "up4_nosharp"))
+                self.assertIn("sharp", workflow.recipe_paths(models, "up4"))
+                self.assertIn("sharp", workflow.recipe_paths(models, "hf8"))
                 for name, mode in workflow.IC_PIPELINES.items():
                     p = plan(name)
                     self.assertTrue(p["ok"], p["conflicts"])
@@ -194,6 +201,7 @@ class OpenH3RegenerateTests(unittest.TestCase):
                     self.assertNotIn("--start-sigma", cmd)
                     self.assertEqual(p["effective"]["refine_steps"], workflow.IC_STEPS[mode])
                     self.assertEqual(p["effective"]["start_sigma"], workflow.IC_GRID[-workflow.IC_STEPS[mode]-1])
+                    self.assertEqual(p["effective"]["ic_sharp"], mode != "up4_nosharp")
                     self.assertFalse(plan(name, regenerate_spatial_tiles=True)["ok"])
                     self.assertFalse(plan(name, regenerate_start_sigma=0.48)["ok"])
                 for start in (0.32, 0.48, 0.8, 0.909375):
@@ -360,11 +368,13 @@ class OpenH3RegenerateTests(unittest.TestCase):
                 else:
                     with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                         parse(*flags, "--draft-distance-attention")
-        self.assertEqual((req.ic_sampler, req.refine_steps, req.start_sigma), ("hf8", 8, 1.0))
+        self.assertEqual((req.ic_sampler, req.refine_steps, req.start_sigma), ("up4_nosharp", 4, workflow.IC_GRID[-5]))
         self.assertEqual((req.draft_profile, req.draft_lora_strength), ("turbo_8step_dynamic_cfg", 0.8))
         self.assertEqual(workflow.DRAFT_PROFILES[:3], ("turbo_8step_dynamic_cfg", "turbo_8step", "turbo_v4"))
-        self.assertFalse(req.draft_sigma_refiner)
+        self.assertTrue(req.draft_sigma_refiner)
         self.assertTrue(parse("--draft-sigma-refiner").draft_sigma_refiner)
+        self.assertFalse(parse("--no-draft-sigma-refiner").draft_sigma_refiner)
+        self.assertFalse(parse("--draft-profile", "pdd_8step").draft_sigma_refiner)
         for flags in (["--prompt-by-window"], ["--draft-window-frames", "96"]):
             self.assertEqual(parse(*flags).draft_profile, "turbo_8step")
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
@@ -616,6 +626,8 @@ class OpenH3RegenerateTests(unittest.TestCase):
                     patch.object(refine_mod.torch.cuda, "empty_cache"), \
                     patch.object(refine_mod.subprocess, "run", side_effect=fake_subproc_run):
                 cases = [
+                    ("default_up4_nosharp", ["--ref", str(ref_img)], True),
+                    ("up4_sharp", ["--ic-sampler", "up4", "--ref", str(ref_img)], True),
                     ("hf8_refs", ["--ic-sampler", "hf8", "--ref", str(ref_img)], True),
                     ("hf8_noref", ["--ic-sampler", "hf8"], False),
                     ("std_refs", ["--refine-steps", "5", "--ref", str(ref_img)], True),
@@ -635,6 +647,16 @@ class OpenH3RegenerateTests(unittest.TestCase):
                         self.assertIn(("--quant", "vae-video-enc=fp16"), pairs, label)
                     else:
                         self.assertFalse(any(val.startswith("vae-video-enc=") for _, val in pairs), label)
+                    loras = [cmd[i + 1] for i in range(len(cmd) - 1) if cmd[i] == "--lora"]
+                    if label == "default_up4_nosharp":
+                        self.assertEqual(loras, [
+                            f"{ic_assets['ic_time']}:1:fold",
+                            f"{ic_assets['hyperflow']}:1:branch",
+                            f"{ic_assets['ic']}:1:branch",
+                        ])
+                        self.assertEqual(cmd[cmd.index("--knots") + 1], ",".join(map(str, workflow.IC_GRID[-5:])))
+                    elif label in ("up4_sharp", "hf8_refs", "hf8_noref"):
+                        self.assertIn(f"{ic_assets['sharp']}:1:branch", loras, label)
 
     def test_stage2_spatial_tiles_passes_fp16_vae_encode_for_references(self):
         import ctypes
@@ -795,3 +817,391 @@ class OpenH3RegenerateTests(unittest.TestCase):
 
             self.assertEqual(len(opened_options), 1)
             self.assertIn("quant=vae-video-enc=fp16", opened_options[0])
+
+    def test_ref_size_normalization_parsing_and_megapixel_resolution(self):
+        self.assertEqual(workflow.DEFAULT_REF_IMAGE_SIZE, "comfy_max")
+        self.assertEqual(workflow.normalize_ref_size(None), "comfy_max")
+        self.assertEqual(workflow.normalize_ref_size("max"), "comfy_max")
+        self.assertEqual(workflow.normalize_ref_size("match"), "comfy_match")
+        self.assertEqual(workflow.normalize_ref_size("2.0mp"), "hd_2mp")
+        self.assertEqual(workflow.normalize_ref_size("1.5mp"), "h3_1_5mp")
+        self.assertEqual(workflow.normalize_ref_size("eco"), "tela_eco")
+        self.assertEqual(workflow.normalize_ref_size("0.25mp"), "previz_0_25mp")
+        self.assertEqual(workflow.normalize_ref_size("3.25mp"), "3.25mp")
+        with self.assertRaises(ValueError):
+            workflow.normalize_ref_size("bogus")
+        with self.assertRaises(ValueError):
+            workflow.normalize_ref_size("0mp")
+
+        p1, s1 = workflow.parse_ref_spec(r"C:\dir\pic.png")
+        self.assertEqual((p1, s1), (Path(r"C:\dir\pic.png").resolve(), None))
+        p2, s2 = workflow.parse_ref_spec(r"C:\dir\pic.png:max")
+        self.assertEqual((p2, s2), (Path(r"C:\dir\pic.png").resolve(), "comfy_max"))
+        p3, s3 = workflow.parse_ref_spec(r"C:\dir\pic.png:1.5mp")
+        self.assertEqual((p3, s3), (Path(r"C:\dir\pic.png").resolve(), "h3_1_5mp"))
+        p4, s4 = workflow.parse_ref_spec("C:pic.png")
+        self.assertEqual((p4, s4), (Path("C:pic.png").resolve(), None))
+        with self.assertRaises(ValueError):
+            workflow.parse_ref_spec(r"C:\dir\pic.png:prompt")
+
+        self.assertAlmostEqual(
+            workflow.resolve_ref_megapixels("comfy_max", 1569, 1880)[1],
+            (1569 * 1880 + 1) / 1_048_576.0,
+        )
+        self.assertAlmostEqual(
+            workflow.resolve_ref_megapixels("comfy_max", 3072, 4096)[1],
+            (2048 * 2720 + 1) / 1_048_576.0,
+        )
+        with self.assertRaises(ValueError):
+            workflow.resolve_ref_megapixels("comfy_max", 0, 100)
+        self.assertAlmostEqual(
+            workflow.resolve_ref_megapixels("comfy_match", 1569, 1880, target_size=(2688, 1152))[1],
+            (2688 * 1152 + 1) / 1_048_576.0,
+        )
+        self.assertEqual(workflow.resolve_ref_megapixels("hd_2mp", 1569, 1880)[1], 2.0)
+        self.assertEqual(workflow.resolve_ref_megapixels("h3_1_5mp", 1569, 1880)[1], 1.5)
+        self.assertEqual(workflow.resolve_ref_megapixels("tela_eco", 1569, 1880, total_refs=2)[1], 0.92)
+        self.assertEqual(workflow.resolve_ref_megapixels("tela_eco", 1569, 1880, total_refs=3)[1], 0.5)
+        self.assertEqual(workflow.resolve_ref_megapixels("previz_0_25mp", 1569, 1880)[1], 0.25)
+        self.assertEqual(workflow.resolve_ref_megapixels("3.25mp", 1569, 1880)[1], 3.25)
+
+        base = ["workflow", "--models", "models", "--prompt-file", "test.txt", "--output", "clip.mp4", "--seed", "19"]
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            with patch("sys.argv", [*base, "--ref", "a.png", "--ref", "b.png", "--ref-size", "comfy_max"]):
+                workflow.parse_args()
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            with patch("sys.argv", [*base, "--ref", "a.png:max", "--ref-size", "comfy_max"]):
+                workflow.parse_args()
+
+    def test_stage1_and_stage2_honor_comfy_max_and_per_ref_sizes(self):
+        import ctypes
+        import numpy as np
+        import torch
+        from tools import h3_generate_latent as latent_mod
+        from tools import h3_regenerate_tiles as tiles_mod
+        from tools import open_h3_regenerate as refine_mod
+        import h3_regenerate_workflow as top_workflow
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            models, _, binaries = create_assets(root)
+            for key in workflow.IC_FILES:
+                p = root / "ic" / key
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.touch()
+            ic_assets = {key: root / "ic" / key for key in workflow.IC_FILES}
+            (binaries / "tela_0518.exe").touch()
+            prompt = root / "prompt.txt"
+            prompt.write_text("Sofia and Bender", encoding="utf-8")
+            ref_a = root / "bender.jpg"
+            ref_b = root / "sofia.png"
+            ref_a.touch()
+            ref_b.touch()
+
+            # Stage 1 H3Picture.megapixels
+            recorded_draft_mps = []
+
+            class FakeDraftDLL:
+                def h3_open_ex(self, opts_ptr, count, _cb, _ctx):
+                    return 1
+
+                def h3_render(self, _engine, inputs_ptr, out_ptr):
+                    inp = ctypes.cast(inputs_ptr, ctypes.POINTER(latent_mod.H3Inputs)).contents
+                    recorded_draft_mps.append([inp.sheets[i].megapixels for i in range(inp.sheet_count)])
+                    out = ctypes.cast(out_ptr, ctypes.POINTER(latent_mod.H3Outputs)).contents
+                    lat = np.zeros((24 * 2 * 4 * 4,), dtype=np.float32)
+                    audio = np.zeros((16 * 2,), dtype=np.float32)
+                    frames = np.zeros((5 * 64 * 64 * 3,), dtype=np.uint8)
+                    out._keep = (lat, audio, frames)
+                    out.latent = lat.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
+                    out.latent_floats = lat.size
+                    out.audio = audio.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
+                    out.audio_samples = 16
+                    out.audio_rate = 32000
+                    out.frames = frames.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8))
+                    out.frame_count = 5
+                    out.width = 64
+                    out.height = 64
+                    return 0
+
+                def h3_get_output_spec(self, _engine, spec_ptr):
+                    spec = ctypes.cast(spec_ptr, ctypes.POINTER(latent_mod.H3OutputSpec)).contents
+                    spec.latent_c, spec.latent_t, spec.latent_h, spec.latent_w = (24, 2, 4, 4)
+                    return 0
+
+                def h3_close(self, _engine):
+                    return None
+
+            bender_pic = np.zeros((1880, 1569, 3), dtype=np.uint8)
+            sofia_pic = np.zeros((2048, 736, 3), dtype=np.uint8)
+            with patch.object(latent_mod, "read_picture", side_effect=[bender_pic, sofia_pic, bender_pic, sofia_pic]), \
+                    patch.object(latent_mod, "load_and_verify_h3_dll", return_value=FakeDraftDLL()), \
+                    patch.object(latent_mod, "write_safetensors_f32"), \
+                    patch.object(latent_mod, "write_wav_f32"), \
+                    patch.object(latent_mod, "encode_preview"):
+                b1 = root / "b1"
+                b1.mkdir()
+                d_args = argparse.Namespace(
+                    bin=binaries, models=root, prompt_file=prompt, ref=[ref_a, ref_b], option=[],
+                    turbo_8_profile="turbo_8step_dynamic_cfg", distance_attention=None,
+                    width=1344, height=576, frames=5, seed=24107,
+                )
+                latent_mod.generate(d_args, b1)
+                self.assertAlmostEqual(recorded_draft_mps[-1][0], (1569 * 1880 + 1) / 1_048_576.0, places=5)
+                self.assertAlmostEqual(recorded_draft_mps[-1][1], (736 * 2048 + 1) / 1_048_576.0, places=5)
+
+                b2 = root / "b2"
+                b2.mkdir()
+                d_args.ref_image_size = "comfy_max"
+                d_args.ref_size = ["h3_1_5mp", "hd_2mp"]
+                latent_mod.generate(d_args, b2)
+                self.assertAlmostEqual(recorded_draft_mps[-1][0], 1.5, places=5)
+                self.assertAlmostEqual(recorded_draft_mps[-1][1], 2.0, places=5)
+
+            # Stage 2 untiled open_h3_regenerate.refine() emits numeric mp, never :max
+            draft_mp4 = root / "draft.mp4"
+            draft_mp4.touch()
+            latent = root / "draft.safetensors"
+            latent.touch()
+            recorded_cmds = []
+
+            class FakeSafeOpen:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+                def metadata(self):
+                    return {"recipe": json.dumps({"sigmas": workflow.IC_GRID})}
+
+            def fake_probe(path, _ffprobe):
+                p = Path(path)
+                if p == ref_a:
+                    return {"streams": [{"codec_type": "video", "width": 1569, "height": 1880}]}
+                if p == ref_b:
+                    return {"streams": [{"codec_type": "video", "width": 736, "height": 2048}]}
+                return {"streams": [{"codec_type": "video", "nb_frames": "5", "width": 64, "height": 64, "r_frame_rate": "24/1"}]}
+
+            def fake_load_file(path):
+                if Path(path) == ic_assets["silence"]:
+                    return {"audio_latents": torch.zeros(2, 32, 207)}
+                return {"video": torch.zeros(1, 24, 2, 4, 4)}
+
+            def fake_subproc_run(cmd, *, check, env, cwd=None):
+                recorded_cmds.append(cmd)
+                Path(cmd[cmd.index("-o") + 1]).touch()
+
+            def fake_export(ffmpeg, ffprobe, intermediate, source, output, count, w, h):
+                output.write_bytes(b"refined")
+
+            with patch.dict(workflow.IC_FILES, ic_assets), \
+                    patch.dict(top_workflow.IC_FILES, ic_assets), \
+                    patch.object(refine_mod, "probe", side_effect=fake_probe), \
+                    patch.object(refine_mod, "load_file", side_effect=fake_load_file), \
+                    patch.object(refine_mod, "safe_open", return_value=FakeSafeOpen()), \
+                    patch.object(refine_mod, "save_file"), \
+                    patch.object(refine_mod, "command"), \
+                    patch.object(refine_mod, "upscale", return_value=torch.zeros(24, 2, 8, 8)), \
+                    patch.object(refine_mod, "make_curve_adapter"), \
+                    patch.object(refine_mod, "export_video", side_effect=fake_export), \
+                    patch.object(refine_mod.torch.cuda, "set_device"), \
+                    patch.object(refine_mod.torch.cuda, "empty_cache"), \
+                    patch.object(refine_mod.subprocess, "run", side_effect=fake_subproc_run):
+                argv_default = [
+                    "prog", "--input", str(draft_mp4), "--latent", str(latent),
+                    "--prompt-file", str(prompt), "--models", str(models), "--bin", str(binaries),
+                    "--size", "128x128", "--output", str(root / "out_def.mp4"),
+                    "--ref", str(ref_a), "--ref", str(ref_b),
+                ]
+                with patch.object(sys, "argv", argv_default):
+                    refine_mod.refine(refine_mod.parse_args())
+                ref_vals = [recorded_cmds[-1][i + 1] for i, a in enumerate(recorded_cmds[-1]) if a == "--ref"]
+                self.assertEqual(ref_vals[0], f"{ref_a.resolve()}:2.813073158mp")
+                self.assertEqual(ref_vals[1], f"{ref_b.resolve()}:1.437500954mp")
+                self.assertFalse(any(v.endswith(":max") for v in ref_vals))
+
+                argv_per = [
+                    "prog", "--input", str(draft_mp4), "--latent", str(latent),
+                    "--prompt-file", str(prompt), "--models", str(models), "--bin", str(binaries),
+                    "--size", "128x128", "--output", str(root / "out_per.mp4"),
+                    "--refine-steps", "5", "--ref", f"{ref_a}:1.5mp", "--ref", f"{ref_b}:hd",
+                ]
+                with patch.object(sys, "argv", argv_per):
+                    refine_mod.refine(refine_mod.parse_args())
+                ref_vals2 = [recorded_cmds[-1][i + 1] for i, a in enumerate(recorded_cmds[-1]) if a == "--ref"]
+                self.assertEqual(ref_vals2[0], f"{ref_a.resolve()}:1.500000000mp")
+                self.assertEqual(ref_vals2[1], f"{ref_b.resolve()}:2.000000000mp")
+
+            # Stage 2 tiled keeps comfy_max / h3_1_5mp for refs and 1.0 for tail anchor
+            tail_img = root / "tail.png"
+            tail_img.touch()
+            recorded_tile_mps = []
+            keepalive = []
+
+            class FakeTileDLL:
+                def __init__(self):
+                    self._last_geom = (24, 2, 8, 6)
+
+                    def h3_open(opts_ptr, count):
+                        return 1
+
+                    def h3_set(engine, opts_ptr, count):
+                        return 0
+
+                    def h3_render(engine, inputs_ptr, out_ptr):
+                        inp = ctypes.cast(inputs_ptr, ctypes.POINTER(latent_mod.H3Inputs)).contents
+                        if inp.sheet_count:
+                            recorded_tile_mps.append([inp.sheets[i].megapixels for i in range(inp.sheet_count)])
+                        out = ctypes.cast(out_ptr, ctypes.POINTER(latent_mod.H3Outputs)).contents
+                        lw, lh = inp.width // 16, inp.height // 16
+                        lat_buf = np.zeros((24 * 2 * lh * lw,), dtype=np.float32)
+                        rgb_buf = np.zeros((5 * inp.height * inp.width * 3,), dtype=np.uint8)
+                        keepalive.extend((lat_buf, rgb_buf))
+                        out.latent = lat_buf.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
+                        out.latent_floats = lat_buf.size
+                        out.frames = rgb_buf.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8))
+                        out.frame_count = 5
+                        out.width = inp.width
+                        out.height = inp.height
+                        self._last_geom = (24, 2, lh, lw)
+                        return 0
+
+                    def h3_get_output_spec(engine, spec_ptr):
+                        spec = ctypes.cast(spec_ptr, ctypes.POINTER(latent_mod.H3OutputSpec)).contents
+                        spec.latent_c, spec.latent_t, spec.latent_h, spec.latent_w = self._last_geom
+                        return 0
+
+                    def h3_close(engine):
+                        return None
+
+                    self.h3_open = h3_open
+                    self.h3_set = h3_set
+                    self.h3_render = h3_render
+                    self.h3_get_output_spec = h3_get_output_spec
+                    self.h3_close = h3_close
+
+            tools_dir = str(workflow.ROOT / "tools")
+            if tools_dir not in sys.path:
+                sys.path.insert(0, tools_dir)
+            import h3_generate_latent as top_latent_mod
+            import tela_x2_runner as x2_mod
+            with patch.object(x2_mod, "load_and_verify_h3_dll", return_value=FakeTileDLL()), \
+                    patch.object(top_latent_mod, "read_picture", side_effect=[bender_pic, np.zeros((128, 128, 3), dtype=np.uint8)] * 2), \
+                    patch.object(tiles_mod, "encode_strips"):
+                t_args = argparse.Namespace(
+                    models=models, bin=binaries, device=0, window_frames=0,
+                    ref=[ref_a], prompt_file=prompt, seed=workflow.REFINE_SEED,
+                )
+                tiles_mod.refine_spatial_tiles(
+                    t_args, np.zeros((24, 2, 8, 8), dtype=np.float32),
+                    workflow.recipe_paths(models, None), root / "sharp.safetensors",
+                    root, root / "tile_out.mp4", (0.48, 0.36, 0.12, 0.0), 5, 5, 24,
+                    [(4, tail_img)], "15872mb",
+                )
+                self.assertAlmostEqual(recorded_tile_mps[-1][0], (1569 * 1880 + 1) / 1_048_576.0, places=5)
+                self.assertAlmostEqual(recorded_tile_mps[-1][1], 1.0, places=5)
+
+    def test_studio_and_flow_ref_size_defaults_and_inheritance(self):
+        from tela_flow.compiler import compile_graph
+        from tela_flow.contracts import GRAPH_SCHEMA
+        from tela_flow.pack_helpers import read_bundle_info
+        from tela_flow.packs.h3_draft import pack as draft_pack
+        from tela_flow.packs.h3_regenerate import pack as regen_pack
+        from tela_flow.registry import FlowRegistry
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            models, loras, binaries = create_assets(root)
+            cfg = {"models_dir": str(loras.parent), "extra_models_dir": str(models)}
+            ref = root / "ref.png"
+            ref.touch()
+
+            with patch("studio.app.BIN_DIR", binaries):
+                reg_plan = compile_video_plan(
+                    VideoGenReq(prompt="Animate <Picture 1>.", video_pipeline="open_h3_regenerate", ref_image=str(ref)),
+                    cfg, {"gpu_device": 0}, is_preview=True,
+                )
+                self.assertTrue(reg_plan["ok"], reg_plan["conflicts"])
+                self.assertEqual(reg_plan["effective"]["ref_image_size"], "comfy_max")
+                self.assertEqual(reg_plan["cmd"][reg_plan["cmd"].index("--ref-image-size") + 1], "comfy_max")
+                self.assertEqual(reg_plan["cmd"][reg_plan["cmd"].index("--ref") + 1], str(ref))
+
+                hd_plan = compile_video_plan(
+                    VideoGenReq(
+                        prompt="Animate <Picture 1>.", video_pipeline="open_h3_regenerate",
+                        ref_image=str(ref), ref_image_size="hd_2mp",
+                    ),
+                    cfg, {"gpu_device": 0}, is_preview=True,
+                )
+                self.assertEqual(hd_plan["effective"]["ref_image_size"], "hd_2mp")
+                self.assertEqual(hd_plan["cmd"][hd_plan["cmd"].index("--ref-image-size") + 1], "hd_2mp")
+
+            # Legacy omitted video_pipeline + explicit ref_image_size="comfy_match" stays standard mode
+            std_req = VideoGenReq(prompt="Hello", ref_image=str(ref), ref_image_size="comfy_match")
+            self.assertEqual(std_req.video_pipeline, "standard")
+
+            with patch("studio.app.load_config", return_value={"models_dir": "models"}), \
+                    patch("studio.app.run_tela_doctor", return_value={}), \
+                    patch("studio.app._enqueue_render_batch", return_value={"queued": 1, "tasks": []}) as submit:
+                from studio import mcp_server
+                bridge = _build_mcp_bridge()
+                mcp_server.dispatch_mcp_tool(bridge, "submit_video", {"prompt": "Regen default"})
+                req_mcp = submit.call_args.args[1]
+                self.assertNotIn("ref_image_size", req_mcp.model_fields_set)
+                self.assertEqual(req_mcp.video_pipeline, workflow.DEFAULT_VIDEO_PIPELINE)
+
+            # Tela Flow bundle manifest + read_bundle_info + h3.draft + h3.regenerate_*
+            bundle_dir = root / "scene.regenerate"
+            (bundle_dir / "inputs").mkdir(parents=True)
+            (bundle_dir / "draft.mp4").write_bytes(b"mp4")
+            (bundle_dir / "draft.safetensors").write_bytes(b"lat")
+            (bundle_dir / "inputs" / "prompt.txt").write_text("hi", encoding="utf-8")
+            (bundle_dir / "inputs" / "reference_01.png").write_bytes(b"r1")
+            (bundle_dir / "inputs" / "reference_02.png").write_bytes(b"r2")
+            (bundle_dir / "workflow.json").write_text(json.dumps({
+                "ref_image_size": "hd_2mp",
+                "references": [
+                    {"file": "reference_01.png", "size_mode": "comfy_max"},
+                    {"file": "reference_02.png", "size_mode": "h3_1_5mp"},
+                ],
+            }), encoding="utf-8")
+            binfo = read_bundle_info(bundle_dir)
+            self.assertEqual(binfo["ref_image_size"], "hd_2mp")
+            self.assertEqual(binfo["ref_sizes"], ["comfy_max", "h3_1_5mp"])
+
+            ic_comp = regen_pack._compile_ic({}, {"bundle": binfo}, {})
+            self.assertEqual(ic_comp["effective"]["sampler"], "up4_nosharp")
+            self.assertIs(ic_comp["effective"]["ic_sharp"], False)
+            self.assertEqual(ic_comp["effective"]["ref_image_size"], "hd_2mp")
+            self.assertEqual(ic_comp["effective"]["ref_sizes"], ["comfy_max", "h3_1_5mp"])
+            cls_override = regen_pack._compile_classic({"ref_image_size": "tela_eco"}, {"bundle": binfo}, {})
+            self.assertEqual(cls_override["effective"]["ref_sizes"], ["tela_eco", "tela_eco"])
+
+            legacy_binfo = {**binfo, "ref_image_size": "", "ref_sizes": ["", ""]}
+            leg_comp = regen_pack._compile_ic({}, {"bundle": legacy_binfo}, {})
+            self.assertEqual(leg_comp["effective"]["ref_image_size"], "comfy_max")
+            self.assertEqual(leg_comp["effective"]["ref_sizes"], ["comfy_max", "comfy_max"])
+
+            graph = {
+                "schema": GRAPH_SCHEMA,
+                "id": "g_draft_ref_size",
+                "title": "Draft Ref Size",
+                "revision": 1,
+                "nodes": {
+                    "p": {"type": "input.prompt", "version": 1, "xy": [0, 0], "params": {"text": "Chase"}, "inputs": {}},
+                    "r": {
+                        "type": "input.references", "version": 1, "xy": [0, 120],
+                        "params": {"files": [
+                            {"abs_path": str(ref), "name": "ref.png", "ref_size": "hd_2mp"},
+                        ]},
+                        "inputs": {},
+                    },
+                    "d": {"type": "h3.draft", "version": 1, "xy": [280, 0], "params": {}, "inputs": {"prompt": "p.text", "references": "r.images"}},
+                },
+                "targets": ["d"],
+            }
+            plan_flow = compile_graph(graph, FlowRegistry())
+            d_eff = plan_flow["nodes"]["d"]["compiled"]["effective"]
+            self.assertEqual(d_eff["ref_image_size"], "comfy_max")
+            self.assertEqual(d_eff["ref_sizes"], ["hd_2mp"])

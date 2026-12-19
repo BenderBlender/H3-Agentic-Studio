@@ -1212,7 +1212,7 @@
         <div class="stack regenerate-picker">
           <label class="lbl"><span data-i18n-key="Video pipeline">Video pipeline</span>
             <select id="bVideoPipeline" onchange="setVideoPipeline(this.value)">
-              <option value="open_h3_regenerate_ic_hf8" selected data-i18n-key="Open H3 Regenerate 2K IC · hf8 (8 steps, default)">Open H3 Regenerate 2K IC · hf8 (8 steps, default)</option>
+              <option value="open_h3_regenerate_ic_up4_nosharp" selected data-i18n-key="Open H3 Regenerate 2K IC · up4 no-sharp (4 steps, default)">Open H3 Regenerate 2K IC · up4 no-sharp (4 steps, default)</option>
               <option value="standard" data-i18n-key="Standard video">Standard video</option>
               <option value="open_h3_regenerate" data-i18n-key="Open H3 Regenerate 2K (5 steps)">Open H3 Regenerate 2K (5 steps)</option>
               <option value="open_h3_regenerate_3_steps" data-i18n-key="Open H3 Regenerate 2K (3 steps)">Open H3 Regenerate 2K (3 steps)</option>
@@ -1220,6 +1220,7 @@
               <option value="open_h3_regenerate_relay" data-i18n-key="Open H3 Regenerate 2K · Prompt by segment">Open H3 Regenerate 2K · Prompt by segment</option>
               <option value="open_h3_regenerate_ic_up3" data-i18n-key="Open H3 Regenerate 2K IC · up3 (3 steps)">Open H3 Regenerate 2K IC · up3 (3 steps)</option>
               <option value="open_h3_regenerate_ic_up4" data-i18n-key="Open H3 Regenerate 2K IC · up4 (4 steps)">Open H3 Regenerate 2K IC · up4 (4 steps)</option>
+              <option value="open_h3_regenerate_ic_hf8" data-i18n-key="Open H3 Regenerate 2K IC · hf8 (8 steps)">Open H3 Regenerate 2K IC · hf8 (8 steps)</option>
               <option value="open_h3_regenerate_ic_up3_full" data-i18n-key="Open H3 Regenerate 2K IC · up3 (full Qwen context)">Open H3 Regenerate 2K IC · up3 (full Qwen context)</option>
             </select>
           </label>
@@ -1256,7 +1257,10 @@
           <div class="field-hint hidden" data-relay-cfg data-i18n-key="Prompt Relay uses fixed CFG. Choose № 09 or Turbo v4.">Prompt Relay uses fixed CFG. Choose № 09 or Turbo v4.</div>
           <div class="field-hint" data-i18n-key="Spark is off for drafts and on for Regenerate 2K.">Spark is off for drafts and on for Regenerate 2K.</div>
           <div class="field-hint" data-i18n-key="Draft image references use FP16 encoding.">Draft image references use FP16 encoding.</div>
-          <label class="chk"><input id="bRegenerateDraftSigma" type="checkbox" onchange="setDraftSigmaRefiner(this.checked)" /><span data-i18n-key="Draft Sigma Refiner">Draft Sigma Refiner</span></label>
+          <label class="lbl"><span data-i18n-key="参考图尺寸模式">参考图尺寸模式</span>
+            <select id="bRegenerateRefSize" onchange="setRegenerateRefSize(this.value)"></select>
+          </label>
+          <label class="chk"><input id="bRegenerateDraftSigma" type="checkbox" checked onchange="setDraftSigmaRefiner(this.checked)" /><span data-i18n-key="Draft Sigma Refiner">Draft Sigma Refiner</span></label>
           <div class="field-hint" data-i18n-key="Adds one final step to the draft. Turbo 8step uses 8 + 1 steps, Turbo v4 uses 6 + 1.">Adds one final step to the draft. Turbo 8step uses 8 + 1 steps, Turbo v4 uses 6 + 1.</div>
           <label class="chk"><input id="bRegenerateDraftDistance" type="checkbox" onchange="setDraftDistanceAttention(this.checked)" aria-describedby="bDraftDistanceHint" /><span data-i18n-key="Distance Attention · draft only">Distance Attention · draft only</span></label>
           <div class="field-hint" id="bDraftDistanceHint" data-i18n-key="Off by default. Applies only to the first two draft steps. Regenerate 2K stays unchanged.">Off by default. Applies only to the first two draft steps. Regenerate 2K stays unchanged.</div>
@@ -1644,7 +1648,7 @@
         <div class="stack regenerate-picker">
           <label class="lbl"><span data-i18n-key="Video pipeline">Video pipeline</span>
             <select id="pVideoPipeline" onchange="setVideoPipeline(this.value)">
-              <option value="open_h3_regenerate_ic_hf8" selected data-i18n-key="Open H3 Regenerate 2K IC · hf8 (8 steps, default)">Open H3 Regenerate 2K IC · hf8 (8 steps, default)</option>
+              <option value="open_h3_regenerate_ic_up4_nosharp" selected data-i18n-key="Open H3 Regenerate 2K IC · up4 no-sharp (4 steps, default)">Open H3 Regenerate 2K IC · up4 no-sharp (4 steps, default)</option>
               <option value="standard" data-i18n-key="Standard video">Standard video</option>
               <option value="open_h3_regenerate" data-i18n-key="Open H3 Regenerate 2K (5 steps)">Open H3 Regenerate 2K (5 steps)</option>
               <option value="open_h3_regenerate_3_steps" data-i18n-key="Open H3 Regenerate 2K (3 steps)">Open H3 Regenerate 2K (3 steps)</option>
@@ -1652,6 +1656,7 @@
               <option value="open_h3_regenerate_relay" data-i18n-key="Open H3 Regenerate 2K · Prompt by segment">Open H3 Regenerate 2K · Prompt by segment</option>
               <option value="open_h3_regenerate_ic_up3" data-i18n-key="Open H3 Regenerate 2K IC · up3 (3 steps)">Open H3 Regenerate 2K IC · up3 (3 steps)</option>
               <option value="open_h3_regenerate_ic_up4" data-i18n-key="Open H3 Regenerate 2K IC · up4 (4 steps)">Open H3 Regenerate 2K IC · up4 (4 steps)</option>
+              <option value="open_h3_regenerate_ic_hf8" data-i18n-key="Open H3 Regenerate 2K IC · hf8 (8 steps)">Open H3 Regenerate 2K IC · hf8 (8 steps)</option>
               <option value="open_h3_regenerate_ic_up3_full" data-i18n-key="Open H3 Regenerate 2K IC · up3 (full Qwen context)">Open H3 Regenerate 2K IC · up3 (full Qwen context)</option>
             </select>
           </label>
@@ -1688,7 +1693,10 @@
           <div class="field-hint hidden" data-relay-cfg data-i18n-key="Prompt Relay uses fixed CFG. Choose № 09 or Turbo v4.">Prompt Relay uses fixed CFG. Choose № 09 or Turbo v4.</div>
           <div class="field-hint" data-i18n-key="Spark is off for drafts and on for Regenerate 2K.">Spark is off for drafts and on for Regenerate 2K.</div>
           <div class="field-hint" data-i18n-key="Draft image references use FP16 encoding.">Draft image references use FP16 encoding.</div>
-          <label class="chk"><input id="pRegenerateDraftSigma" type="checkbox" onchange="setDraftSigmaRefiner(this.checked)" /><span data-i18n-key="Draft Sigma Refiner">Draft Sigma Refiner</span></label>
+          <label class="lbl"><span data-i18n-key="参考图尺寸模式">参考图尺寸模式</span>
+            <select id="pRegenerateRefSize" onchange="setRegenerateRefSize(this.value)"></select>
+          </label>
+          <label class="chk"><input id="pRegenerateDraftSigma" type="checkbox" checked onchange="setDraftSigmaRefiner(this.checked)" /><span data-i18n-key="Draft Sigma Refiner">Draft Sigma Refiner</span></label>
           <div class="field-hint" data-i18n-key="Adds one final step to the draft. Turbo 8step uses 8 + 1 steps, Turbo v4 uses 6 + 1.">Adds one final step to the draft. Turbo 8step uses 8 + 1 steps, Turbo v4 uses 6 + 1.</div>
           <label class="chk"><input id="pRegenerateDraftDistance" type="checkbox" onchange="setDraftDistanceAttention(this.checked)" aria-describedby="pDraftDistanceHint" /><span data-i18n-key="Distance Attention · draft only">Distance Attention · draft only</span></label>
           <div class="field-hint" id="pDraftDistanceHint" data-i18n-key="Off by default. Applies only to the first two draft steps. Regenerate 2K stays unchanged.">Off by default. Applies only to the first two draft steps. Regenerate 2K stays unchanged.</div>
@@ -3551,8 +3559,8 @@ const state = {
     refmods: [],
     shots: [{ prompt: '', seconds: 5, chain: true }, { prompt: '', seconds: 5, chain: true }],
     prompt: '', aspect: '16:9', mp: '0.98', seconds: 5,
-    pipeline: 'open_h3_regenerate_ic_hf8', regenerateAspect: '16:9', draftProfile: 'turbo_8step_dynamic_cfg', draftSigmaRefiner: false,
-    draftDistanceAttention: false, draftX2: false,
+    pipeline: 'open_h3_regenerate_ic_up4_nosharp', regenerateAspect: '16:9', draftProfile: 'turbo_8step_dynamic_cfg', draftSigmaRefiner: true,
+    draftDistanceAttention: false, draftX2: false, regenerateRefImageSize: 'comfy_max',
     regenerateTiles: false, regenerateStartSigma: 0.48, tailFirst: null, tailLast: null,
     audioMode: 'generate', lora: 'auto', loraStr: 1.0, textEnc: '', videoVae: 'default', x2DetailRef: false, x2DetailStr: 1.0, refImageSize: 'comfy_match',
     proCustomized: false,
@@ -4688,6 +4696,7 @@ const REGENERATE_REFINE_STEPS = {
   open_h3_regenerate_ic_up3: 3,
   open_h3_regenerate_ic_up3_full: 3,
   open_h3_regenerate_ic_up4: 4,
+  open_h3_regenerate_ic_up4_nosharp: 4,
   open_h3_regenerate_ic_hf8: 8,
 };
 const REGENERATE_IMAGES = '.png,.jpg,.jpeg,.jfif,.webp,.bmp,.tif,.tiff';
@@ -4726,6 +4735,19 @@ function setRegenerateAspect(aspect) {
   state.video.regenerateAspect = aspect;
   for (const prefix of ['b', 'p']) document.getElementById(`${prefix}RegenerateAspect`).value = aspect;
   syncVidField('regenerateAspect', aspect);
+}
+
+function setRegenerateRefSize(val) {
+  const s = String(val || '').trim().toLowerCase();
+  const norm = (s === '1.5mp' || s === 'h3_1_5mp')
+    ? 'h3_1_5mp'
+    : (['comfy_max', 'hd_2mp', 'comfy_match', 'tela_eco'].includes(s) ? s : 'comfy_max');
+  state.video.regenerateRefImageSize = norm;
+  for (const prefix of ['b', 'p']) {
+    const el = document.getElementById(`${prefix}RegenerateRefSize`);
+    if (el) el.value = norm;
+  }
+  syncVidField('regenerateRefImageSize', norm);
 }
 
 function effectiveDraftProfile() {
@@ -6705,6 +6727,7 @@ function buildTaskPayload(forSubmit = false) {
         draft_sigma_refiner: state.video.draftSigmaRefiner,
         draft_distance_attention: state.video.draftDistanceAttention,
         draft_x2: state.video.draftX2,
+        ref_image_size: state.video.regenerateRefImageSize || 'comfy_max',
         ...(state.video.pipeline.startsWith('open_h3_regenerate_ic_') ? {} : {
           regenerate_start_sigma: state.video.regenerateStartSigma,
           regenerate_spatial_tiles: state.video.regenerateTiles,
@@ -7634,6 +7657,7 @@ function applyMetaParamsToWorkspace(kind, p) {
       setDraftX2(p.draft_x2 ?? false);
       setRegenerateTiles(!!p.regenerate_spatial_tiles);
       setRegenerateStartSigma(p.regenerate_start_sigma ?? 0.48);
+      setRegenerateRefSize(p.ref_image_size || 'h3_1_5mp');
       setTailGuide('tailFirst', p.regenerate_tail_first ? {path: p.regenerate_tail_first, name: p.regenerate_tail_first.split(/[\\/]/).pop()} : null);
       setTailGuide('tailLast', p.regenerate_tail_last ? {path: p.regenerate_tail_last, name: p.regenerate_tail_last.split(/[\\/]/).pop()} : null);
     }
@@ -7667,7 +7691,7 @@ function applyMetaParamsToWorkspace(kind, p) {
     syncVidField('videoVae', p.video_vae || 'default');
     syncVidField('x2DetailRef', !!p.x2_detail_ref);
     if (p.x2_detail_strength != null) syncVidField('x2DetailStr', p.x2_detail_strength);
-    if (p.ref_image_size != null) syncVidField('refImageSize', p.ref_image_size);
+    if (pipeline === 'standard' && p.ref_image_size != null) syncVidField('refImageSize', p.ref_image_size);
     setIfOpt('pvDitQuant', p.dit_quant || 'auto', 'auto');
     setIfOpt('pvAttnQuant', p.attn_quant || 'auto', 'auto');
     setIfOpt('pvVaeEnc', p.vae_enc_quant || 'auto', 'auto');
@@ -9303,6 +9327,23 @@ function initRefSizeWidgets() {
       sel.appendChild(opt);
     });
     sel.value = 'comfy_match';
+  });
+  ['bRegenerateRefSize', 'pRegenerateRefSize'].forEach(id => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    sel.innerHTML = '';
+    REF_SIZE_OPTIONS.forEach(([v, label]) => {
+      const opt = document.createElement('option');
+      opt.value = v;
+      opt.textContent = label;
+      sel.appendChild(opt);
+    });
+    const leg = document.createElement('option');
+    leg.value = 'h3_1_5mp';
+    leg.textContent = 'H3 1.5 MP (legacy)';
+    leg.setAttribute('data-i18n-skip', '');
+    sel.appendChild(leg);
+    sel.value = 'comfy_max';
   });
   document.querySelectorAll('.ref-tip-wrap .tip-pop').forEach(pop => {
     pop.innerHTML = '';
