@@ -162,7 +162,9 @@ class Sam3CropStitchTests(unittest.TestCase):
             self.assertEqual(cmd[cmd.index("--frames") + 1], str(scs.h3_padded_frames(200)))
             self.assertIn("--window-frames", cmd)
             self.assertIn(f"{ref}:max", cmd)
-            self.assertTrue(cmd[cmd.index("--mask") + 1].endswith(":grow=14:feather=18"))
+            self.assertTrue(cmd[cmd.index("--mask") + 1].endswith(":grow=14:feather=18:grow_shape=round:feather_mode=outward"))
+            self.assertEqual(cmd[cmd.index("--diff-diffusion") + 1], "on")
+            self.assertEqual(cmd[cmd.index("--diff-diffusion-softness") + 1], "0.2")
 
     def test_end_to_end_crop_and_stitch_cpu_roundtrip(self):
         with _make_temp_dir() as tmp:
@@ -536,6 +538,21 @@ class Sam3CropStitchTests(unittest.TestCase):
             self.assertEqual(c_def["effective"]["lora_preset"], "taomate_lms")
             self.assertEqual(c_def["effective"]["lora_strength"], -1.0)
             self.assertTrue(any("тёплый жёлтый ореол" in w for w in c_def["warnings"]), c_def["warnings"])
+
+            # Verify promoted RUN B defaults on replace / refine_face and safe remove preset
+            c_rb = sam3_pack._compile_sam3({"mode": "replace", "track_text": "car"}, {"video": {"pending": True}}, {})
+            eff_rb = c_rb["effective"]
+            self.assertEqual((eff_rb["grow_px"], eff_rb["feather_px"], eff_rb["stitch_grow_px"], eff_rb["stitch_feather_px"], eff_rb["mask_close_px"]), (6, 6, 0, 5, 0))
+            self.assertEqual((eff_rb["grow_shape"], eff_rb["feather_mode"], eff_rb["diff_diffusion"], eff_rb["diff_diffusion_softness"], eff_rb["mask_token_align"]), ("round", "outward", "on", 0.2, "on"))
+            self.assertFalse(any("выбелить" in w for w in c_rb["warnings"]), c_rb["warnings"])
+            c_sym = sam3_pack._compile_sam3({"mode": "replace", "track_text": "car", "feather_mode": "symmetric"}, {"video": {"pending": True}}, {})
+            self.assertTrue(any("выбелить" in w for w in c_sym["warnings"]), c_sym["warnings"])
+            c_rm = sam3_pack._compile_sam3({"mode": "remove", "track_text": "robot"}, {"video": {"pending": True}}, {})
+            self.assertEqual((c_rm["effective"]["grow_px"], c_rm["effective"]["feather_px"], c_rm["effective"]["stitch_grow_px"], c_rm["effective"]["stitch_feather_px"]), (18, 10, 4, 10))
+            c_opt = sam3_pack._compile_sam3({"mode": "replace", "track_text": "car", "crop_planner": "lp_tracked", "reverse_shot": True}, {"video": {"pending": True}}, {})
+            self.assertEqual(c_opt["effective"]["crop_planner"], "lp_tracked")
+            self.assertTrue(c_opt["effective"]["reverse_shot"])
+            self.assertTrue(any("Reverse Shot" in f["label"] for f in c_opt["features"]), c_opt["features"])
             c_scaled = sam3_pack._compile_sam3(
                 {"mode": "replace", "track_text": "car", "lora_preset": "ref2v_turbo_v4", "lora_strength": 0.75},
                 {"video": {"pending": True}},
@@ -595,6 +612,177 @@ class Sam3CropStitchTests(unittest.TestCase):
             pv_jpg = t / "should_not_exist_mask_preview.jpg"
             self.assertTrue(pv_mp4.is_file() and pv_jpg.is_file())
 
+    def test_lp_tracked_planner_outward_alpha_and_reverse_shot_roundtrip(self):
+        # 1. Outward feather keeps object core at strictly 1.0 (no inward erosion/bleaching).
+        m = np.zeros((96, 96), dtype=np.float32)
+        m[30:66, 30:66] = 1.0
+        a_out = scs.build_soft_alpha(m, grow_px=4, feather_px=8, rim_clamp_px=0, grow_shape="round", feather_mode="outward")
+        self.assertGreaterEqual(float(a_out[30:66, 30:66].min()), 0.9999)
+        self.assertGreater(float(a_out[24, 48]), 0.1)
+        self.assertLess(float(a_out[24, 48]), 0.999)
+        self.assertEqual(float(a_out[0, 0]), 0.0)
+
+        # 2. LP tracked planner: hard containment, steady box with minimal pan travel, exact AR, handles single-frame & infeasible AR.
+        boxes = []
+        for i in range(40):
+            cx = 220 + i * 10 + (18 if i % 2 == 0 else -18)
+            cy = 240 + (10 if i % 3 == 0 else -10)
+            if i == 15:
+                boxes.append(None)  # gap
+            else:
+                boxes.append((cx - 35, cy - 30, cx + 35, cy + 30))
+        lp_plans = scs.plan_floating_segments(
+            boxes, 1000, 600, crop_w=512, crop_h=512, pad_factor=1.6, max_gap=4, planner="lp_tracked",
+            lp_movement_cost=1.0, lp_min_padding=0.7,
+        )
+        self.assertEqual(len(lp_plans), 1)
+        seg = lp_plans[0]
+        self.assertEqual(seg.src_box_w, seg.src_box_h)
+        for i, b in enumerate(boxes):
+            rx0, ry0, rx1, ry1 = seg.rects[i]
+            self.assertGreaterEqual(rx0, 0)
+            self.assertGreaterEqual(ry0, 0)
+            self.assertLessEqual(rx1, 1000)
+            self.assertLessEqual(ry1, 600)
+            if b is not None:
+                self.assertLessEqual(rx0, b[0])
+                self.assertLessEqual(ry0, b[1])
+                self.assertGreaterEqual(rx1, b[2])
+                self.assertGreaterEqual(ry1, b[3])
+        # Single-frame span & infeasible ultrawide fallback must not crash
+        p1 = scs.plan_floating_segments([(50, 50, 120, 120)], 400, 300, crop_w=256, crop_h=256, planner="lp_tracked")
+        self.assertEqual(len(p1), 1)
+        p_wide = scs.plan_floating_segments([(0, 100, 990, 200)] * 5, 1000, 400, crop_w=512, crop_h=512, planner="lp_tracked")
+        self.assertEqual((p_wide[0].src_box_w, p_wide[0].src_box_h), (400, 400))
+
+        # 3. Reverse-shot pad & unreverse exact frame-order roundtrip
+        with _make_temp_dir() as tmp:
+            t = Path(tmp)
+            n = 12
+            padded = scs.h3_padded_frames(n)
+            self.assertEqual(padded, 22)
+            frames = np.zeros((padded, 64, 64, 3), dtype=np.uint8)
+            for i in range(n):
+                frames[i, :, :, 0] = min(255, i * 20)
+                frames[i, :, :, 1] = 255 - min(255, i * 20)
+            for i in range(n, padded):
+                frames[i] = frames[n - 1]
+            src_mp4 = t / "src.mp4"
+            rev_mp4 = t / "rev.mp4"
+            unrev_mp4 = t / "unrev.mp4"
+            _write_synthetic_video(src_mp4, frames)
+            scs.reverse_segment_video_and_pad(src_mp4, rev_mp4, n, padded, is_mask=False, fps=24.0, bin_dir=BIN_DIR)
+            p_rev = scs.probe_video(rev_mp4, BIN_DIR / "ffprobe.exe")
+            self.assertEqual(p_rev["frames"], padded)
+            raw_rev = subprocess.check_output([
+                str(BIN_DIR / "ffmpeg.exe"), "-nostdin", "-v", "error", "-i", str(rev_mp4),
+                "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+            ])
+            r_arr = np.frombuffer(raw_rev, dtype=np.uint8).reshape(padded, 64, 64, 3)
+            # First reversed frame must be original frame 11 (R~220), padded tail must match original frame 0 (R~0)
+            self.assertGreater(int(r_arr[0, 32, 32, 0]), 205)
+            self.assertLess(int(r_arr[n - 1, 32, 32, 0]), 15)
+            self.assertLess(int(r_arr[padded - 1, 32, 32, 0]), 15)
+            scs.unreverse_segment_video(rev_mp4, unrev_mp4, n, fps=24.0, bin_dir=BIN_DIR)
+            p_un = scs.probe_video(unrev_mp4, BIN_DIR / "ffprobe.exe")
+            self.assertEqual(p_un["frames"], n)
+            raw_un = subprocess.check_output([
+                str(BIN_DIR / "ffmpeg.exe"), "-nostdin", "-v", "error", "-i", str(unrev_mp4),
+                "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+            ])
+            u_arr = np.frombuffer(raw_un, dtype=np.uint8).reshape(n, 64, 64, 3)
+            self.assertLess(int(u_arr[0, 32, 32, 0]), 15)
+            self.assertGreater(int(u_arr[n - 1, 32, 32, 0]), 205)
+
+    def test_causal_overlap_components_combined_mp_and_frame_range(self):
+        # 1. Causal overlap count snaps cleanly to {9, 5, 1, 0} and respects adjacency & 124f window cap.
+        s0 = scs.SegmentPlan(0, 0, 115, 512, 512, 512, 512, [(0, 0, 512, 512)] * 116, 116, 0)
+        s1_fit = scs.SegmentPlan(1, 116, 230, 512, 512, 512, 512, [(0, 0, 512, 512)] * 115, 115, 0)
+        s1_tight = scs.SegmentPlan(1, 116, 233, 512, 512, 512, 512, [(0, 0, 512, 512)] * 118, 118, 0)
+        s1_gap = scs.SegmentPlan(1, 120, 200, 512, 512, 512, 512, [(0, 0, 512, 512)] * 81, 81, 0)
+        self.assertEqual(scs.compute_causal_overlap_count(s0, s1_fit, 9), 9)
+        self.assertEqual(scs.compute_causal_overlap_count(s0, s1_tight, 9), 5)
+        self.assertEqual(scs.compute_causal_overlap_count(s0, s1_gap, 9), 0)
+        self.assertEqual(scs.compute_causal_overlap_count(None, s1_fit, 9), 0)
+        self.assertEqual(scs.compute_causal_overlap_count(s0, s1_fit, 0), 0)
+
+        # 2. Mask cleanup `components` mode drops small+short noise, keeps long-lived thin and subject blobs.
+        mc = np.zeros((6, 80, 80), dtype=np.uint8)
+        mc[:, 20:50, 20:50] = 255          # main subject (area=900, 6f)
+        mc[:, 5:10, 5:15] = 255            # thin persistent prop (area=50, 6f)
+        mc[2, 65:70, 65:75] = 255          # small 1-frame flash (area=50, 1f)
+        cleaned, drop_c, drop_p = scs.cleanup_mask_components(mc, min_area=40, min_frames=3)
+        self.assertEqual(drop_c, 1)
+        self.assertEqual(drop_p, 50)
+        self.assertEqual(int(cleaned[2, 67, 70]), 0)
+        self.assertEqual(int(cleaned[2, 7, 10]), 255)
+        self.assertEqual(int(cleaned[2, 30, 30]), 255)
+
+        # 3. `combined` static planner encloses full motion range with zero pan.
+        boxes = [(20 + i * 10, 30, 60 + i * 10, 80) for i in range(10)]
+        comb = scs.plan_floating_segments(boxes, 320, 240, crop_w=128, crop_h=128, pad_factor=1.2, planner="combined")
+        self.assertEqual(len(comb), 1)
+        self.assertEqual(len(set(comb[0].rects)), 1)
+        rx0, ry0, rx1, ry1 = comb[0].rects[0]
+        self.assertLessEqual(rx0, 20)
+        self.assertGreaterEqual(rx1, 150)
+
+        # 4. Megapixel floor & auto resize rule (positive mp never downscales, grid 32).
+        self.assertEqual(scs.resolve_crop_size_for_megapixels(1024, 1024, 0.5, mult=32), (1024, 1024))
+        up_w, up_h = scs.resolve_crop_size_for_megapixels(512, 512, 1.0, mult=32)
+        self.assertEqual((up_w, up_h), (1024, 1024))
+        small = np.full((64, 64, 3), 128, dtype=np.uint8)
+        self.assertEqual(scs.resize_rgb_frame(small, 128, 128, "auto").shape, (128, 128, 3))
+        self.assertEqual(scs.resize_rgb_frame(small, 32, 32, "auto").shape, (32, 32, 3))
+
+        # 5. Python-slice frame range parser + `.npz` archive roundtrip.
+        self.assertEqual(scs.parse_frame_ranges("0:3, -1, 6:10:2", 12), [0, 1, 2, 6, 8, 11])
+        with self.assertRaises(ValueError):
+            scs.parse_frame_ranges("20", 12)
+        with _make_temp_dir() as tmp:
+            t = Path(tmp)
+            out_npz = t / "range.npz"
+            info = scs.build_frame_range_masks_npz(64, 48, 12, "0:3, 10:end", out_npz)
+            self.assertEqual(info["masked_frames"], 5)
+            with np.load(str(out_npz)) as d:
+                self.assertEqual(int(d["masks"][0].min()), 255)
+                self.assertEqual(int(d["masks"][5].max()), 0)
+                self.assertEqual(int(d["masks"][11].min()), 255)
+
+            # 6. Causal continuation crop extraction (9f context mask=0 + prev refined pixels + active BASE).
+            n_tot, h, w = 16, 128, 160
+            base = np.full((n_tot, h, w, 3), 40, dtype=np.uint8)
+            masks = np.zeros((n_tot, h, w), dtype=np.uint8)
+            masks[:, 32:96, 40:120] = 255
+            base_mp4 = t / "base.mp4"
+            _write_synthetic_video(base_mp4, base)
+            prev_ref = np.full((10, 128, 160, 3), [220, 30, 30], dtype=np.uint8)
+            prev_mp4 = t / "prev_ref.mp4"
+            _write_synthetic_video(prev_mp4, prev_ref)
+            p_seg = scs.SegmentPlan(0, 0, 9, 160, 128, 160, 128, [(0, 0, 160, 128)] * 10, 10, 0)
+            c_seg = scs.SegmentPlan(1, 10, 15, 160, 128, 160, 128, [(0, 0, 160, 128)] * 6, 6, 0)
+            ctx_rgb, ctx_msk = t / "ctx_rgb.mp4", t / "ctx_msk.mp4"
+            tot = scs.extract_continuation_context_crops(
+                base_mp4, masks, p_seg, prev_mp4, c_seg, 9, ctx_rgb, ctx_msk,
+                stitch_grow_px=0, stitch_feather_px=0, bin_dir=BIN_DIR,
+            )
+            self.assertEqual(tot, 15)
+            p_ctx = scs.probe_video(ctx_rgb, BIN_DIR / "ffprobe.exe")
+            self.assertEqual(p_ctx["frames"], scs.h3_padded_frames(15))
+            raw_r = np.frombuffer(subprocess.check_output([
+                str(BIN_DIR / "ffmpeg.exe"), "-nostdin", "-v", "error", "-i", str(ctx_rgb),
+                "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+            ]), dtype=np.uint8).reshape(p_ctx["frames"], 128, 160, 3)
+            raw_m = np.frombuffer(subprocess.check_output([
+                str(BIN_DIR / "ffmpeg.exe"), "-nostdin", "-v", "error", "-i", str(ctx_msk),
+                "-f", "rawvideo", "-pix_fmt", "gray", "-",
+            ]), dtype=np.uint8).reshape(p_ctx["frames"], 128, 160)
+            # Leading 9 context frames must carry prev_seg red inside mask AND strictly mask=0
+            self.assertGreater(int(raw_r[8, 64, 80, 0]), 180)
+            self.assertEqual(int(raw_m[:9].max()), 0)
+            # Frame 9 (first active frame) must carry dark gray BASE AND active mask=255
+            self.assertLess(int(raw_r[9, 64, 80, 0]), 70)
+            self.assertGreater(int(raw_m[9, 64, 80]), 240)
 
 
 if __name__ == "__main__":

@@ -300,6 +300,9 @@ def append_subsystem_cli_flags(
             cmd.extend(["--keyframe-until", f"{float(sc['keyframe_until']):g}"])
     if str(sc.get("remake") or "off").lower() == "on":
         cmd.extend(["--remake", "on"])
+    amask = str(sc.get("audio_mask") or "").strip()
+    if amask and amask.lower() not in ("off", "none") and not is_image:
+        cmd.extend(["--audio-mask", amask])
 
     # Adapters (CodecOPSD, PCRG, DnA, SelfLift, RefMod, Dial, DWD)
     rtok = str(ad.get("ref_tokens") or "full").strip().lower()

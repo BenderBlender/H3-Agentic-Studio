@@ -9,3 +9,7 @@
 - `08_robbie_dream_cat_duplication_fix.jpg` → `V:\Tela_Output\Sessions\2026-12-20\001_robbie_dream\artifacts\renders\{C_draft,C_2K,C_bg_2K}.mp4`
 - `09_sam3_union_vs_separate.jpg` · `10_sam3_remove_bender_v1_vs_v2.jpg` · `11_sam3_bender_flag.jpg` · `12_sam3_car_ferrari_v1_vs_v2.jpg` → `V:\Tela_Output\Sessions\2026-12-15\002_riviera_chase_15s\outputs\sam3_refine_checks\`
 - `22_sam3_v5_cpp_ab_raw_halo_zoom.jpg` · `23_sam3_v5_cpp_ab_stitched_0_5_0.jpg` → `V:\Tela_Output\Sessions\2026-12-15\002_riviera_chase_15s\outputs\sam3_refine_checks\ab_s1_run{A,B}_*_tight_0_5_0_2688.mp4` (`_build\stage-6934-sm89\bin\tela.exe` A/B)
+- `24_sam3_s2_reverse_shot_vs_fwd.jpg` → `V:\Tela_Output\Sessions\2026-12-15\002_riviera_chase_15s\outputs\sam3_refine_checks\ab_s2_{fwd,rev}_runB_tight_0_5_0_2688.mp4` (`bin\tela.exe` + `RUN B` дефолты + `--reverse-shot`)
+- `25_sam3_lp_planner_vs_ema_0clip.jpg` → сравнение `EMA` vs детерминированный `lp_tracked` на `sofia_masks.npz` и `bender_masks_wide.npz`
+- `26_sam3_v6_full_tv4_vs_base25.jpg` → `V:\Tela_Output\Sessions\2026-12-15\002_riviera_chase_15s\outputs\sam3_refine_checks\B_MR05_sam3_car_ferrari_v6_{turbo_v4,base_25}_2688.mp4` (`302/302`, `RUN B` + `s2 --reverse-shot`)
+- `27_sam3_v6_seamfix_f115_116.jpg` → `V:\Tela_Output\Sessions\2026-12-15\002_riviera_chase_15s\outputs\sam3_refine_checks\B_MR05_sam3_car_ferrari_v6_{turbo_v4,base_25}_seamfix_2688.mp4` (9f причинное продолжение `f107..f115` `mask=0` → `f116..f230`; в плеере `16 fps`: `77→78`)

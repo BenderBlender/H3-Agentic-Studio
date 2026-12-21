@@ -80,7 +80,7 @@
 
 ---
 
-## 3. Полный справочник паков и нод (12 паков · 29 нод · 26 шаблонов)
+## 3. Полный справочник паков и нод (12 паков · 32 ноды · 26 шаблонов)
 
 Символ `*` у входного порта означает `multiple=True` (принимает несколько проводов в массив).
 
@@ -107,7 +107,10 @@
 | `h3_regenerate` | `h3.regenerate_ic` | Этап 2 2K IC (`up4_nosharp`/`hf8`/`up4`/`up3`/`up3_full`) | `bundle: DRAFT_BUNDLE*` | `video: VIDEO` | `gpu` |
 | `h3_regenerate` | `h3.regenerate_classic` | Этап 2 2K Classic (5/4/3 шага, Tiles, Tail) | `bundle: DRAFT_BUNDLE*`, `tail_first`, `tail_last` | `video: VIDEO` | `gpu` |
 | `h3_regenerate` | `h3.tessera_refine` | Этап 2 2K/4K Tessera 2D Tiles (`tessera_lms` `B4p`, `hq5`, `tessera_split`, `prompt_mode=tile_safe`, Hero-окно) | `bundle: DRAFT_BUNDLE*`, `hero_mask` | `video: VIDEO` | `gpu` |
-| `sam3_refine` | `h3.sam3_refine` | Пост-обработка SAM3 плавающая маска (`refine_face`/`refine_object`/`replace`/`remove`; выбор `lora_preset` по умолч. `taomate_lms` → эскалация `base_25`/`ref2v_turbo_v4` → `ref2v_turbo8`, `lora_strength`, своя `lora_file`/`lora_mode`, `👁 Превью маски`) | `video: VIDEO`, `prompt: PROMPT`, `references: IMAGES` | `video: VIDEO` | `gpu` |
+| `sam3_refine` | `h3.sam3_refine` | Пост-обработка SAM3 плавающая маска (`refine_face`/`refine_object`/`replace`/`remove`; выбор `lora_preset` по умолч. `taomate_lms` → эскалация `base_25`/`ref2v_turbo_v4` → `ref2v_turbo8`, `lora_strength`, своя `lora_file`/`lora_mode`, дефолты `RUN B`: `round` + `outward` + `dd=on (soft=0.2)` + `tok32=on` + `stitch=0/5/0`, `causal_overlap_frames=9`, `mask_cleanup_method={shrink_grow,components}`, `crop_planner={ema,lp_tracked,combined}`, `crop_upscale_mp`, `crop_resize_method`, `reverse_shot`, обязательный вывод `mask_preview_mp4`/`mask_preview_jpg` — до запуска через `👁 Превью маски` и после запуска/перезагрузки через `Видео / Маска / ↗ MP4`) | `video: VIDEO`, `prompt: PROMPT`, `references: IMAGES` | `video: VIDEO` | `gpu` |
+| `sam3_refine` | `h3.frame_range_mask` | Генератор `.npz` масок по диапазонам кадров (`0:24, 40, 100:end, 0::2`) | `—` | `mask: ANY` | `cpu` |
+| `sam3_refine` | `h3.mask_token_preview` | Визуализатор сетки `32×32` DiT-токенов поверх видео из `.npz` (`MP4 + JPG`) | `video: VIDEO` | `video: VIDEO` | `cpu` |
+| `sam3_refine` | `h3.subject_uncrop` | Вклейка обработанного кропа обратно в видео по `.npz` (+ `mask_preview_mp4`) | `video: VIDEO`, `crop_video: VIDEO` | `video: VIDEO` | `cpu` |
 | `x2_detail` | `h3.x2_detail` | Быстрый 2× декодер из латента (опционально) | `bundle: DRAFT_BUNDLE*` | `video: VIDEO` | `gpu` |
 | `upscalers` | `upscale.relayvsr` | Пост-апскейл RelayVSR ×2 / ×4 (INT8/BF16 Flash VAE) | `video: VIDEO*` | `video: VIDEO` | `gpu` |
 | `upscalers` | `upscale.seedvr2` | Пост-апскейл SeedVR2 3B INT8 ×2 | `video: VIDEO*` | `video: VIDEO` | `gpu` |
@@ -245,6 +248,7 @@ C:\Python310\python.exe -X utf8 -m tela_flow rebuild-index
   - `fusions`: `qkv_chunk`, `quant_norm`, `attn_gate`, `swiglu_quant`, `mlp_gate`, `cuda_graph`, `pdl`, `l2_pin`, `overlap_encode`;
   - `runtime`: `enc`, `dit`, `vae`, `total`, `text_evictions`, `heap_parks`, `streamed_blocks`, `ref_cache`;
   - `warnings`: все предупреждения `[tela:perf:warn]`. Если видите `text_evictions > 0` или `heap_parks > 0`, понизьте аппетит к VRAM (переключите референсы с `comfy_max` на `comfy_match` / `hd_2mp`, включите `CodecOPSD` или `StepCache`).
+- **Частичная маска звука (`--audio-mask`):** в ноде `tela.sampler_config` (секция `advanced`) доступно поле `audio_mask` (`0.4s-1.0s,2.2s-3.0s[:invert]` или `off`), требующее `audio_mode=forced` и несовместимое с `audio_range` (`--audio <path>:START-END`). Транслируется через `tela_cli_builder.py` в `--audio-mask` пересобранного `bin\tela.exe` (`2026-12-21`).
 - **Латенты `.regenerate`:** удачные дубли закрепляйте (`POST .../latents/{id}/pin`), по завершении сессии вызывайте `POST .../finish` с `{"discard_unpinned_latents": true}` — свободное место возвращается без потери MP4 и истории.
 - **Исторические запуски:** просмотр старых запусков в левой панели (включая запуски от Studio и CLI) восстанавливает их точный граф, очищает `undoStack` при переключении (`loadRun`), не перезаписывается кликами по заголовкам нод и защищает активный `workflow.json` от случайного затирания.
 

@@ -32,9 +32,9 @@
 <body>
 
 <div class="hero">
-  <div class="kicker">Knowledge Base · Skill #08 · v1.0 · 2026-12-20</div>
+  <div class="kicker">Knowledge Base · Skill #08 · v1.1 · 2026-12-21</div>
   <h1>Tessera <code>B4p</code>, <code>Motion_Repair 0.5</code>, <code>tile_safe</code> и <code>SAM3</code></h1>
-  <p>Проверенный стек максимального качества 2K в Tela 0.5.20 / Studio / Tela Flow: Stage 1, тайлы, защита от дубликатов (<code>001_robbie_dream</code>) и локальный монтаж плавающими масками.</p>
+  <p>Проверенный стек максимального качества 2K в пропатченном Tela 0.5.20 (<code>PR #15375</code> + <code>PR #15988</code>) / Studio / Tela Flow: Stage 1, тайлы, защита от дубликатов (<code>001_robbie_dream</code>) и локальный монтаж плавающими масками с <code>RUN B</code>, <code>lp_tracked</code> и <code>--reverse-shot</code>.</p>
 </div>
 
 <div class="grid2">
@@ -170,6 +170,39 @@
 </div>
 <figure><img src="../08_tessera_and_sam3_refinement/examples/20_sam3_v5_halo_root_cause.jpg" alt="Halo exact bounds"><figcaption><strong>Диагностика границ ореола (f210):</strong> зелёный — <code>car_masks_v2</code>, жёлтый — <code>grow=24</code>, голубой — <code>16×16×4</code> латентный max-pool; свечение совпадает с раздутой каймой.</figcaption></figure>
 <figure><img src="../08_tessera_and_sam3_refinement/examples/21_sam3_v5_halo_tight_stitch_fix.jpg" alt="Tight stitch fix"><figcaption><strong>CPU-проверка на тех же сырых кропах:</strong> переход с <code>12/14/5</code> на <code>tight(2/6/2)</code> / <code>ultra(0/5/0)</code> снимает ~95% ореола на <code>base_25 f210/f214</code> и 100% на <code>pdd8 f109</code>.</figcaption></figure>
+
+<h2 class="page-break">7. Финальный стек <code>SAM3 v6</code>: патч C++ (<code>PR #15375</code> + <code>#15988</code>), <code>lp_tracked</code> и <code>--reverse-shot</code></h2>
+<div class="card">
+  <strong>Внедрено в боевой <code>bin\tela.{exe,dll}</code></strong> (бэкап <code>bin\tela_0520.{exe,dll}</code>), Python <code>h3_sam3_crop_stitch.py</code> и Tela Flow <code>h3.sam3_refine</code> (дефолтной LoRA оставлена <code>taomate_lms</code>):
+  <ul>
+    <li><strong>C++ движок (0 B spills, <code>ptxas sm_89</code>):</strong> <code>--mask-token-align on</code> (<code>PR #15375 x_blend_weight</code>), <code>k_mask_levels=256</code>, <code>grow_shape=round</code>, <code>feather_mode=outward</code> (<code>max(core, blur(dilate(core)))</code>), <code>--diff-diffusion-softness 0.2</code> и <code>PR #15988</code> (<code>x - sigma*(eff_m*velocity)</code>).</li>
+    <li><strong>Дефолты <code>RUN B</code>:</strong> <code>grow=6 round, feather=6 outward, dd=on (soft=0.2), tok32=on, stitch=0/5/0</code> для <code>refine_face/refine_object/replace</code> (<code>remove: 18/10/4/10/2</code>). Также добавлены 3D-очистка <code>--mask-cleanup-*</code> и пурпурный контур реальных <code>32×32</code> DiT-токенов в превью.</li>
+    <li><strong>Опции:</strong> <strong><code>--crop-planner lp_tracked</code></strong> (детерминированный HiGHS LP <code>5/5</code>, фикс бага SciPy 1.15.1 <code>median_filter</code> → <code>_median_filter_1d</code>; <code>0</code> обрезаний на <code>sofia s1</code>/<code>bender s2</code>, <code>0.0 px</code> хода на <code>sofia s2</code>/<code>bender s1</code>; <code>ema</code> остаётся дефолтом для плавного наезда) и <strong><code>--reverse-shot</code></strong> (обратный ход от самого чёткого финального кадра).</li>
+    <li><strong>WDDM-заметка:</strong> при <code>~2.6–3.2 GiB</code> фоновых окон на рабочем столе и малых кропах ставьте <code>--vram-budget 17gb</code>, чтобы избежать WDDM-свопа и удержать <code>ring=block</code> (<code>peak ~16.8 GiB</code>).</li>
+  </ul>
+</div>
+
+<table style="font-size:7.2pt;">
+  <thead><tr><th>Динамический прогон (<code>2688×1152</code>, <code>302/302</code>)</th><th style="white-space:nowrap;">Время</th><th style="white-space:nowrap;"><code>f24/f109/f170</code> <code>yb&gt;25</code></th><th style="white-space:nowrap;"><code>f210/214/304/359</code></th><th style="white-space:nowrap;"><code>f304/f359</code> <code>lap</code></th><th style="white-space:nowrap;">Стык <code>f115→116</code></th></tr></thead>
+  <tbody>
+    <tr><td style="white-space:nowrap;"><code>v5 turbo_v4</code> (<code>0.5.20, 24/0</code>)</td><td style="white-space:nowrap;">779.7 s</td><td style="white-space:nowrap;">2061 / 4005 / 4326</td><td style="white-space:nowrap;">413 / 244 / 167 / 92</td><td style="white-space:nowrap;">1028 / 1948</td><td style="white-space:nowrap;">55.35</td></tr>
+    <tr><td style="white-space:nowrap;"><strong><code>v6 turbo_v4</code></strong> (<code>RUN B + s2 REV</code>)</td><td style="white-space:nowrap;"><strong>916.2 s</strong></td><td style="white-space:nowrap;"><strong>59 / 185 / 309</strong></td><td style="white-space:nowrap;"><strong>0 / 0 / 0 / 0</strong></td><td style="white-space:nowrap;"><strong>1366 / 2739 (+41%)</strong></td><td style="white-space:nowrap;"><strong>51.59</strong></td></tr>
+    <tr><td style="white-space:nowrap;"><code>v5 base_25</code> (<code>0.5.20, 24/0</code>)</td><td style="white-space:nowrap;">1874.8 s</td><td style="white-space:nowrap;">1240 / 3055 / 931</td><td style="white-space:nowrap;">1216 / 57 / 231 / 10</td><td style="white-space:nowrap;">754 / 1811</td><td style="white-space:nowrap;">56.52</td></tr>
+    <tr><td style="white-space:nowrap;"><strong><code>v6 base_25</code></strong> (<code>RUN B + s2 REV</code>)</td><td style="white-space:nowrap;"><strong>871.2 s*</strong></td><td style="white-space:nowrap;"><strong>10 / 36 / 30</strong></td><td style="white-space:nowrap;"><strong>0 / 0 / 0 / 0</strong></td><td style="white-space:nowrap;"><strong>795 / 2376 (+31%)</strong></td><td style="white-space:nowrap;"><strong>45.30 (−20%)</strong></td></tr>
+  </tbody>
+</table>
+<p style="font-size:7.2pt;color:#475569;margin:1px 0 4px 0;">*В <code>v6 base_25</code> заново посчитан <code>s0</code> (<code>790.8 s</code>), а <code>s1</code> (<code>545.0 s</code>) и <code>s2_rev</code> (<code>491.1 s</code>) переиспользованы из идентичных <code>RUN B</code> прогонов (<code>seed=202650</code>, тот же SHA256 движка). На <code>s1</code> сырой <code>mean_yb25</code> упал <code>3060.5 → 640.9 (−79.1%)</code>, на <code>s2</code> — <code>782.2 → 138.6 (−82.3%)</code>.</p>
+
+<div class="grid2">
+  <figure><img src="../08_tessera_and_sam3_refinement/examples/22_sam3_v5_cpp_ab_raw_halo_zoom.jpg" alt="Raw halo zoom A/B"><figcaption><strong>Сырые зумы <code>s1</code> (до вклейки):</strong> <code>RUN A</code> (<code>tok32+256</code>) убирает жёлтый ореол; <code>RUN B</code> (<code>6 round + 6 outward + DD Soft 0.2</code>) держит ещё и точный силуэт.</figcaption></figure>
+  <figure><img src="../08_tessera_and_sam3_refinement/examples/23_sam3_v5_cpp_ab_stitched_0_5_0.jpg" alt="Stitched 0/5/0 A/B"><figcaption><strong>Склейка <code>tight_stitch(0/5/0)</code>:</strong> широкий <code>grow=24</code> (<code>RUN A</code>) сдвигает кузов и срезает колесо на <code>f170</code>; <code>RUN B</code> ложится пиксель в пиксель.</figcaption></figure>
+</div>
+<div class="grid2 page-break" style="margin-top:0;">
+  <figure><img src="../08_tessera_and_sam3_refinement/examples/24_sam3_s2_reverse_shot_vs_fwd.jpg" alt="s2 reverse-shot vs forward"><figcaption><strong><code>s2 --reverse-shot</code> vs Forward:</strong> старт с <code>f359</code> дал +13.6% сред. резкости, +28.4% на <code>f359</code>, чистый край <code>f290</code> и насыщенный алый цвет.</figcaption></figure>
+  <figure><img src="../08_tessera_and_sam3_refinement/examples/25_sam3_lp_planner_vs_ema_0clip.jpg" alt="LP planner vs EMA"><figcaption><strong><code>lp_tracked</code> vs <code>EMA</code>:</strong> на <code>sofia f201</code> и <code>bender f324</code> LP-планировщик полностью убирает <code>MASK_CLIPPED_BY_BOX</code>.</figcaption></figure>
+</div>
+<figure><img src="../08_tessera_and_sam3_refinement/examples/26_sam3_v6_full_tv4_vs_base25.jpg" alt="Full v6 turbo_v4 vs base_25"><figcaption><strong>Итоговое сравнение <code>v5</code> vs <code>v6</code> (<code>ref2v_turbo_v4</code> и <code>base_25</code>, <code>2688×1152</code>):</strong> <code>yb&gt;25 = 0</code> на <code>f210/f214/f304/f359</code>, ноль ореолов и выбеливания, чёткий задний план.</figcaption></figure>
+<figure><img src="../08_tessera_and_sam3_refinement/examples/27_sam3_v6_seamfix_f115_116.jpg" alt="Causal continuation seamfix f115 to f116"><figcaption><strong>Фикс стыка <code>s0 → s1</code> (<code>f115→f116</code>, в плеере <code>16 fps</code>: <code>77→78</code>):</strong> 9-кадровое причинное продолжение (<code>mask=0</code>) снизило <code>car_mad</code> с <code>50.52 → 26.83</code> (<code>turbo_v4</code>) и <code>44.36 → 26.73</code> (<code>base_25</code>, vs <code>BASE=25.58</code>); ореол <code>f170</code> упал <code>527 → 2</code> и <code>80 → 15</code>. Встроено флагом <code>--causal-overlap-frames 9</code> вместе с <code>components</code>, <code>combined</code>, <code>crop_upscale_mp</code>, <code>resize_method</code> и CPU-нодами Flow <code>h3.frame_range_mask</code>, <code>h3.mask_token_preview</code>, <code>h3.subject_uncrop</code> (32 ноды).</figcaption></figure>
 
 </body>
 </html>

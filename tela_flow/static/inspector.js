@@ -97,6 +97,7 @@ export function renderParamsInspector({
   onDeleteNode,
   sam3MaskPreview = null,
   onPreviewSam3Mask = null,
+  runState = null,
 }) {
   container.replaceChildren();
   if (!nodeId || !nodeData) {
@@ -194,29 +195,47 @@ export function renderParamsInspector({
   container.appendChild(diag);
   updateParamsDiagnosticsDOM(container, planState);
 
-  if (nodeData.type === "h3.sam3_refine" && sam3MaskPreview) {
+  const runMaskMp4Url = runState?.outputs?.mask_preview_mp4?.url || "";
+  const runMaskJpgUrl = runState?.outputs?.mask_preview_jpg?.url || "";
+  const hasRunMask = Boolean(runMaskMp4Url || runMaskJpgUrl);
+  const effSam3Preview = sam3MaskPreview || (hasRunMask
+    ? {
+        loading: false,
+        error: "",
+        fromRun: true,
+        data: {
+          preview_mp4_url: runMaskMp4Url,
+          preview_jpg_url: runMaskJpgUrl,
+          warnings: [],
+        },
+      }
+    : null);
+
+  if (["h3.sam3_refine", "h3.mask_token_preview", "h3.subject_uncrop"].includes(nodeData.type) && effSam3Preview) {
     const box = document.createElement("div");
     box.className = "tf-mask-preview-box";
     const hdrEl = document.createElement("div");
     hdrEl.className = "tf-diag-hdr";
-    hdrEl.textContent = "Превью рабочей маски (на исходнике)";
+    hdrEl.textContent = effSam3Preview.fromRun
+      ? "Рабочая маска этой генерации (из запуска)"
+      : "Превью рабочей маски (на исходнике)";
     box.appendChild(hdrEl);
 
-    if (sam3MaskPreview.loading) {
+    if (effSam3Preview.loading) {
       const wait = document.createElement("div");
       wait.className = "tf-diag-note";
       wait.textContent = "Готовлю оверлей рабочей маски (CPU, без запуска tela.exe)...";
       box.appendChild(wait);
-    } else if (sam3MaskPreview.error) {
+    } else if (effSam3Preview.error) {
       const errEl = document.createElement("div");
       errEl.className = "tf-diag-err";
-      errEl.textContent = `⛔ ${sam3MaskPreview.error}`;
+      errEl.textContent = `⛔ ${effSam3Preview.error}`;
       box.appendChild(errEl);
-    } else if (sam3MaskPreview.data) {
-      const pv = sam3MaskPreview.data;
+    } else if (effSam3Preview.data) {
+      const pv = effSam3Preview.data;
       const legend = document.createElement("div");
       legend.className = "tf-diag-note";
-      legend.textContent = "Зелёный = маска в tela.exe · Жёлтый контур = мягкая вклейка · Голубая рамка = кроп · Красный = обрезка!";
+      legend.textContent = "Зелёный = маска в tela.exe · Жёлтый = мягкая вклейка · Пурпурный = 32×32 токены DiT · Голубой = кроп · Красный = обрезка! · [REV] = обратный ход";
       box.appendChild(legend);
 
       if (pv.preview_mp4_url) {
@@ -473,6 +492,47 @@ export function renderProvenanceInspector({ container, run, nodeId, logs }) {
         perfBox.appendChild(wd);
       }
       container.appendChild(perfBox);
+    }
+
+    if (nstate.outputs?.mask_preview_mp4?.url || nstate.outputs?.mask_preview_jpg?.url) {
+      const mBox = document.createElement("div");
+      mBox.className = "tf-mask-preview-box";
+      const mHdr = document.createElement("div");
+      mHdr.className = "tf-diag-hdr";
+      mHdr.textContent = "Рабочая маска запуска";
+      mBox.appendChild(mHdr);
+      if (nstate.outputs.mask_preview_mp4?.url) {
+        const mv = document.createElement("video");
+        mv.className = "tf-mask-preview-media";
+        mv.src = nstate.outputs.mask_preview_mp4.url;
+        mv.controls = true;
+        mv.loop = true;
+        mv.muted = true;
+        mv.playsInline = true;
+        mBox.appendChild(mv);
+      }
+      const mLinks = document.createElement("div");
+      mLinks.className = "tf-mask-preview-links";
+      if (nstate.outputs.mask_preview_mp4?.url) {
+        const a1 = document.createElement("a");
+        a1.className = "tf-mini-btn";
+        a1.href = nstate.outputs.mask_preview_mp4.url;
+        a1.target = "_blank";
+        a1.rel = "noopener";
+        a1.textContent = "Открыть MP4 маски";
+        mLinks.appendChild(a1);
+      }
+      if (nstate.outputs.mask_preview_jpg?.url) {
+        const a2 = document.createElement("a");
+        a2.className = "tf-mini-btn";
+        a2.href = nstate.outputs.mask_preview_jpg.url;
+        a2.target = "_blank";
+        a2.rel = "noopener";
+        a2.textContent = "Открыть JPG маски";
+        mLinks.appendChild(a2);
+      }
+      mBox.appendChild(mLinks);
+      container.appendChild(mBox);
     }
 
     const rawDet = document.createElement("details");

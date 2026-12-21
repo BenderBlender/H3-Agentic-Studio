@@ -1046,6 +1046,7 @@ export function createNodeElement({
     el.appendChild(pbox);
   } else {
     const previewUrl = vidOut?.url || bundleOut?.draft_url || "";
+    const maskPreviewUrl = outputs.mask_preview_mp4?.url || "";
     if (previewUrl && previewUrl.toLowerCase().endsWith(".mp4")) {
       const pbox = document.createElement("div");
       pbox.className = "tf-node-preview";
@@ -1054,6 +1055,39 @@ export function createNodeElement({
       vid.controls = true;
       vid.preload = "metadata";
       vid.src = previewUrl;
+      if (maskPreviewUrl) {
+        const tabs = document.createElement("div");
+        tabs.className = "tf-preview-tabs";
+        const btnVid = document.createElement("button");
+        btnVid.type = "button";
+        btnVid.className = "tf-mini-btn active";
+        btnVid.textContent = "Видео";
+        const btnMask = document.createElement("button");
+        btnMask.type = "button";
+        btnMask.className = "tf-mini-btn";
+        btnMask.textContent = "Маска";
+        btnMask.title = "Показать рабочую маску, использованную в этой генерации";
+        const extMask = document.createElement("a");
+        extMask.className = "tf-mini-btn";
+        extMask.href = maskPreviewUrl;
+        extMask.target = "_blank";
+        extMask.rel = "noopener";
+        extMask.textContent = "↗ MP4";
+        extMask.title = "Открыть видео рабочей маски в новой вкладке";
+        const switchSrc = (useMask) => {
+          btnVid.classList.toggle("active", !useMask);
+          btnMask.classList.toggle("active", useMask);
+          const nextSrc = useMask ? maskPreviewUrl : previewUrl;
+          if (vid.getAttribute("src") !== nextSrc) {
+            vid.src = nextSrc;
+            vid.load();
+          }
+        };
+        btnVid.onclick = () => switchSrc(false);
+        btnMask.onclick = () => switchSrc(true);
+        tabs.append(btnVid, btnMask, extMask);
+        pbox.appendChild(tabs);
+      }
       pbox.appendChild(vid);
       el.appendChild(pbox);
     } else if (previewUrl && /\.(png|jpe?g|webp)$/i.test(previewUrl)) {

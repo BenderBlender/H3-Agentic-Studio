@@ -535,6 +535,7 @@ function renderRightInspector() {
     onDeleteNode: (id) => canvas.deleteNode(id),
     sam3MaskPreview: nid ? (state.sam3MaskPreviews[nid] || null) : null,
     onPreviewSam3Mask: (id) => handlePreviewSam3Mask(id),
+    runState: nid ? (state.run?.nodes?.[nid] || null) : null,
   });
 
   renderProvenanceInspector({

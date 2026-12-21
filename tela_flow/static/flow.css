@@ -472,6 +472,17 @@ html, body {
   max-height: 190px;
   display: block;
 }
+.tf-preview-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 5px;
+}
+.tf-preview-tabs .tf-mini-btn.active {
+  background: #047857;
+  border-color: #34d399;
+  color: #ecfdf5;
+}
 
 /* Synchronized A/B Compare */
 .tf-compare-box { display: flex; flex-direction: column; gap: 6px; }

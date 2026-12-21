@@ -83,10 +83,14 @@ https://github.com/BenderBlender/H3-Agentic-Studio/raw/main/docs/assets/demo_sam
   - Рецепт `tessera_lms` (`σ = 0.90 → 0.65 → 0.35 → 0.0`, `Spark OFF`, `TaoMate-H3 1.0:branch + LMS v1.0 r64 0.85:branch`, `CFG 1`, `--spatial-tile high_vram`, `--video-ref-crop per_tile`, `--dc-match frame`, `--frame-match dc_transient`) + пресет **`HQ 5-step`** (`tessera_lms_hq5`, `0.75..0.0`).
   - Режим **`--prompt-mode tile_safe`** для широких сцен с пустым небом/водой — предотвращает дублирование `<Picture N>` объектов в пустых тайлах на высоком `σ`.
   - Классический **`Open H3 Regenerate 2K`** (`IC up4_nosharp` / `IC hf8` / `Classic 5-step`) сохранён как выбираемый профиль ([`docs/OPEN_H3_REGENERATE.md`](docs/OPEN_H3_REGENERATE.md)).
-- **`SAM3 Floating-Mask Crop & Stitch` (`h3.sam3_refine`)** ([`tools/h3_sam3_crop_stitch.py`](tools/h3_sam3_crop_stitch.py), [`tela_flow/packs/sam3_refine/`](tela_flow/packs/sam3_refine/pack.py)):
+- **`SAM3 Floating-Mask Crop & Stitch v6` (`h3.sam3_refine`)** ([`tools/h3_sam3_crop_stitch.py`](tools/h3_sam3_crop_stitch.py), [`tela_flow/packs/sam3_refine/`](tela_flow/packs/sam3_refine/pack.py)):
   - Точечная доработка или замена отдельных персонажей/объектов (включая реквизит вроде флага или автомобиля) по трекинг-маске `0..N-1` с вычитанием перекрытий (без заполнения перекрытых кадров).
+  - **Бесшовная склейка сегментов (`causal_overlap_frames=9`):** каждый следующий сегмент получает 9 отрендеренных контекстных кадров (3 каузальных слота VAE) с `mask=0`, что убирает скачки масштаба и формы на стыках.
+  - **Анти-ореол `RUN B` по умолчанию:** `grow_shape=round`, `feather_mode=outward`, `diff_diffusion=on` (`softness=0.2`), `mask_token_align=on`, `k_mask_levels=256`, `grow=6/feather=6/stitch=0/5/close=0` (`−79%` тёплого ореола на солнечных контурах).
+  - **Планировщик кропа и реверс:** опциональный детерминированный планировщик `--crop-planner lp_tracked` (HiGHS LP, 0 вылетов за бокс) и `--reverse-shot` (улучшает чёткость удаляющихся объектов).
+  - **Обязательный предпросмотр маски (`*_mask_preview.mp4/.jpg`):** генерируется при каждом запуске и доступен в Flow прямо на карточке ноды (`Видео / Маска / ↗ MP4`) и в инспекторе.
   - Дефолтный пресет **`taomate_lms`** с эскалацией (`base_25` / `ref2v_turbo_v4` → `ref2v_turbo8`), управлением весом LoRA и пользовательскими LoRA-файлами.
-  - Защита от тёплого ореола на солнечных контурах (`grow_px=6..8`, `stitch_grow_px=0..2`, `stitch_feather_px=5..6`, `mask_close_px=0..2`) и предпросмотр маски (`*_mask_preview.mp4/.jpg`).
+- **Маска перегенерации аудио (`--audio-mask`):** в `tela.sampler_config` добавлена выборочная перегенерация аудиоинтервалов (`0.4s-1.0s,2.2s-3.0s[:invert]`) при `audio_mode=forced`.
 - **Улучшенный Stage 1 (Draft `#10`) и `Motion_Repair 0.5`:**
   - Базовый черновик `#10` (`turbo_8step_dynamic_cfg`, `FL2VA INT8`, `Spark OFF`, `FP16 Ref VAE`, `CodecOPSD OFF` по умолчанию).
   - Опциональный `Motion_Repair 0.5` (`--draft-profile turbo_v4_mr05`) повышает резкость и стабильность (`lap_var +47%`), с обязательным предупреждением о лёгком сдвиге траектории камеры.

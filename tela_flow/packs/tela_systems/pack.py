@@ -135,6 +135,7 @@ def _compile_sampler_config(params: dict[str, Any], inputs: dict[str, Any], ctx:
     rope = str(params.get("window_rope") or "local").strip().lower()
     amode = str(params.get("audio_mode") or "generate").strip().lower()
     arange = str(params.get("audio_range") or "").strip()
+    amask = str(params.get("audio_mask") or "").strip()
     pins = str(params.get("pins") or "").strip()
     kf_until = float(params.get("keyframe_until") if params.get("keyframe_until") is not None else 0.9)
     remake = str(params.get("remake") or "off").strip().lower()
@@ -147,6 +148,16 @@ def _compile_sampler_config(params: dict[str, Any], inputs: dict[str, Any], ctx:
         errs.append("Shift должен иметь вид `12/3` или числа")
     if arange and not re.match(r"^\d+(?:\.\d+)?(?:s|ms)-\d+(?:\.\d+)?(?:s|ms)$", arange, re.IGNORECASE):
         errs.append("Диапазон аудио должен иметь формат `0.4s-2.8s` или `400ms-2800ms`.")
+    if amask and amask.lower() not in ("off", "none") and not re.match(
+        r"^\d+(?:\.\d+)?(?:s|ms)-\d+(?:\.\d+)?(?:s|ms)(?:\s*,\s*\d+(?:\.\d+)?(?:s|ms)-\d+(?:\.\d+)?(?:s|ms))*(?::invert)?$",
+        amask,
+        re.IGNORECASE,
+    ):
+        errs.append("Маска аудио должна иметь формат `0.4s-1.0s,2.2s-3.0s[:invert]` или `off`.")
+    if arange and amask and amask.lower() not in ("off", "none"):
+        errs.append("Нельзя одновременно задать диапазон аудио (lock) и маску аудио (`--audio-mask`).")
+    if amask and amask.lower() not in ("off", "none") and amode != "forced":
+        errs.append("Маска аудио (`--audio-mask`) требует `audio_mode=forced` и входную аудиодорожку.")
     if pins:
         pin_toks = [t.strip().lower() for t in pins.split(",") if t.strip()]
         if not pin_toks or any((t != "none" and not re.match(r"^\d+$", t)) for t in pin_toks):
@@ -159,6 +170,7 @@ def _compile_sampler_config(params: dict[str, Any], inputs: dict[str, Any], ctx:
         make_feature("neg", "Neg-промт: ON" if neg else "Neg-промт: OFF", "on" if neg else "off"),
         make_feature("windows", f"Окна: {wf_n}f ({rope})" if wf_n > 0 else "1 окно (авто)", "on" if wf_n > 0 else "auto"),
         make_feature("audio", f"Audio: {amode}", "off" if amode == "none" else "on"),
+        make_feature("audio_mask", f"AudioMask: {amask}" if amask and amask.lower() not in ("off", "none") else "AudioMask: OFF", "on" if amask and amask.lower() not in ("off", "none") else "off"),
     ]
     cfg = {
         "sampler": samp,
@@ -171,6 +183,7 @@ def _compile_sampler_config(params: dict[str, Any], inputs: dict[str, Any], ctx:
         "window_rope": rope,
         "audio_mode": amode,
         "audio_range": arange,
+        "audio_mask": amask,
         "pins": pins,
         "keyframe_until": kf_until,
         "remake": remake,
@@ -520,6 +533,7 @@ PACK = PackManifest(
                 WidgetSpec("window_rope", "select", "Window RoPE", default="local", options=("local", "global"), section="advanced"),
                 WidgetSpec("audio_mode", "select", "Аудио режим", default="generate", options=("generate", "forced", "none")),
                 WidgetSpec("audio_range", "text", "Диапазон аудио", default="", placeholder="0.4s-2.8s", section="advanced"),
+                WidgetSpec("audio_mask", "text", "Маска аудио (перегенерация)", default="", placeholder="0.4s-1.0s,2.2s-3.0s[:invert]", section="advanced"),
                 WidgetSpec("pins", "text", "Keyframe Pins", default="", placeholder="0,none,24", section="advanced"),
                 WidgetSpec("keyframe_until", "slider", "Keyframe Until", default=0.9, min=0.0, max=1.0, step=0.05, section="advanced"),
                 WidgetSpec("remake", "select", "Viggle Remake режим", default="off", options=("off", "on"), section="advanced"),

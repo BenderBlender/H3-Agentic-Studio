@@ -8,6 +8,7 @@ from typing import Any
 from tela_flow.catalog import resolve_catalog_model
 from tela_flow.contracts import (
     NodeSpec,
+    PORT_ANY,
     PORT_IMAGES,
     PORT_PROMPT,
     PORT_VIDEO,
@@ -160,15 +161,54 @@ def _compile_sam3(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str,
     if feather_px < 0:
         feather_px = int(preset["feather_px"])
     stitch_grow_px = int(params.get("stitch_grow_px") if params.get("stitch_grow_px") is not None else -1)
+    if stitch_grow_px < 0:
+        stitch_grow_px = int(preset.get("stitch_grow_px", grow_px))
     stitch_feather_px = int(params.get("stitch_feather_px") if params.get("stitch_feather_px") is not None else -1)
-    mask_close_px = max(0, int(params.get("mask_close_px") if params.get("mask_close_px") is not None else 5))
+    if stitch_feather_px < 0:
+        stitch_feather_px = int(preset.get("stitch_feather_px", feather_px))
+    mask_close_px = int(params.get("mask_close_px") if params.get("mask_close_px") is not None else -1)
+    if mask_close_px < 0:
+        mask_close_px = int(preset.get("mask_close_px", 0))
     mask_smooth_frames = max(1, int(params.get("mask_smooth_frames") if params.get("mask_smooth_frames") is not None else 3))
     color_smooth_alpha = float(params.get("color_smooth_alpha") if params.get("color_smooth_alpha") is not None else 0.25)
     color_smooth_alpha = max(0.01, min(1.0, color_smooth_alpha))
     fade_frames = max(0, int(params.get("fade_frames") if params.get("fade_frames") is not None else 0))
-    diff_diffusion = str(params.get("diff_diffusion") or "auto").strip().lower()
-    if diff_diffusion not in ("auto", "off"):
-        diff_diffusion = "auto"
+    grow_shape = str(params.get("grow_shape") or preset.get("grow_shape", "round")).strip().lower()
+    if grow_shape not in ("round", "square"):
+        grow_shape = "round"
+    feather_mode = str(params.get("feather_mode") or preset.get("feather_mode", "outward")).strip().lower()
+    if feather_mode not in ("outward", "symmetric"):
+        feather_mode = "outward"
+    diff_diffusion = str(params.get("diff_diffusion") or preset.get("diff_diffusion", "on")).strip().lower()
+    if diff_diffusion not in ("on", "auto", "off"):
+        diff_diffusion = "on"
+    raw_dds = params.get("diff_diffusion_softness")
+    diff_diffusion_softness = -1.0 if (raw_dds is None or raw_dds == "") else float(raw_dds)
+    if diff_diffusion_softness < 0.0:
+        diff_diffusion_softness = float(preset.get("diff_diffusion_softness", 0.2))
+    diff_diffusion_softness = max(0.0, min(1.0, diff_diffusion_softness))
+    mask_token_align = str(params.get("mask_token_align") or "on").strip().lower()
+    if mask_token_align not in ("on", "off"):
+        mask_token_align = "on"
+    mask_cleanup_method = str(params.get("mask_cleanup_method") or "shrink_grow").strip().lower()
+    if mask_cleanup_method not in ("shrink_grow", "components"):
+        mask_cleanup_method = "shrink_grow"
+    mask_cleanup_min_area = max(0, int(params.get("mask_cleanup_min_area") if params.get("mask_cleanup_min_area") is not None else 500))
+    mask_cleanup_shrink = max(0, int(params.get("mask_cleanup_shrink") if params.get("mask_cleanup_shrink") is not None else 0))
+    mask_cleanup_min_frames = max(1, int(params.get("mask_cleanup_min_frames") if params.get("mask_cleanup_min_frames") is not None else 1))
+    mask_cleanup_edge_grow = max(0, int(params.get("mask_cleanup_edge_grow") if params.get("mask_cleanup_edge_grow") is not None else 0))
+    crop_planner = str(params.get("crop_planner") or "ema").strip().lower()
+    if crop_planner not in ("ema", "lp_tracked", "combined"):
+        crop_planner = "ema"
+    crop_upscale_mp = max(0.0, min(4.0, float(params.get("crop_upscale_mp") if params.get("crop_upscale_mp") is not None else 0.0)))
+    crop_resize_method = str(params.get("crop_resize_method") or "auto").strip().lower()
+    if crop_resize_method not in ("auto", "lanczos", "bicubic"):
+        crop_resize_method = "auto"
+    causal_overlap_frames = max(0, min(9, int(params.get("causal_overlap_frames") if params.get("causal_overlap_frames") is not None else 9)))
+    lp_movement_cost = max(0.01, float(params.get("lp_movement_cost") if params.get("lp_movement_cost") is not None else 1.0))
+    lp_min_padding = max(0.0, min(1.0, float(params.get("lp_min_padding") if params.get("lp_min_padding") is not None else 0.7)))
+    lp_end_tightening = max(0.0, min(1.0, float(params.get("lp_end_tightening") if params.get("lp_end_tightening") is not None else 0.0)))
+    reverse_shot = bool(params.get("reverse_shot", False))
     denoise = float(params.get("denoise") or 0.0)
     if denoise <= 0:
         denoise = float(preset["denoise"])
@@ -181,15 +221,15 @@ def _compile_sam3(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str,
     if mode == "refine_object" and cw < 768 and ch < 768:
         warns.append("Для крупных объектов ставьте crop_size >= исходному боксу (напр. 1024×1024), иначе детали замылятся при даунскейле.")
 
-    if mode == "replace" and diff_diffusion == "auto" and feather_px > 0:
-        warns.append("В режиме replace размытая маска + diff_diffusion=auto может выбелить цвет исходного объекта. Для жёсткой замены ставьте diff_diffusion=off, feather_px=0 и stitch_feather_px=5..6.")
+    if mode == "replace" and diff_diffusion != "off" and feather_px > 0 and feather_mode == "symmetric":
+        warns.append("В режиме replace симметричное размытие + diff_diffusion может выбелить цвет исходного объекта. Используйте feather_mode=outward (по умолч.) + diff_diffusion_softness=0.2.")
     eff_sg_warn = stitch_grow_px if stitch_grow_px >= 0 else grow_px
     eff_sf_warn = stitch_feather_px if stitch_feather_px >= 0 else feather_px
     if mode == "replace" and diff_diffusion == "off" and grow_px >= 20 and (eff_sg_warn >= 10 or eff_sf_warn >= 12):
         warns.append(
             f"Широкая маска (grow_px={grow_px}, stitch_grow={eff_sg_warn}, stitch_feather={eff_sf_warn}) при diff_diffusion=off "
             "может дать тёплый жёлтый ореол над краями объекта (как на base_25 f210/f214 и pdd8 f109). "
-            "Если маска уже закрывает объект и тень, снизьте grow_px до 6..8, stitch_grow_px до 0..2 и stitch_feather_px до 5..6."
+            "Рекомендуемый стек: grow=6 round, feather=6 outward, dd=on (soft=0.2), stitch=0/5/0."
         )
 
     vin = inputs.get("video") or {}
@@ -200,27 +240,47 @@ def _compile_sam3(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str,
     features = [
         make_feature("mode", f"SAM3: {mode}", "on"),
         make_feature("lora", lora_chip_label, lora_chip_state),
-        make_feature("crop", f"{cw}×{ch} (pad {pad_factor:g})", "on"),
+        make_feature("edge", f"DD:{diff_diffusion}({diff_diffusion_softness:g}) {grow_shape}/{feather_mode}", "on" if diff_diffusion != "off" else "off"),
+        make_feature("crop", f"{cw}×{ch} ({crop_planner})", "on"),
         make_feature("spark", f"Spark: {spark.upper()}", "on" if spark == "on" else "off"),
         make_feature("min_seg", f"Мин. сегмент: {min_seg} к.", "on"),
         make_feature("refs", f"Рефов: {len(refs)} (:max)" if refs else "Без фото-рефов", "on" if refs else "off"),
     ]
+    if reverse_shot:
+        features.append(make_feature("reverse", "Reverse Shot", "on"))
     effective = {
         "mode": mode,
         "track_text": track_text,
         "masks_npz": masks_path,
         "crop_size": f"{cw}x{ch}",
         "pad_factor": pad_factor,
+        "crop_planner": crop_planner,
+        "crop_upscale_mp": crop_upscale_mp,
+        "crop_resize_method": crop_resize_method,
+        "causal_overlap_frames": causal_overlap_frames,
+        "lp_movement_cost": lp_movement_cost,
+        "lp_min_padding": lp_min_padding,
+        "lp_end_tightening": lp_end_tightening,
+        "reverse_shot": reverse_shot,
         "knots": ",".join(f"{k:g}" for k in knots),
         "grow_px": grow_px,
         "feather_px": feather_px,
+        "grow_shape": grow_shape,
+        "feather_mode": feather_mode,
         "stitch_grow_px": stitch_grow_px,
         "stitch_feather_px": stitch_feather_px,
         "mask_close_px": mask_close_px,
         "mask_smooth_frames": mask_smooth_frames,
+        "mask_cleanup_method": mask_cleanup_method,
+        "mask_cleanup_min_area": mask_cleanup_min_area,
+        "mask_cleanup_shrink": mask_cleanup_shrink,
+        "mask_cleanup_min_frames": mask_cleanup_min_frames,
+        "mask_cleanup_edge_grow": mask_cleanup_edge_grow,
         "color_smooth_alpha": color_smooth_alpha,
         "fade_frames": fade_frames,
         "diff_diffusion": diff_diffusion,
+        "diff_diffusion_softness": diff_diffusion_softness,
+        "mask_token_align": mask_token_align,
         "lora_preset": lora_preset,
         "lora_strength": lora_strength,
         "lora_file": lora_file_resolved or (lora_file if lora_file.lower() in ("auto", "none") else ""),
@@ -278,13 +338,29 @@ def _execute_sam3(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -> d
         "--knots", eff["knots"],
         "--grow-px", str(eff["grow_px"]),
         "--feather-px", str(eff["feather_px"]),
+        "--grow-shape", str(eff["grow_shape"]),
+        "--feather-mode", str(eff["feather_mode"]),
         "--stitch-grow-px", str(eff["stitch_grow_px"]),
         "--stitch-feather-px", str(eff["stitch_feather_px"]),
         "--mask-close-px", str(eff["mask_close_px"]),
         "--mask-smooth-frames", str(eff["mask_smooth_frames"]),
+        "--mask-cleanup-method", str(eff["mask_cleanup_method"]),
+        "--mask-cleanup-min-area", str(eff["mask_cleanup_min_area"]),
+        "--mask-cleanup-shrink", str(eff["mask_cleanup_shrink"]),
+        "--mask-cleanup-min-frames", str(eff["mask_cleanup_min_frames"]),
+        "--mask-cleanup-edge-grow", str(eff["mask_cleanup_edge_grow"]),
         "--color-smooth-alpha", str(eff["color_smooth_alpha"]),
         "--fade-frames", str(eff["fade_frames"]),
         "--diff-diffusion", str(eff["diff_diffusion"]),
+        "--diff-diffusion-softness", f"{float(eff['diff_diffusion_softness']):g}",
+        "--mask-token-align", str(eff["mask_token_align"]),
+        "--crop-planner", str(eff["crop_planner"]),
+        "--crop-upscale-mp", f"{float(eff['crop_upscale_mp']):g}",
+        "--crop-resize-method", str(eff["crop_resize_method"]),
+        "--causal-overlap-frames", str(eff["causal_overlap_frames"]),
+        "--lp-movement-cost", f"{float(eff['lp_movement_cost']):g}",
+        "--lp-min-padding", f"{float(eff['lp_min_padding']):g}",
+        "--lp-end-tightening", f"{float(eff['lp_end_tightening']):g}",
         "--lora-preset", str(eff["lora_preset"]),
         "--lora-strength", f"{float(eff.get('lora_strength', -1.0)):g}",
         "--lora-mode", str(eff.get("lora_mode") or "branch"),
@@ -297,6 +373,8 @@ def _execute_sam3(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -> d
         "--models", str(resolve_base_models_root()),
         "--bin", str(BIN_DIR),
     ]
+    if eff.get("reverse_shot"):
+        cmd.append("--reverse-shot")
     if eff.get("lora_cli_specs"):
         for lspec in eff["lora_cli_specs"]:
             cmd.extend(["--lora-spec", str(lspec)])
@@ -343,6 +421,183 @@ def _execute_sam3(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -> d
         "telemetry": parse_tela_telemetry(lines),
         "outputs": outputs,
     }
+
+
+def _compile_frame_range_mask(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+    errs: list[str] = []
+    w = max(2, int(params.get("width") or 1344))
+    h = max(2, int(params.get("height") or 576))
+    n = max(1, int(params.get("frames") or 124))
+    fps = max(1.0, float(params.get("fps") or 24.0))
+    ranges = str(params.get("ranges") or "0:24").strip()
+    try:
+        sel = scs.parse_frame_ranges(ranges, n)
+    except ValueError as exc:
+        errs.append(f"Некорректный диапазон кадров: {exc}")
+        sel = []
+    return {
+        "effective": {"width": w, "height": h, "frames": n, "fps": fps, "ranges": ranges, "masked_frames": len(sel)},
+        "models": [],
+        "worker_fingerprint": "h3_frame_range_mask:v1",
+        "outputs_preview": {"mask": {"pending": True}},
+        "features": [make_feature("range", f"{len(sel)}/{n} к.", "on")],
+        "warnings": [],
+        "errors": errs,
+    }
+
+
+def _execute_frame_range_mask(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -> dict[str, Any]:
+    eff = dict(ctx.plan_node["compiled"]["effective"])
+    out_npz = unique_target_path(ctx.outputs_dir, f"{ctx.node_id}_range_mask_{ctx.plan_node['cache_key'][:8]}", ".npz")
+    res = scs.build_frame_range_masks_npz(
+        eff["width"], eff["height"], eff["frames"], eff["ranges"], out_npz, fps=eff["fps"],
+    )
+    return {
+        "effective": eff,
+        "launch": {"backend": "python_cpu", "worker": "build_frame_range_masks_npz", "argv": []},
+        "models": [],
+        "telemetry": {},
+        "outputs": {"mask": {"path": str(out_npz), "name": out_npz.name, "bytes": out_npz.stat().st_size, "masked_frames": res["masked_frames"]}},
+    }
+
+
+def _compile_token_preview(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+    errs: list[str] = []
+    masks_npz = str(params.get("masks_npz") or "").strip()
+    if not masks_npz:
+        errs.append("Укажите путь к архиву масок .npz.")
+    vin = inputs.get("video") or {}
+    if not isinstance(vin, dict) or (not vin.get("path") and not vin.get("pending")):
+        errs.append("Не подключено входное видео (video).")
+    crop_size = str(params.get("crop_size") or "512x512").strip()
+    planner = str(params.get("crop_planner") or "ema").strip().lower()
+    if planner not in ("ema", "lp_tracked", "combined"):
+        planner = "ema"
+    return {
+        "effective": {
+            "masks_npz": masks_npz,
+            "crop_size": crop_size,
+            "crop_planner": planner,
+            "grow_px": int(params.get("grow_px") if params.get("grow_px") is not None else 6),
+            "feather_px": int(params.get("feather_px") if params.get("feather_px") is not None else 6),
+            "grow_shape": str(params.get("grow_shape") or "round"),
+            "feather_mode": str(params.get("feather_mode") or "outward"),
+            "stitch_grow_px": int(params.get("stitch_grow_px") if params.get("stitch_grow_px") is not None else 0),
+            "stitch_feather_px": int(params.get("stitch_feather_px") if params.get("stitch_feather_px") is not None else 5),
+            "pad_factor": float(params.get("pad_factor") if params.get("pad_factor") is not None else 2.0),
+        },
+        "models": [],
+        "worker_fingerprint": "h3_mask_token_preview:v1",
+        "outputs_preview": {"video": {"pending": True}},
+        "features": [make_feature("grid", "Сетка 32×32 DiT", "on")],
+        "warnings": [],
+        "errors": errs,
+    }
+
+
+def _execute_token_preview(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -> dict[str, Any]:
+    eff = dict(ctx.plan_node["compiled"]["effective"])
+    in_mp4 = Path(str((inputs.get("video") or {}).get("path") or ""))
+    out_mp4 = unique_target_path(ctx.outputs_dir, f"{ctx.node_id}_tok32_{ctx.plan_node['cache_key'][:8]}", ".mp4")
+    out_jpg = out_mp4.with_suffix(".jpg")
+    py = _resolve_sam3_python()
+    script = ROOT / "tools" / "h3_sam3_crop_stitch.py"
+    cmd = [
+        str(py), "-B", "-u", str(script), "token-preview",
+        "--input", str(in_mp4), "--masks", eff["masks_npz"],
+        "--crop-size", eff["crop_size"], "--crop-planner", eff["crop_planner"],
+        "--pad-factor", str(eff["pad_factor"]),
+        "--grow-px", str(eff["grow_px"]), "--feather-px", str(eff["feather_px"]),
+        "--grow-shape", eff["grow_shape"], "--feather-mode", eff["feather_mode"],
+        "--stitch-grow-px", str(eff["stitch_grow_px"]), "--stitch-feather-px", str(eff["stitch_feather_px"]),
+        "--out-mp4", str(out_mp4), "--out-jpg", str(out_jpg), "--bin", str(BIN_DIR),
+    ]
+    rc, _ = ctx.run_subprocess(cmd, env=ctx.make_env(extra={"TELA_CACHE": r"V:\Tela_Cache"}), cwd=ROOT)
+    if rc != 0 or not out_mp4.is_file():
+        raise RuntimeError(f"Mask Token Preview завершился с ошибкой (rc={rc})")
+    outs: dict[str, Any] = {
+        "video": {"path": str(out_mp4), "name": out_mp4.name, "bytes": out_mp4.stat().st_size, "sha256": sha256_file(out_mp4)},
+        "mask_preview_mp4": {"path": str(out_mp4), "name": out_mp4.name, "bytes": out_mp4.stat().st_size},
+    }
+    if out_jpg.is_file():
+        outs["mask_preview_jpg"] = {"path": str(out_jpg), "name": out_jpg.name, "bytes": out_jpg.stat().st_size}
+    return {"effective": eff, "launch": {"backend": "native_cli", "worker": "token-preview", "argv": cmd}, "models": [], "telemetry": {}, "outputs": outs}
+
+
+def _compile_subject_uncrop(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+    errs: list[str] = []
+    masks_npz = str(params.get("masks_npz") or "").strip()
+    if not masks_npz:
+        errs.append("Укажите путь к архиву масок .npz.")
+    for port in ("video", "crop_video"):
+        v = inputs.get(port) or {}
+        if not isinstance(v, dict) or (not v.get("path") and not v.get("pending")):
+            errs.append(f"Не подключён обязательный вход {port}.")
+    planner = str(params.get("crop_planner") or "ema").strip().lower()
+    if planner not in ("ema", "lp_tracked", "combined"):
+        planner = "ema"
+    resize_m = str(params.get("resize_method") or "auto").strip().lower()
+    if resize_m not in ("auto", "lanczos", "bicubic"):
+        resize_m = "auto"
+    return {
+        "effective": {
+            "masks_npz": masks_npz,
+            "crop_planner": planner,
+            "resize_method": resize_m,
+            "pad_factor": float(params.get("pad_factor") if params.get("pad_factor") is not None else 2.0),
+            "grow_px": int(params.get("grow_px") if params.get("grow_px") is not None else 6),
+            "feather_px": int(params.get("feather_px") if params.get("feather_px") is not None else 6),
+            "stitch_grow_px": int(params.get("stitch_grow_px") if params.get("stitch_grow_px") is not None else 0),
+            "stitch_feather_px": int(params.get("stitch_feather_px") if params.get("stitch_feather_px") is not None else 5),
+            "mask_close_px": int(params.get("mask_close_px") if params.get("mask_close_px") is not None else 0),
+            "color_match": bool(params.get("color_match", True)),
+        },
+        "models": [],
+        "worker_fingerprint": "h3_subject_uncrop:v1",
+        "outputs_preview": {"video": {"pending": True}},
+        "features": [make_feature("uncrop", f"Uncrop ({planner}/{resize_m})", "on")],
+        "warnings": [],
+        "errors": errs,
+    }
+
+
+def _execute_subject_uncrop(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -> dict[str, Any]:
+    import json as _json
+
+    eff = dict(ctx.plan_node["compiled"]["effective"])
+    in_mp4 = Path(str((inputs.get("video") or {}).get("path") or ""))
+    crop_mp4 = Path(str((inputs.get("crop_video") or {}).get("path") or ""))
+    out_mp4 = unique_target_path(ctx.outputs_dir, f"{ctx.node_id}_uncrop_{ctx.plan_node['cache_key'][:8]}", ".mp4")
+    py = _resolve_sam3_python()
+    script = ROOT / "tools" / "h3_sam3_crop_stitch.py"
+    cmd = [
+        str(py), "-B", "-u", str(script), "uncrop",
+        "--input", str(in_mp4), "--crop-video", str(crop_mp4), "--masks", eff["masks_npz"],
+        "--output", str(out_mp4), "--crop-planner", eff["crop_planner"],
+        "--resize-method", eff["resize_method"], "--pad-factor", str(eff["pad_factor"]),
+        "--grow-px", str(eff["grow_px"]), "--feather-px", str(eff["feather_px"]),
+        "--stitch-grow-px", str(eff["stitch_grow_px"]), "--stitch-feather-px", str(eff["stitch_feather_px"]),
+        "--mask-close-px", str(eff["mask_close_px"]), "--bin", str(BIN_DIR),
+    ]
+    if not eff["color_match"]:
+        cmd.append("--no-color-match")
+    rc, _ = ctx.run_subprocess(cmd, env=ctx.make_env(extra={"TELA_CACHE": r"V:\Tela_Cache"}), cwd=ROOT)
+    if rc != 0 or not out_mp4.is_file():
+        raise RuntimeError(f"Subject Uncrop завершился с ошибкой (rc={rc})")
+    outs: dict[str, Any] = {
+        "video": {"path": str(out_mp4), "name": out_mp4.name, "bytes": out_mp4.stat().st_size, "sha256": sha256_file(out_mp4), "stamp_mp4": True},
+    }
+    rep_file = out_mp4.with_suffix(".report.json")
+    if rep_file.is_file():
+        try:
+            rj = _json.loads(rep_file.read_text(encoding="utf-8"))
+            for key in ("mask_preview_mp4", "mask_preview_jpg"):
+                pv = Path(str(rj.get(key) or ""))
+                if pv.is_file():
+                    outs[key] = {"path": str(pv), "name": pv.name, "bytes": pv.stat().st_size}
+        except (OSError, ValueError):
+            pass
+    return {"effective": eff, "launch": {"backend": "native_cli", "worker": "uncrop", "argv": cmd}, "models": [], "telemetry": {}, "outputs": outs}
 
 
 PACK = PackManifest(
@@ -429,15 +684,32 @@ PACK = PackManifest(
                            help="Для крупных объектов ставьте >= исходного бокса, чтобы не потерять мелкие детали."),
                 WidgetSpec("knots", "text", "Сетка σ / knots (опц.)", default="", placeholder="0.75,0.50,0.25,0.0", section="advanced"),
                 WidgetSpec("pad_factor", "slider", "Запас вокруг маски (0 = пресет)", default=0.0, min=0.0, max=4.0, step=0.1, section="advanced"),
-                WidgetSpec("grow_px", "int", "Расширение маски px (-1 = пресет)", default=-1, min=-1, max=80, step=2, section="advanced"),
-                WidgetSpec("feather_px", "int", "Размытие в tela.exe px (0 = жёсткая)", default=-1, min=-1, max=80, step=2, section="advanced"),
-                WidgetSpec("stitch_grow_px", "int", "Расширение при вклейке px (-1 = как grow)", default=-1, min=-1, max=120, step=2, section="advanced"),
-                WidgetSpec("stitch_feather_px", "int", "Размытие при вклейке px (-1 = как feather)", default=-1, min=-1, max=120, step=2, section="advanced"),
-                WidgetSpec("mask_close_px", "int", "Закрытие дырок в маске px", default=5, min=0, max=24, step=1, section="advanced"),
+                WidgetSpec("grow_px", "int", "Расширение маски px (-1 = пресет 6/18)", default=-1, min=-1, max=80, step=2, section="advanced"),
+                WidgetSpec("feather_px", "int", "Размытие в tela.exe px (-1 = пресет 6/10)", default=-1, min=-1, max=80, step=2, section="advanced"),
+                WidgetSpec("grow_shape", "select", "Форма дилатации маски", default="round", options=("round", "square"), section="advanced"),
+                WidgetSpec("feather_mode", "select", "Режим размытия маски", default="outward", options=("outward", "symmetric"), section="advanced"),
+                WidgetSpec("stitch_grow_px", "int", "Расширение при вклейке px (-1 = пресет 0/4)", default=-1, min=-1, max=120, step=2, section="advanced"),
+                WidgetSpec("stitch_feather_px", "int", "Размытие при вклейке px (-1 = пресет 5/10)", default=-1, min=-1, max=120, step=2, section="advanced"),
+                WidgetSpec("mask_close_px", "int", "Закрытие дырок в маске px (-1 = пресет 0/2)", default=-1, min=-1, max=24, step=1, section="advanced"),
                 WidgetSpec("mask_smooth_frames", "int", "Временное сглаживание маски (кадры)", default=3, min=1, max=9, step=2, section="advanced"),
+                WidgetSpec("mask_cleanup_method", "select", "Метод очистки маски", default="shrink_grow", options=("shrink_grow", "components"), section="advanced"),
+                WidgetSpec("mask_cleanup_min_area", "int", "Мин. площадь пятна (components, px)", default=500, min=0, max=50000, step=50, section="advanced"),
+                WidgetSpec("mask_cleanup_shrink", "int", "Очистка пылинок (shrink px, 0 = выкл.)", default=0, min=0, max=16, step=1, section="advanced"),
+                WidgetSpec("mask_cleanup_min_frames", "int", "Мин. длительность объекта (очистка, к.)", default=1, min=1, max=24, step=1, section="advanced"),
+                WidgetSpec("mask_cleanup_edge_grow", "int", "Доп. рост края после очистки px", default=0, min=0, max=12, step=1, section="advanced"),
+                WidgetSpec("crop_planner", "select", "Планировщик кропа", default="ema", options=("ema", "lp_tracked", "combined"), section="advanced"),
+                WidgetSpec("crop_upscale_mp", "slider", "Апскейл кропа до MP (0 = выкл.)", default=0.0, min=0.0, max=4.0, step=0.1, section="advanced"),
+                WidgetSpec("crop_resize_method", "select", "Фильтр ресайза кропа", default="auto", options=("auto", "lanczos", "bicubic"), section="advanced"),
+                WidgetSpec("causal_overlap_frames", "int", "Перекрытие смежных окон (кадры, 9 = 3 слота)", default=9, min=0, max=9, step=1, section="advanced"),
+                WidgetSpec("lp_movement_cost", "slider", "LP штраф за движение", default=1.0, min=0.1, max=10.0, step=0.1, section="advanced"),
+                WidgetSpec("lp_min_padding", "slider", "LP мин. запас padding", default=0.7, min=0.0, max=1.0, step=0.05, section="advanced"),
+                WidgetSpec("lp_end_tightening", "slider", "LP сжатие на концах", default=0.0, min=0.0, max=1.0, step=0.05, section="advanced"),
+                WidgetSpec("reverse_shot", "bool", "Обратный ход (Reverse Shot)", default=False, section="advanced"),
                 WidgetSpec("color_smooth_alpha", "slider", "EMA сглаживания цвета (1 = без)", default=0.25, min=0.05, max=1.0, step=0.05, section="advanced"),
                 WidgetSpec("fade_frames", "int", "Плавный вход/выход (кадры)", default=0, min=0, max=24, step=1, section="advanced"),
-                WidgetSpec("diff_diffusion", "select", "Diff Diffusion (в tela.exe)", default="auto", options=("auto", "off"), section="advanced"),
+                WidgetSpec("diff_diffusion", "select", "Diff Diffusion (в tela.exe)", default="on", options=("on", "auto", "off"), section="advanced"),
+                WidgetSpec("diff_diffusion_softness", "slider", "Мягкость DD (-1 = пресет 0.2)", default=-1.0, min=-1.0, max=1.0, step=0.05, section="advanced"),
+                WidgetSpec("mask_token_align", "select", "Выравнивание 2×2 DiT токенов (PR #15375)", default="on", options=("on", "off"), section="advanced"),
                 WidgetSpec("min_segment_frames", "int", "Мин. длина сегмента (к.)", default=3, min=1, max=30, step=1, section="advanced"),
                 WidgetSpec("score_threshold", "slider", "Порог SAM3", default=0.30, min=0.05, max=0.9, step=0.05, section="advanced"),
                 WidgetSpec("spark", "select", "Spark", default="off", options=("off", "on"), section="advanced"),
@@ -448,6 +720,80 @@ PACK = PackManifest(
             color="#be123c",
             compile=_compile_sam3,
             execute=_execute_sam3,
+        ),
+        NodeSpec(
+            type_id="h3.frame_range_mask",
+            version=1,
+            pack_id="sam3_refine",
+            title="Frame Range Mask (.npz)",
+            category="Маски",
+            description="Создаёт бинарный архив масок .npz по диапазонам кадров (синтаксис Python slice: 0:24, 40, 100:end, 0::2).",
+            inputs=(),
+            outputs=(PortSpec("mask", PORT_ANY, "Архив масок (.npz)"),),
+            widgets=(
+                WidgetSpec("width", "int", "Ширина px", default=1344, min=2, max=8192, step=2),
+                WidgetSpec("height", "int", "Высота px", default=576, min=2, max=8192, step=2),
+                WidgetSpec("frames", "int", "Всего кадров", default=124, min=1, max=16384, step=1),
+                WidgetSpec("fps", "float", "FPS", default=24.0, min=1.0, max=120.0, step=1.0),
+                WidgetSpec("ranges", "text", "Диапазоны (slice)", default="0:24", placeholder="0:24, 40, 100:end"),
+            ),
+            resource="cpu",
+            color="#0f766e",
+            compile=_compile_frame_range_mask,
+            execute=_execute_frame_range_mask,
+        ),
+        NodeSpec(
+            type_id="h3.mask_token_preview",
+            version=1,
+            pack_id="sam3_refine",
+            title="Latent Mask Token Preview (32×32)",
+            category="Маски",
+            description="Визуализирует реальную сетку 32×32 DiT-токенов MiniMax-H3 поверх исходного видео из любого .npz (MP4 + JPG).",
+            inputs=(PortSpec("video", PORT_VIDEO, "Исходное видео", required=True),),
+            outputs=(PortSpec("video", PORT_VIDEO, "Видео с сеткой 32×32"),),
+            widgets=(
+                WidgetSpec("masks_npz", "text", "Архив масок .npz", default=""),
+                WidgetSpec("crop_size", "size_picker", "Размер кропа W×H", default="512x512"),
+                WidgetSpec("crop_planner", "select", "Планировщик", default="ema", options=("ema", "lp_tracked", "combined")),
+                WidgetSpec("grow_px", "int", "Grow px", default=6, min=0, max=80, step=2),
+                WidgetSpec("feather_px", "int", "Feather px", default=6, min=0, max=80, step=2),
+                WidgetSpec("stitch_grow_px", "int", "Stitch Grow px", default=0, min=0, max=120, step=2),
+                WidgetSpec("stitch_feather_px", "int", "Stitch Feather px", default=5, min=0, max=120, step=2),
+                WidgetSpec("pad_factor", "slider", "Запас padding", default=2.0, min=0.5, max=4.0, step=0.1),
+            ),
+            resource="cpu",
+            color="#7e22ce",
+            compile=_compile_token_preview,
+            execute=_execute_token_preview,
+        ),
+        NodeSpec(
+            type_id="h3.subject_uncrop",
+            version=1,
+            pack_id="sam3_refine",
+            title="Subject Uncrop (Stitch Back)",
+            category="Маски",
+            description="Вклеивает любой обработанный кроп обратно в исходное видео по архиву масок .npz с сохранением видео рабочей маски.",
+            inputs=(
+                PortSpec("video", PORT_VIDEO, "Исходное видео", required=True),
+                PortSpec("crop_video", PORT_VIDEO, "Обработанный кроп", required=True),
+            ),
+            outputs=(PortSpec("video", PORT_VIDEO, "Склеенное видео"),),
+            widgets=(
+                WidgetSpec("masks_npz", "text", "Архив масок .npz", default=""),
+                WidgetSpec("crop_planner", "select", "Планировщик", default="ema", options=("ema", "lp_tracked", "combined")),
+                WidgetSpec("resize_method", "select", "Фильтр ресайза", default="auto", options=("auto", "lanczos", "bicubic")),
+                WidgetSpec("pad_factor", "slider", "Запас padding", default=2.0, min=0.5, max=4.0, step=0.1),
+                WidgetSpec("grow_px", "int", "Grow px", default=6, min=0, max=80, step=2),
+                WidgetSpec("feather_px", "int", "Feather px", default=6, min=0, max=80, step=2),
+                WidgetSpec("stitch_grow_px", "int", "Stitch Grow px", default=0, min=0, max=120, step=2),
+                WidgetSpec("stitch_feather_px", "int", "Stitch Feather px", default=5, min=0, max=120, step=2),
+                WidgetSpec("mask_close_px", "int", "Закрытие дырок px", default=0, min=0, max=24, step=1),
+                WidgetSpec("color_match", "bool", "EMA сглаживание цвета", default=True),
+            ),
+            resource="cpu",
+            color="#0284c7",
+            compile=_compile_subject_uncrop,
+            execute=_execute_subject_uncrop,
         ),
     ),
 )

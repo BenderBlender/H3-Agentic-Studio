@@ -1216,8 +1216,29 @@ class TelaFlowCoreTests(unittest.TestCase):
 
         reg = FlowRegistry()
         self.assertEqual(len(reg.list_packs()), 12)
-        self.assertEqual(len(reg.list_nodes()), 29)
+        self.assertEqual(len(reg.list_nodes()), 32)
         self.assertEqual(reg._load_errors, {})
+
+        # Verify new MaskVidExperiments standalone CPU nodes compile cleanly
+        for tid in ("h3.frame_range_mask", "h3.mask_token_preview", "h3.subject_uncrop"):
+            spec = reg.get_node(tid)
+            self.assertIsNotNone(spec, f"Missing node {tid}")
+        frm = reg.get_node("h3.frame_range_mask").compile(
+            {"width": 320, "height": 192, "frames": 24, "fps": 24.0, "ranges": "0:5, 20:end"},
+            {}, {},
+        )
+        self.assertEqual(frm["errors"], [])
+        self.assertEqual(frm["effective"]["masked_frames"], 9)
+        mtp = reg.get_node("h3.mask_token_preview").compile(
+            {"masks_npz": "m.npz", "crop_planner": "combined"},
+            {"video": {"pending": True}}, {},
+        )
+        self.assertEqual(mtp["errors"], [])
+        unc = reg.get_node("h3.subject_uncrop").compile(
+            {"masks_npz": "m.npz", "crop_planner": "lp_tracked", "resize_method": "auto"},
+            {"video": {"pending": True}, "crop_video": {"pending": True}}, {},
+        )
+        self.assertEqual(unc["errors"], [])
 
         tpls = list_templates(reg)
         self.assertEqual(len(tpls), 26)
@@ -2309,6 +2330,57 @@ class TelaFlowCoreTests(unittest.TestCase):
         pl_bad_h = compile_graph(g_bad_hero, reg, fast_preview=True)
         self.assertFalse(pl_bad_h["ok"])
         self.assertTrue(any("hero_rect" in e for e in pl_bad_h["errors"]), pl_bad_h["errors"])
+
+    def test_audio_mask_sampler_config_and_cli_flags(self):
+        from tela_flow.contracts import GRAPH_SCHEMA
+        from tela_flow.registry import FlowRegistry
+        from tela_flow.tela_cli_builder import append_subsystem_cli_flags
+
+        reg = FlowRegistry()
+        g_ok = {
+            "schema": GRAPH_SCHEMA,
+            "id": "am_ok",
+            "revision": 1,
+            "nodes": {
+                "sc": {
+                    "type": "tela.sampler_config",
+                    "version": 1,
+                    "xy": [0, 0],
+                    "params": {"audio_mode": "forced", "audio_mask": "0.4s-1.0s, 2.2s-3.0s:invert"},
+                    "inputs": {},
+                }
+            },
+            "targets": ["sc"],
+        }
+        pl_ok = compile_graph(g_ok, reg, fast_preview=True)
+        self.assertTrue(pl_ok["ok"], pl_ok["errors"])
+        sc_eff = pl_ok["nodes"]["sc"]["effective"]
+        self.assertEqual(sc_eff["audio_mask"], "0.4s-1.0s, 2.2s-3.0s:invert")
+        cmd = ["tela", "render"]
+        append_subsystem_cli_flags(
+            cmd, is_image=False, has_cnet=False,
+            engine_cfg=None, sampler_cfg=sc_eff, adapters=None, inpaint=None, expert=None, has_lora_none=False,
+        )
+        self.assertIn("--audio-mask", cmd)
+        self.assertEqual(cmd[cmd.index("--audio-mask") + 1], "0.4s-1.0s, 2.2s-3.0s:invert")
+
+        for label, bad_params in (
+            ("not_forced", {"audio_mode": "generate", "audio_mask": "0.4s-1.0s"}),
+            ("with_range", {"audio_mode": "forced", "audio_range": "0.1s-0.5s", "audio_mask": "0.6s-1.0s"}),
+            ("bad_fmt", {"audio_mode": "forced", "audio_mask": "400-800"}),
+        ):
+            pl_bad = compile_graph(
+                {
+                    "schema": GRAPH_SCHEMA,
+                    "id": f"am_{label}",
+                    "revision": 1,
+                    "nodes": {"sc": {"type": "tela.sampler_config", "version": 1, "xy": [0, 0], "params": bad_params, "inputs": {}}},
+                    "targets": ["sc"],
+                },
+                reg,
+                fast_preview=True,
+            )
+            self.assertFalse(pl_bad["ok"], f"{label} should fail")
 
 
 if __name__ == "__main__":
