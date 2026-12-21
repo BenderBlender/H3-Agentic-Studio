@@ -19,6 +19,7 @@ work/
 _tmp/
 *.safetensors
 *.mp4
+!docs/assets/*.mp4
 *.npy
 *.pt
 *.ckpt
