@@ -139,6 +139,12 @@ export const api = {
     }),
   getThermal: () => requestJson("/api/thermal"),
   rebuildIndex: () => requestJson("/api/flow/index/rebuild", { method: "POST" }),
+  previewSam3Mask: (payload) =>
+    requestJson("/api/flow/sam3/preview-mask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload || {}),
+    }),
 };
 
 export function subscribeRunEvents(runId, { onEvent, onDone, onError, afterSeq = 0 }) {

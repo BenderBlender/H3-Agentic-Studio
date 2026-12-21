@@ -63,6 +63,14 @@ status: active
 
 ---
 
+## Обновление 2026-12-20 — `Motion_Repair 0.5`, `Tessera B4p`, `tile_safe` и `SAM3`
+
+> **Актуальный стандарт Stage 2 и пост-обработки вынесен в скилл [`08_tessera_and_sam3_refinement`](../08_tessera_and_sam3_refinement/SKILL.md):**
+> - **Stage 1 опциональный пресет `turbo_v4_mr05`** (`Turbo v4 100% + Motion_Repair.safetensors:0.5:branch`): поднял `lap_var` в полном цикле с `182.7` до `269.5` (`+47%`) и не вызывает шевроны. **Обязательно предупреждайте пользователя и спрашивайте ON/OFF**, так как `Motion_Repair` слегка меняет траекторию камеры относительно загруженного видео-референса!
+> - **Stage 2 по умолчанию — `Tessera B4p`** (`tools/h3_tessera_refine.py --recipe tessera_lms`, `knots=0.90,0.65,0.35,0.0`, **`Spark OFF`**, `face_lap 460.6→520.1`). Для широких планов с пустым небом/водой включайте **`--prompt-mode tile_safe`** (урок `001_robbie_dream` с лишними котами). Рядом — `B4o` (`0.75`) и `HQ 5-step` (`tessera_lms_hq5`, `B4m`, `Spark OFF`).
+> - **Пост-рефайн и локальный монтаж:** `tools/h3_sam3_crop_stitch.py` / **Tela Flow** `h3.sam3_refine` (`--min-segment-frames 3`, `crop >= src_box` для крупных объектов).
+> - **Перед любым запуском** выводите читаемую **pre-flight сводку улучшайзеров**.
+
 ## Навигация по файлам скилла
 
 - [`AGENTS.md`](AGENTS.md) — правила среды, диски `M:`/`V:` и проверка GPU перед стартом.

@@ -95,6 +95,8 @@ export function renderParamsInspector({
   onForceNode,
   onDuplicateNode,
   onDeleteNode,
+  sam3MaskPreview = null,
+  onPreviewSam3Mask = null,
 }) {
   container.replaceChildren();
   if (!nodeId || !nodeData) {
@@ -137,6 +139,16 @@ export function renderParamsInspector({
     makeBtn("tf-btn tf-btn-sm", "Копировать", () => onDuplicateNode(nodeId)),
     makeBtn("tf-btn tf-btn-danger tf-btn-sm", "Удалить", () => onDeleteNode(nodeId))
   );
+  if (nodeData.type === "h3.sam3_refine" && onPreviewSam3Mask) {
+    const pvBtn = makeBtn(
+      "tf-btn tf-btn-sm tf-btn-accent",
+      sam3MaskPreview?.loading ? "⏳ Строю превью..." : "👁 Превью маски",
+      () => onPreviewSam3Mask(nodeId)
+    );
+    pvBtn.disabled = Boolean(sam3MaskPreview?.loading);
+    pvBtn.title = "Наложить фактическую рабочую маску (с заполнением пропусков, расширением и рамкой кропа) на исходное видео до запуска рендера";
+    btnRow.appendChild(pvBtn);
+  }
   container.appendChild(btnRow);
 
   if (nodeData.type === "input.prompt" && connectedPromptTags.length && onInsertPromptTag) {
@@ -181,6 +193,86 @@ export function renderParamsInspector({
   diag.className = "tf-diag-box";
   container.appendChild(diag);
   updateParamsDiagnosticsDOM(container, planState);
+
+  if (nodeData.type === "h3.sam3_refine" && sam3MaskPreview) {
+    const box = document.createElement("div");
+    box.className = "tf-mask-preview-box";
+    const hdrEl = document.createElement("div");
+    hdrEl.className = "tf-diag-hdr";
+    hdrEl.textContent = "Превью рабочей маски (на исходнике)";
+    box.appendChild(hdrEl);
+
+    if (sam3MaskPreview.loading) {
+      const wait = document.createElement("div");
+      wait.className = "tf-diag-note";
+      wait.textContent = "Готовлю оверлей рабочей маски (CPU, без запуска tela.exe)...";
+      box.appendChild(wait);
+    } else if (sam3MaskPreview.error) {
+      const errEl = document.createElement("div");
+      errEl.className = "tf-diag-err";
+      errEl.textContent = `⛔ ${sam3MaskPreview.error}`;
+      box.appendChild(errEl);
+    } else if (sam3MaskPreview.data) {
+      const pv = sam3MaskPreview.data;
+      const legend = document.createElement("div");
+      legend.className = "tf-diag-note";
+      legend.textContent = "Зелёный = маска в tela.exe · Жёлтый контур = мягкая вклейка · Голубая рамка = кроп · Красный = обрезка!";
+      box.appendChild(legend);
+
+      if (pv.preview_mp4_url) {
+        const vid = document.createElement("video");
+        vid.className = "tf-mask-preview-media";
+        vid.src = pv.preview_mp4_url;
+        vid.controls = true;
+        vid.loop = true;
+        vid.muted = true;
+        vid.playsInline = true;
+        box.appendChild(vid);
+      }
+      if (pv.preview_jpg_url) {
+        const img = document.createElement("img");
+        img.className = "tf-mask-preview-media";
+        img.src = pv.preview_jpg_url;
+        img.alt = "Контакт-лист рабочей маски";
+        box.appendChild(img);
+      }
+      const links = document.createElement("div");
+      links.className = "tf-mask-preview-links";
+      if (pv.preview_mp4_url) {
+        const a1 = document.createElement("a");
+        a1.className = "tf-mini-btn";
+        a1.href = pv.preview_mp4_url;
+        a1.target = "_blank";
+        a1.rel = "noopener";
+        a1.textContent = "Открыть MP4";
+        links.appendChild(a1);
+      }
+      if (pv.preview_jpg_url) {
+        const a2 = document.createElement("a");
+        a2.className = "tf-mini-btn";
+        a2.href = pv.preview_jpg_url;
+        a2.target = "_blank";
+        a2.rel = "noopener";
+        a2.textContent = "Открыть JPG";
+        links.appendChild(a2);
+      }
+      if (pv.preview_size) {
+        const sz = document.createElement("span");
+        sz.className = "tf-diag-note";
+        sz.textContent = `${pv.preview_size} · сегм.: ${(pv.segments || []).length}`;
+        links.appendChild(sz);
+      }
+      box.appendChild(links);
+
+      for (const w of pv.warnings || []) {
+        const wEl = document.createElement("div");
+        wEl.className = String(w).includes("MASK_CLIPPED_BY_BOX") ? "tf-diag-err" : "tf-diag-warn";
+        wEl.textContent = `${String(w).includes("MASK_CLIPPED_BY_BOX") ? "⛔" : "⚠"} ${w}`;
+        box.appendChild(wEl);
+      }
+    }
+    container.appendChild(box);
+  }
 
   if (adv.length) {
     const det = document.createElement("details");

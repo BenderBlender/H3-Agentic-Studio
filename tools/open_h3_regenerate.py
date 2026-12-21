@@ -179,6 +179,11 @@ def refine(args: argparse.Namespace) -> None:
         paths["checkpoint"] = paths["curve_base"]
         if args.spatial_tiles or args.tail_first or args.tail_last:
             raise ValueError("IC requires full frames and no Tail anchors.")
+        if getattr(args, "full_qwen_context", False):
+            full_worker = paths["ic_worker"].parent.with_name("bin_full") / "tela_ic.exe"
+            if os.getenv("TELA_STUDIO_DUTY_FILE"):
+                full_worker = full_worker.with_name(full_worker.stem + "_thermal.exe")
+            tla = full_worker
     ffmpeg, ffprobe = (args.bin / name for name in ("ffmpeg.exe", "ffprobe.exe"))
     anchors = tail_inputs(args.tail_first, args.tail_last)
     required = [args.input, args.latent, args.prompt_file, tla, ffmpeg, ffprobe,
@@ -300,6 +305,8 @@ def refine(args: argparse.Namespace) -> None:
             vae_enc_args = ["--quant", f"vae-video-enc={REFINE_VAE_ENCODE}"] if (args.ref or pins) else []
             if vae_enc_args:
                 LOG.info("Reference VAE encoder=%s", REFINE_VAE_ENCODE)
+            # Avoid double lossy H.264 encode when export_video must trim padded frames.
+            encode_args = ["--crf", "0", "--pix-fmt", "yuv444p"] if count != total_frames else []
             cmd = [tla, "render", *base, "--video-vae-decode", paths["video_decoder"],
                     "--checkpoint", paths["checkpoint"], "--text-encoder", paths["text"],
                     "--quant", "dit=int8", "--quant", "text=int8", "--quant", "vae-video-dec=int8:bf16",
@@ -310,6 +317,7 @@ def refine(args: argparse.Namespace) -> None:
                     "--shift", "12/12" if ic else "6/6", "--cfg", 1, "--spark", spark_mode(REFINE_SPARK),
                     "--audio", "generate" if ic else audio,
                     "--ref-tokens", "full", *reference_args, *guide,
+                    *encode_args,
                     "--seed", args.seed, "--prompt", "@" + str(prompt), "-o", intermediate]
             subprocess.run(list(map(str, cmd)), check=True, env=env, cwd=work if ic else None)
 
@@ -397,6 +405,8 @@ def parse_args() -> argparse.Namespace:
     add_ref_size_options(parser)
     parser.add_argument("--window-frames", type=int, default=0,
                         help="Refine in overlapping windows of this many frames, 0 uses the complete draft")
+    parser.add_argument("--full-qwen-context", action="store_true",
+                        help="Use work/regenerate/ic/bin_full/tela_ic.exe so Qwen sees the whole video guide.")
     args = parser.parse_args()
     resolve_refine_options(parser, args)
     resolve_ref_size_options(parser, args)

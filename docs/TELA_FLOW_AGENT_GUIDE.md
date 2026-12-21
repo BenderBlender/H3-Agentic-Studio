@@ -48,7 +48,7 @@
 
 | Задача | ID шаблона (`template_id`) | Как устроен и почему это оптимально |
 |---|---|---|
-| **Главный эталон 2K (по умолч., B2)** (сниженный шум и дёрганье) | `open_h3_ic_up4_nosharp` | **Draft `#10`** (`turbo_8step_dynamic_cfg`: FL2VA INT8, Turbo 8step 80%, 8 Euler, DynCFG `1.1`, Spark **OFF**, FP16 Ref VAE при визуальных рефах) → **IC `up4_nosharp`** 2K (Ref2VA INT8, 3D-апскейл, 4 шага от `σ=0.9231` без `sharp.safetensors`, CFG `1`, Spark **ON**). Вариант `IC hf8` остаётся в шаблоне `open_h3_ic_hf8`. |
+| **Главный эталон 2K (по умолч., `B4p`, `σ=0.90→0`, Spark OFF)** (Tessera 2D Tiles) | `h3.tessera_refine` (`tessera_lms`) | **Draft `#10`** (`turbo_8step_dynamic_cfg`: FL2VA INT8, Turbo 8step 80%, 8 Euler, DynCFG `1.1`, Spark **OFF**) → **Tessera 2D Tiles `tessera_lms`** (`Ref2VA INT8`, сетка `3×2`, `TaoMate 1.0 + LMS 0.85`, Euler `0.90→0.65→0.35→0.0`, Spark **OFF**, `prompt_mode=scene`, `dc_match=frame`, кроп видео-рефа по тайлам, `:max` фото-рефы; спокойный `0.75,0.50,0.25,0.0` `B4o` доступен через `knots`). Рядом пресет **`HQ 5-step` (`tessera_lms_hq5`, Spark OFF, `B4m`)**. Прежний дефолт **`open_h3_ic_up4_nosharp` (`B2`)** и `open_h3_ic_hf8` остаются доступны в шаблонах. |
 | **Сравнить IC `hf8` vs Classic 5-step** на одном черновике | `ab_branch_compare` | Один `h3.draft` разветвляется на `h3.regenerate_ic` (`hf8`) и `h3.regenerate_classic` (5 шагов, σ `0.48`) → `media.compare` (шторка A/B без перекодирования). |
 | **Точный контроль финала / длинные клипы / Spatial Tiles** | `classic_tail_tiles` | Профиль **Draft `#09`** (`turbo_8step`, CFG `1` — обязателен для многооконных черновиков и Prompt Relay) → `h3.regenerate_classic` со Spatial Tiles и якорными кадрами Tail First/Last. |
 | **Эталон 2K + мягкий апскейл 2×** | `ic_plus_relayvsr` | `h3.draft` → `h3.regenerate_ic` (`hf8`) → `upscale.relayvsr` (x2 INT8 Flash VAE) → `media.export`. |
@@ -80,7 +80,7 @@
 
 ---
 
-## 3. Полный справочник паков и нод (11 паков · 28 нод)
+## 3. Полный справочник паков и нод (12 паков · 29 нод · 26 шаблонов)
 
 Символ `*` у входного порта означает `multiple=True` (принимает несколько проводов в массив).
 
@@ -106,7 +106,8 @@
 | `h3_draft` | `h3.draft` | Этап 1 Open H3 (`#10`/`#09`/Turbo v4/`pdd_8step`/`base_25`) | `prompt*`, `references` | `bundle: DRAFT_BUNDLE`, `video: VIDEO` | `gpu` |
 | `h3_regenerate` | `h3.regenerate_ic` | Этап 2 2K IC (`up4_nosharp`/`hf8`/`up4`/`up3`/`up3_full`) | `bundle: DRAFT_BUNDLE*` | `video: VIDEO` | `gpu` |
 | `h3_regenerate` | `h3.regenerate_classic` | Этап 2 2K Classic (5/4/3 шага, Tiles, Tail) | `bundle: DRAFT_BUNDLE*`, `tail_first`, `tail_last` | `video: VIDEO` | `gpu` |
-| `h3_regenerate` | `h3.tessera_refine` | Этап 2 2K/4K Tessera 2D Tiles (`tessera_lms`, `tessera_split`, Hero-окно, кроп видео-рефа) | `bundle: DRAFT_BUNDLE*`, `hero_mask` | `video: VIDEO` | `gpu` |
+| `h3_regenerate` | `h3.tessera_refine` | Этап 2 2K/4K Tessera 2D Tiles (`tessera_lms` `B4p`, `hq5`, `tessera_split`, `prompt_mode=tile_safe`, Hero-окно) | `bundle: DRAFT_BUNDLE*`, `hero_mask` | `video: VIDEO` | `gpu` |
+| `sam3_refine` | `h3.sam3_refine` | Пост-обработка SAM3 плавающая маска (`refine_face`/`refine_object`/`replace`/`remove`; выбор `lora_preset` по умолч. `taomate_lms` → эскалация `base_25`/`ref2v_turbo_v4` → `ref2v_turbo8`, `lora_strength`, своя `lora_file`/`lora_mode`, `👁 Превью маски`) | `video: VIDEO`, `prompt: PROMPT`, `references: IMAGES` | `video: VIDEO` | `gpu` |
 | `x2_detail` | `h3.x2_detail` | Быстрый 2× декодер из латента (опционально) | `bundle: DRAFT_BUNDLE*` | `video: VIDEO` | `gpu` |
 | `upscalers` | `upscale.relayvsr` | Пост-апскейл RelayVSR ×2 / ×4 (INT8/BF16 Flash VAE) | `video: VIDEO*` | `video: VIDEO` | `gpu` |
 | `upscalers` | `upscale.seedvr2` | Пост-апскейл SeedVR2 3B INT8 ×2 | `video: VIDEO*` | `video: VIDEO` | `gpu` |

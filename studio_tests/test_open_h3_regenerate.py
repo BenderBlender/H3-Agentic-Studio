@@ -153,6 +153,9 @@ class OpenH3RegenerateTests(unittest.TestCase):
                 turbo8 = models / workflow.TURBO_8STEP_LORA
                 turbo8.parent.mkdir(parents=True, exist_ok=True)
                 turbo8.touch()
+                mr_lora = models / workflow.MOTION_REPAIR_LORA
+                mr_lora.parent.mkdir(parents=True, exist_ok=True)
+                mr_lora.touch()
                 other = plan(workflow.DEFAULT_VIDEO_PIPELINE, draft_profile="turbo_8step")
                 self.assertTrue(other["ok"], other["conflicts"])
                 self.assertEqual(other["effective"]["draft_steps"], 9)
@@ -174,6 +177,10 @@ class OpenH3RegenerateTests(unittest.TestCase):
                         self.assertIs(masked["effective"]["refine_spark"], True)
                         self.assertIn("--draft-distance-attention", masked["cmd"])
                         self.assertIn("--no-draft-sigma-refiner", masked["cmd"])
+                        if profile == "turbo_v4_mr05":
+                            self.assertTrue(masked["has_warnings"])
+                            self.assertIn("motion_repair_trajectory", {c["id"] for c in masked["conflicts"]})
+                            self.assertIn("--draft-motion-repair", masked["cmd"])
                 (binaries / workflow.DISTANCE_DLL).unlink()
                 self.assertTrue(plan(workflow.DEFAULT_VIDEO_PIPELINE)["ok"])
                 unavailable = plan(workflow.DEFAULT_VIDEO_PIPELINE, draft_profile="turbo_v4", draft_distance_attention=True)

@@ -132,7 +132,7 @@
   }
   ul { margin: 4px 0 8px 0; padding-left: 18px; }
   li { margin-bottom: 3px; }
-  a {color:#164b78} td code {overflow-wrap:anywhere;font-size:8pt} th:first-child{width:24%} th:last-child{width:32%} th, td {padding: 4.5px 7px;} td{font-size:8.4pt} .tree{font-size:8.05pt;line-height:1.32;padding:8px 10px;} .prompt-box{font-size:8.6pt;padding:6px 10px;margin:5px 0;} h2 {margin: 11px 0 6px 0;} table{table-layout:fixed} th:nth-child(3){width:14%} .badge{padding:1px 3px;font-size:7.3pt} h2 code {overflow-wrap:anywhere}
+  a {color:#164b78;break-inside:avoid} td code {overflow-wrap:anywhere;font-size:7.9pt} th:first-child{width:24%} th:last-child{width:32%} table{font-size:8.7pt;table-layout:fixed} th, td {padding: 4px 6px;} td{font-size:8.15pt} .tree{font-size:8.05pt;line-height:1.32;padding:8px 10px;} .prompt-box{font-size:8.6pt;padding:6px 10px;margin:5px 0;} h2 {margin: 11px 0 6px 0;} th:nth-child(3){width:14%} .badge{padding:1px 3px;font-size:7.3pt} h2 code {overflow-wrap:anywhere} #samples{break-inside:avoid}
 </style>
 </head>
 <body>
@@ -224,11 +224,18 @@
       <td>Неон, Астра 6.3, Studio / Flow</td>
       <td>Быстрый read-only поиск практик, LoRA, воркфлоу и свежих обсуждений MiniMax-H3 в базе <code>banodoco/hivemind</code> + <code>brain-of-bndc</code> (5 каналов <code>minimax_h3_*</code> + сводки). <a href="../07_banodoco_hivemind/examples/sample_h3_search.md">Примеры</a>.</td>
     </tr>
+    <tr>
+      <td><strong>08</strong><br><a href="../08_tessera_and_sam3_refinement/README_RU.pdf"><code>08_tessera_and_<wbr>sam3_refinement/</code></a></td>
+      <td>Tessera <code>B4p</code>, <code>Motion_Repair 0.5</code>, <code>tile_safe</code> и <code>SAM3</code></td>
+      <td><span class="badge">ACTIVE v1.0</span></td>
+      <td>Неон, Астра 6.3, Studio / Flow</td>
+      <td>Эталон 2K <strong><code>B4p</code></strong> (<code>σ=0.90→0</code>, Spark OFF), <strong><code>Motion_Repair 0.5</code></strong> <em>(предупреждать про сдвиг траектории камеры!)</em>, pre-flight сводка улучшайзеров, защита <code>tile_safe</code> против дубликатов (<code>001_robbie_dream</code>), пределы <code>X2 VAE</code> и <code>SAM3</code> плавающая маска.</td>
+    </tr>
   </tbody>
 </table>
-<div class="grid2" id="samples" style="margin-top:10px">
-<a href="../01_previz_blocking_animation/examples/experiment_showcase.html"><img style="width:100%;height:126px;object-fit:contain;display:block;margin-bottom:5px;background:#f1f5f9" src="../01_previz_blocking_animation/examples/11_1344_v4fl_marked.jpg" alt="Превиз v4fl_marked 1344x576"><b>01 · Открыть витрину v4fl_marked (1344 &amp; 2K)</b></a>
-<a href="../02_narrated_2d_cartoon/examples/board.html"><img style="width:100%;height:126px;object-fit:cover;display:block;margin-bottom:5px" src="../02_narrated_2d_cartoon/examples/slip.jpg" alt="Потеря опоры"><b>02 · Разобрать сцену по кадрам</b></a>
+<div class="grid2" id="samples" style="margin-top:8px">
+<a href="../01_previz_blocking_animation/examples/experiment_showcase.html"><img style="width:100%;height:100px;object-fit:contain;display:block;margin-bottom:4px;background:#f1f5f9" src="../01_previz_blocking_animation/examples/11_1344_v4fl_marked.jpg" alt="Превиз v4fl_marked 1344x576"><b>01 · Открыть витрину v4fl_marked (1344 &amp; 2K)</b></a>
+<a href="../02_narrated_2d_cartoon/examples/board.html"><img style="width:100%;height:100px;object-fit:cover;display:block;margin-bottom:4px" src="../02_narrated_2d_cartoon/examples/slip.jpg" alt="Потеря опоры"><b>02 · Разобрать сцену по кадрам</b></a>
 </div>
 
 <h2 style="break-before:page;margin-top:0">3. Структура директории <code>M:\Neyrosety\Tela_MiniMax-H3\knowledge_base</code></h2>
@@ -246,7 +253,8 @@
 ├── 04_astra_environment_motion/       ← Скилл #04 · Astra 6.3 (Afterlight + @0xMovez)
 ├── 05_blender_to_web/                 ← Скилл #05 · blender-by-parts + blender-to-web
 ├── 06_anymachine_rigs_and_shots/      ← Скилл #06 · AnyMachine (0–1 риги) + Spinner шот
-└── 07_banodoco_hivemind/              ← Скилл #07 · Banodoco Hivemind (read-only поиск по H3)</div>
+├── 07_banodoco_hivemind/              ← Скилл #07 · Banodoco Hivemind (read-only поиск по H3)
+└── 08_tessera_and_sam3_refinement/    ← Скилл #08 · Tessera B4p, Motion_Repair 0.5, tile_safe и SAM3</div>
 
 <h2>4. Разделение дисков и обязательные правила</h2>
 <div class="card warn">

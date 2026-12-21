@@ -1,0 +1,2214 @@
+"""Per-frame SAM3 floating-mask crop-and-stitch refinement pipeline for Tela 0.5.20.
+
+Supports open-vocabulary video tracking (human faces, robot heads, full mechs,
+vehicles, arbitrary objects) via locally installed ComfyUI Easy-SAM3, smooth
+zero-phase floating crop extraction, Differential Diffusion refinement via
+`bin/tela.exe`, border-ring color matching, and seamless feathered stitch-back.
+
+All temporary/staging paths default strictly to `V:\\Tela_Cache\\tmp`.
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict, dataclass
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from typing import Any, Callable
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_TEMP_DIR = Path(r"V:\Tela_Cache\tmp")
+DEFAULT_BIN_DIR = ROOT / "bin"
+DEFAULT_MODELS_DIR = Path(r"M:\Models")
+DEFAULT_TELA_MODELS = Path(r"V:\Tela_Models")
+DEFAULT_COMFYUI_DIR = Path(r"M:\ComfyUI-Easy-Install_9_work_1\ComfyUI-Easy-Install\ComfyUI")
+DEFAULT_SAM3_MODEL = Path(r"M:\Models\sam3\sam3.pt")
+DEFAULT_SAM3_FALLBACK = Path(r"M:\Models\sam3\sam3.safetensors")
+
+REF2VA_CKPT = r"diffusion_models\H3\minimax_h3_ref2va_pruned_int8_convrot.safetensors"
+TEXT_ENC = r"text_encoders\H3\qwen3vl_32b_minimax_h3_int8_convrot.safetensors"
+VIDEO_VAE = r"vae\H3\minimax_h3_video_vae_fp16.safetensors"
+VIDEO_VAE_DEC = r"vae\H3\int8\minimax_h3_video_vae_int8_convrot.safetensors"
+AUDIO_VAE = r"vae\H3\minimax_h3_audio_vae_fp32.safetensors"
+TAOMATE_LORA = r"loras\H3\TaoMate-H3\KJ\minimax_h3_taomate_3step_lora_avg_rank_19_bf16.safetensors"
+LMS_LORA = r"loras\H3\Minimax-H3-ComfyUI\loras\minimax_h3_lms_v1.0_r64.safetensors"
+REF2V_TURBO_V4_OVERLAY = r"loras\minimax_h3_turbo_v4_step600_ema_ref2va_tela_overlay.safetensors"
+REF2V_TURBO_V4_LORA = r"loras\minimax_h3_turbo_v4_step600_ema_ref2va_tela.safetensors"
+REF2V_TURBO8_LORA = r"loras\H3\Minimax-h3-Turbo\minimax_h3_ref2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors"
+REF2V_PDD8_OVERLAY = r"loras\minimax_h3_ref2va_pdd_acc_8step_tela_overlay.safetensors"
+REF2V_PDD8_LORA = r"loras\minimax_h3_ref2va_pdd_acc_8step_tela.safetensors"
+
+
+def _shifted_knots(steps: int, shift: float = 6.0) -> tuple[float, ...]:
+    s = float(shift)
+    n = int(steps)
+    return tuple(round(s * i / (n + (s - 1.0) * i), 4) for i in range(n, -1, -1))
+
+
+LORA_PRESETS: dict[str, dict[str, Any]] = {
+    "taomate_lms": {
+        "label": "TaoMate-H3:1:branch + LMS v1.0 r64:0.85:branch",
+        "shift": "6/6",
+        "default_knots": None,  # uses MODE_PRESETS[mode]["knots"]
+        "loras": (
+            ("models", TAOMATE_LORA, 1.0, "branch"),
+            ("models", LMS_LORA, 0.85, "branch"),
+        ),
+    },
+    "ref2v_turbo_v4": {
+        "label": "Ref2VA Turbo v4 step600 EMA (overlay:fold + main:branch, 6+1 steps)",
+        "shift": "12/3",
+        "default_knots": (1.0, 0.9836, 0.96, 0.9231, 0.8571, 0.7059, 0.5771, 0.0),
+        "loras": (
+            ("tela_models", REF2V_TURBO_V4_OVERLAY, 1.0, "fold"),
+            ("tela_models", REF2V_TURBO_V4_LORA, 1.0, "branch"),
+        ),
+    },
+    "ref2v_turbo8": {
+        "label": "Ref2VA Turbo 8-step v1.0 768p:0.85:branch",
+        "shift": "6/6",
+        "default_knots": _shifted_knots(8, 6.0),
+        "loras": (
+            ("models", REF2V_TURBO8_LORA, 0.85, "branch"),
+        ),
+    },
+    "ref2v_pdd8": {
+        "label": "Ref2VA PDD-Acc 8-step (overlay:fold + main:branch)",
+        "shift": "6/6",
+        "default_knots": _shifted_knots(8, 6.0),
+        "loras": (
+            ("tela_models", REF2V_PDD8_OVERLAY, 1.0, "fold"),
+            ("tela_models", REF2V_PDD8_LORA, 1.0, "branch"),
+        ),
+    },
+    "base": {
+        "label": "none (base Ref2VA, 20 steps)",
+        "shift": "6/6",
+        "default_knots": _shifted_knots(20, 6.0),
+        "loras": (),
+    },
+    "base_25": {
+        "label": "none (base Ref2VA, 25 steps)",
+        "shift": "6/6",
+        "default_knots": _shifted_knots(25, 6.0),
+        "loras": (),
+    },
+}
+
+MODE_PRESETS: dict[str, dict[str, Any]] = {
+    "refine_face": {
+        "knots": (0.75, 0.50, 0.25, 0.0),
+        "crop_size": (512, 512),
+        "pad_factor": 2.4,
+        "grow_px": 14,
+        "feather_px": 18,
+        "denoise": 1.0,
+    },
+    "refine_object": {
+        "knots": (0.60, 0.40, 0.20, 0.0),
+        "crop_size": (768, 768),
+        "pad_factor": 1.45,
+        "grow_px": 18,
+        "feather_px": 24,
+        "denoise": 1.0,
+    },
+    "replace": {
+        "knots": (0.95, 0.72, 0.45, 0.20, 0.0),
+        "crop_size": (640, 640),
+        "pad_factor": 1.6,
+        "grow_px": 20,
+        "feather_px": 22,
+        "denoise": 1.0,
+    },
+    "remove": {
+        "knots": (0.95, 0.72, 0.45, 0.20, 0.0),
+        "crop_size": (640, 640),
+        "pad_factor": 1.7,
+        "grow_px": 22,
+        "feather_px": 24,
+        "denoise": 1.0,
+    },
+}
+
+
+@dataclass(frozen=True)
+class SegmentPlan:
+    index: int
+    start_frame: int
+    end_frame: int  # inclusive
+    crop_w: int
+    crop_h: int
+    src_box_w: int
+    src_box_h: int
+    rects: list[tuple[int, int, int, int]]  # (x0, y0, x1, y1) per frame in [start..end]
+    valid_mask_frames: int
+    interpolated_frames: int
+
+    @property
+    def frame_count(self) -> int:
+        return self.end_frame - self.start_frame + 1
+
+
+def _ensure_temp_dir(temp_dir: Path | None = None) -> Path:
+    td = temp_dir or DEFAULT_TEMP_DIR
+    td.mkdir(parents=True, exist_ok=True)
+    for key in ("TEMP", "TMP", "TMPDIR"):
+        os.environ[key] = str(td)
+    return td
+
+
+def _snap_up(val: int, mult: int = 32) -> int:
+    return ((int(val) + mult - 1) // mult) * mult
+
+
+def h3_padded_frames(frame_count: int) -> int:
+    """Round pixel frame count up to the causal H3 VAE 5 + 17*k grid (e.g. 124, 362)."""
+    n = int(frame_count)
+    return 5 + 17 * max(0, (n - 5 + 16) // 17)
+
+
+def probe_video(path: Path, ffprobe: Path) -> dict[str, Any]:
+    raw = subprocess.check_output([
+        str(ffprobe), "-v", "error", "-count_frames",
+        "-show_entries", "stream=index,codec_type,codec_name,width,height,r_frame_rate,nb_read_frames:format=duration",
+        "-of", "json", str(path),
+    ], text=True)
+    data = json.loads(raw)
+    vstream = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), None)
+    if vstream is None:
+        raise ValueError(f"No video stream found in {path}")
+    astream = next((s for s in data.get("streams", []) if s.get("codec_type") == "audio"), None)
+    num, den = vstream["r_frame_rate"].split("/")
+    return {
+        "width": int(vstream["width"]),
+        "height": int(vstream["height"]),
+        "fps": float(num) / float(den),
+        "r_frame_rate": vstream["r_frame_rate"],
+        "frames": int(vstream.get("nb_read_frames") or 0),
+        "has_audio": astream is not None,
+    }
+
+
+def mask_bbox(mask_2d: np.ndarray, threshold: float = 0.5) -> tuple[int, int, int, int] | None:
+    """Return tight (x0, y0, x1, y1) exclusive bbox for a 2D mask, or None if empty."""
+    ys, xs = np.where(mask_2d >= threshold)
+    if xs.size == 0:
+        return None
+    return (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
+
+
+def _median_filter_1d(vals: np.ndarray, k: int) -> np.ndarray:
+    if k <= 1 or vals.size < 3:
+        return vals.copy()
+    k = k if k % 2 == 1 else k + 1
+    half = k // 2
+    padded = np.pad(vals, (half, half), mode="edge")
+    out = np.empty_like(vals)
+    for i in range(vals.size):
+        out[i] = float(np.median(padded[i : i + k]))
+    return out
+
+
+def _zero_phase_ema(vals: np.ndarray, alpha: float) -> np.ndarray:
+    if vals.size <= 1 or alpha >= 1.0:
+        return vals.copy()
+    a = max(0.01, min(1.0, float(alpha)))
+    fwd = np.empty_like(vals, dtype=np.float64)
+    fwd[0] = vals[0]
+    for i in range(1, vals.size):
+        fwd[i] = a * vals[i] + (1.0 - a) * fwd[i - 1]
+    bwd = np.empty_like(vals, dtype=np.float64)
+    bwd[-1] = vals[-1]
+    for i in range(vals.size - 2, -1, -1):
+        bwd[i] = a * vals[i] + (1.0 - a) * bwd[i + 1]
+    return 0.5 * (fwd + bwd)
+
+
+def _clamp_box_in_frame(cx: float, cy: float, bw: int, bh: int, frame_w: int, frame_h: int) -> tuple[int, int, int, int]:
+    bw = max(2, min(int(bw), int(frame_w)))
+    bh = max(2, min(int(bh), int(frame_h)))
+    x0 = int(round(cx - bw / 2.0))
+    y0 = int(round(cy - bh / 2.0))
+    x0 = max(0, min(frame_w - bw, x0))
+    y0 = max(0, min(frame_h - bh, y0))
+    return (x0, y0, x0 + bw, y0 + bh)
+
+
+def plan_floating_segments(
+    raw_boxes: list[tuple[int, int, int, int] | None],
+    frame_w: int,
+    frame_h: int,
+    *,
+    crop_w: int = 512,
+    crop_h: int = 512,
+    pad_factor: float = 2.4,
+    min_src_side: int = 96,
+    max_gap: int = 12,
+    min_segment_frames: int = 1,
+    median_k: int = 5,
+    ema_alpha: float = 0.25,
+    size_percentile: float = 95.0,
+) -> list[SegmentPlan]:
+    """Group detected bboxes into smoothed constant-size floating crop segments.
+
+    Gaps up to `max_gap` frames are linearly interpolated; longer absences split
+    into separate active segments so empty frames never waste diffusion steps.
+    Segments shorter than `min_segment_frames` are dropped as tracking blips.
+    """
+    n = len(raw_boxes)
+    if n == 0:
+        return []
+    if crop_w % 32 != 0 or crop_h % 32 != 0:
+        raise ValueError(f"crop size must be multiples of 32, got {crop_w}x{crop_h}")
+
+    present = [i for i, b in enumerate(raw_boxes) if b is not None]
+    if not present:
+        return []
+
+    spans: list[tuple[int, int]] = []
+    s = e = present[0]
+    for idx in present[1:]:
+        if idx - e - 1 <= max_gap:
+            e = idx
+        else:
+            spans.append((s, e))
+            s = e = idx
+    spans.append((s, e))
+    min_len = max(1, int(min_segment_frames))
+    spans = [(sf, ef) for sf, ef in spans if (ef - sf + 1) >= min_len]
+    if not spans:
+        return []
+
+    target_ar = float(crop_w) / float(crop_h)
+    plans: list[SegmentPlan] = []
+    for seg_idx, (sf, ef) in enumerate(spans):
+        seg_len = ef - sf + 1
+        known_idx: list[int] = []
+        known_cx: list[float] = []
+        known_cy: list[float] = []
+        known_w: list[float] = []
+        known_h: list[float] = []
+        for local_i in range(seg_len):
+            b = raw_boxes[sf + local_i]
+            if b is not None:
+                x0, y0, x1, y1 = b
+                known_idx.append(local_i)
+                known_cx.append(0.5 * (x0 + x1))
+                known_cy.append(0.5 * (y0 + y1))
+                known_w.append(float(max(1, x1 - x0)))
+                known_h.append(float(max(1, y1 - y0)))
+
+        t = np.arange(seg_len, dtype=np.float64)
+        ki = np.asarray(known_idx, dtype=np.float64)
+        cxs = np.interp(t, ki, known_cx)
+        cys = np.interp(t, ki, known_cy)
+        ws = np.interp(t, ki, known_w)
+        hs = np.interp(t, ki, known_h)
+
+        # Smooth center trajectories with outlier rejection + zero-phase EMA
+        cxs = _zero_phase_ema(_median_filter_1d(cxs, median_k), ema_alpha)
+        cys = _zero_phase_ema(_median_filter_1d(cys, median_k), ema_alpha)
+
+        # Fixed box size per segment prevents zoom pumping during diffusion
+        base_w = max(float(min_src_side), float(np.percentile(ws, size_percentile)) * float(pad_factor))
+        base_h = max(float(min_src_side), float(np.percentile(hs, size_percentile)) * float(pad_factor))
+        if base_w / base_h < target_ar:
+            base_w = base_h * target_ar
+        else:
+            base_h = base_w / target_ar
+
+        # Fit cleanly inside full frame while preserving target aspect ratio
+        scale_cap = min(1.0, frame_w / base_w, frame_h / base_h)
+        src_bw = max(2, int(round(base_w * scale_cap / 2.0)) * 2)
+        src_bh = max(2, int(round(base_h * scale_cap / 2.0)) * 2)
+        src_bw = min(src_bw, frame_w)
+        src_bh = min(src_bh, frame_h)
+
+        rects = [_clamp_box_in_frame(cxs[i], cys[i], src_bw, src_bh, frame_w, frame_h) for i in range(seg_len)]
+        valid_cnt = len(known_idx)
+        plans.append(SegmentPlan(
+            index=seg_idx,
+            start_frame=sf,
+            end_frame=ef,
+            crop_w=int(crop_w),
+            crop_h=int(crop_h),
+            src_box_w=src_bw,
+            src_box_h=src_bh,
+            rects=rects,
+            valid_mask_frames=valid_cnt,
+            interpolated_frames=seg_len - valid_cnt,
+        ))
+    return plans
+
+
+def build_soft_alpha(
+    mask_2d: np.ndarray,
+    *,
+    grow_px: int = 14,
+    feather_px: int = 18,
+    rim_clamp_px: int = 4,
+    close_px: int = 0,
+) -> np.ndarray:
+    """Close small pinholes, dilate mask, feather with Gaussian blur, and clamp crop border to zero."""
+    import cv2
+
+    m = np.clip(mask_2d.astype(np.float32), 0.0, 1.0)
+    if close_px > 0:
+        ck = max(3, int(close_px) * 2 + 1)
+        ckernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ck, ck))
+        m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, ckernel)
+    if grow_px > 0:
+        k = max(3, int(grow_px) * 2 + 1)
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+        m = cv2.dilate(m, kernel)
+    if feather_px > 0:
+        sigma = max(0.5, float(feather_px) / 2.5)
+        ksize = max(3, int(round(sigma * 6)) | 1)
+        m = cv2.GaussianBlur(m, (ksize, ksize), sigmaX=sigma, sigmaY=sigma, borderType=cv2.BORDER_CONSTANT)
+    m = np.clip(m, 0.0, 1.0)
+    if rim_clamp_px > 0:
+        r = min(int(rim_clamp_px), m.shape[0] // 2, m.shape[1] // 2)
+        if r > 0:
+            ramp = np.linspace(0.0, 1.0, r, dtype=np.float32)
+            m[:r, :] *= ramp[:, None]
+            m[-r:, :] *= ramp[::-1, None]
+            m[:, :r] *= ramp[None, :]
+            m[:, -r:] *= ramp[None, ::-1]
+    return m
+
+
+def scale_px_to_source(px: int, seg: SegmentPlan) -> int:
+    """Scale a pixel radius defined in crop canvas space to the extracted source box space."""
+    if px <= 0:
+        return 0
+    scale = 0.5 * (float(seg.src_box_w) / max(1, seg.crop_w) + float(seg.src_box_h) / max(1, seg.crop_h))
+    return max(1, int(round(float(px) * scale)))
+
+
+def _temporal_mask_weights(smooth_k: int) -> np.ndarray:
+    k = int(smooth_k)
+    if k <= 1:
+        return np.array([1.0], dtype=np.float32)
+    if k % 2 == 0:
+        k += 1
+    if k == 3:
+        return np.array([0.2, 0.6, 0.2], dtype=np.float32)
+    half = k // 2
+    sigma = max(0.6, float(half) / 1.25)
+    xs = np.arange(-half, half + 1, dtype=np.float32)
+    w = np.exp(-0.5 * (xs / sigma) ** 2)
+    return w / float(w.sum())
+
+
+def _read_mask_frame(masks_u8: np.ndarray, fi: int, overrides: dict[int, np.ndarray] | None = None) -> np.ndarray:
+    if overrides is not None and fi in overrides:
+        return overrides[fi]
+    return masks_u8[fi]
+
+
+def get_smoothed_mask_patch(
+    masks_u8: np.ndarray,
+    fi: int,
+    seg_start: int,
+    seg_end: int,
+    y0: int,
+    y1: int,
+    x0: int,
+    x1: int,
+    *,
+    smooth_k: int = 1,
+    overrides: dict[int, np.ndarray] | None = None,
+) -> np.ndarray:
+    """Return temporally smoothed float32 [0..1] mask patch clamped to [seg_start, seg_end]."""
+    w = _temporal_mask_weights(smooth_k)
+    if w.size == 1:
+        return _read_mask_frame(masks_u8, fi, overrides)[y0:y1, x0:x1].astype(np.float32) / 255.0
+    half = w.size // 2
+    acc = np.zeros((y1 - y0, x1 - x0), dtype=np.float32)
+    for d in range(-half, half + 1):
+        nf = max(int(seg_start), min(int(seg_end), int(fi) + d))
+        patch = _read_mask_frame(masks_u8, nf, overrides)[y0:y1, x0:x1].astype(np.float32)
+        acc += float(w[d + half]) * patch
+    return np.clip(acc / 255.0, 0.0, 1.0)
+
+
+def fill_segment_mask_gaps(
+    masks_u8: np.ndarray,
+    plans: list[SegmentPlan],
+    *,
+    threshold: int = 128,
+) -> tuple[dict[int, np.ndarray], list[int]]:
+    """Fill empty SAM3 dropout frames inside active segments via centroid-aligned mask warping.
+
+    Returns `(overrides, filled_frame_indices)` so the caller avoids copying the full mask volume.
+    """
+    import cv2
+
+    overrides: dict[int, np.ndarray] = {}
+    filled: list[int] = []
+    if not plans:
+        return overrides, filled
+    h, w = int(masks_u8.shape[1]), int(masks_u8.shape[2])
+
+    for seg in plans:
+        present: list[int] = []
+        for fi in range(seg.start_frame, seg.end_frame + 1):
+            if int(_read_mask_frame(masks_u8, fi, overrides).max()) >= threshold:
+                present.append(fi)
+        if not present:
+            continue
+        for pos in range(len(present) - 1):
+            p_fi = present[pos]
+            n_fi = present[pos + 1]
+            if n_fi - p_fi <= 1:
+                continue
+            pm = _read_mask_frame(masks_u8, p_fi, overrides)
+            nm = _read_mask_frame(masks_u8, n_fi, overrides)
+            pys, pxs = np.where(pm >= threshold)
+            nys, nxs = np.where(nm >= threshold)
+            if pxs.size == 0 or nxs.size == 0:
+                continue
+            pcx, pcy = float(pxs.mean()), float(pys.mean())
+            ncx, ncy = float(nxs.mean()), float(nys.mean())
+            dx, dy = ncx - pcx, ncy - pcy
+
+            rx0 = max(0, int(min(pxs.min(), nxs.min())) - 8)
+            ry0 = max(0, int(min(pys.min(), nys.min())) - 8)
+            rx1 = min(w, int(max(pxs.max(), nxs.max())) + 9)
+            ry1 = min(h, int(max(pys.max(), nys.max())) + 9)
+            rw, rh = rx1 - rx0, ry1 - ry0
+            p_roi = pm[ry0:ry1, rx0:rx1].astype(np.float32)
+            n_roi = nm[ry0:ry1, rx0:rx1].astype(np.float32)
+
+            span = float(n_fi - p_fi)
+            for g_fi in range(p_fi + 1, n_fi):
+                t = float(g_fi - p_fi) / span
+                mp = np.array([[1.0, 0.0, t * dx], [0.0, 1.0, t * dy]], dtype=np.float32)
+                mn = np.array([[1.0, 0.0, -(1.0 - t) * dx], [0.0, 1.0, -(1.0 - t) * dy]], dtype=np.float32)
+                wp = cv2.warpAffine(p_roi, mp, (rw, rh), flags=cv2.INTER_LINEAR, borderValue=0.0)
+                wn = cv2.warpAffine(n_roi, mn, (rw, rh), flags=cv2.INTER_LINEAR, borderValue=0.0)
+                blended = (1.0 - t) * wp + t * wn
+                binary = blended >= float(threshold)
+                if not np.any(binary):
+                    binary = (wp >= float(threshold)) if t <= 0.5 else (wn >= float(threshold))
+                if not np.any(binary):
+                    binary = (p_roi >= float(threshold)) if t <= 0.5 else (n_roi >= float(threshold))
+                full = np.zeros((h, w), dtype=np.uint8)
+                full[ry0:ry1, rx0:rx1] = binary.astype(np.uint8) * 255
+                overrides[g_fi] = full
+                filled.append(g_fi)
+
+    filled.sort()
+    return overrides, filled
+
+
+def match_border_color(
+    refined_rgb: np.ndarray,
+    orig_rgb: np.ndarray,
+    alpha: np.ndarray,
+    *,
+    std_clamp: tuple[float, float] = (0.85, 1.18),
+    min_ring_pixels: int = 64,
+    ema_state: dict[str, np.ndarray] | None = None,
+    ema_alpha: float = 1.0,
+) -> tuple[np.ndarray, dict[str, float]]:
+    """Shift/scale refined crop RGB toward original crop over the feather transition band.
+
+    When `ema_state` is supplied with `0 < ema_alpha < 1`, channel gain/offset parameters are
+    temporally smoothed across frames to suppress flicker when background texture crosses the rim.
+    """
+    ref_f = refined_rgb.astype(np.float32)
+    ori_f = orig_rgb.astype(np.float32)
+    ring = (alpha >= 0.05) & (alpha <= 0.45)
+    if int(ring.sum()) < min_ring_pixels:
+        ring = alpha >= 0.02
+
+    a = max(0.01, min(1.0, float(ema_alpha)))
+    use_ema = ema_state is not None and a < 1.0
+    if int(ring.sum()) < min_ring_pixels:
+        if use_ema and "rm" in ema_state:
+            rm_v = ema_state["rm"]
+            om_v = ema_state["om"]
+            sc_v = ema_state["sc"]
+            out = ref_f.copy()
+            for ch in range(3):
+                out[:, :, ch] = (ref_f[:, :, ch] - float(rm_v[ch])) * float(sc_v[ch]) + float(om_v[ch])
+            return np.clip(out, 0.0, 255.0), {
+                "mean_shift": round(float(np.mean(np.abs(om_v - rm_v))), 3),
+                "scale": round(float(np.mean(sc_v)), 4),
+            }
+        return ref_f, {"mean_shift": 0.0, "scale": 1.0}
+
+    rm_raw = np.empty(3, dtype=np.float32)
+    om_raw = np.empty(3, dtype=np.float32)
+    sc_raw = np.empty(3, dtype=np.float32)
+    lo, hi = float(std_clamp[0]), float(std_clamp[1])
+    for ch in range(3):
+        rv = ref_f[:, :, ch][ring]
+        ov = ori_f[:, :, ch][ring]
+        rm_raw[ch] = float(rv.mean())
+        om_raw[ch] = float(ov.mean())
+        rs = float(rv.std())
+        os_ = float(ov.std())
+        sc_raw[ch] = 1.0 if rs < 1.0 else max(lo, min(hi, os_ / rs))
+
+    if use_ema:
+        assert ema_state is not None
+        if "rm" not in ema_state:
+            rm_v, om_v, sc_v = rm_raw.copy(), om_raw.copy(), sc_raw.copy()
+        else:
+            rm_v = a * rm_raw + (1.0 - a) * ema_state["rm"]
+            om_v = a * om_raw + (1.0 - a) * ema_state["om"]
+            sc_v = a * sc_raw + (1.0 - a) * ema_state["sc"]
+        ema_state["rm"] = rm_v
+        ema_state["om"] = om_v
+        ema_state["sc"] = sc_v
+    else:
+        rm_v, om_v, sc_v = rm_raw, om_raw, sc_raw
+
+    out = ref_f.copy()
+    for ch in range(3):
+        out[:, :, ch] = (ref_f[:, :, ch] - float(rm_v[ch])) * float(sc_v[ch]) + float(om_v[ch])
+    return np.clip(out, 0.0, 255.0), {
+        "mean_shift": round(float(np.mean(np.abs(om_v - rm_v))), 3),
+        "scale": round(float(np.mean(sc_v)), 4),
+    }
+
+
+def _resolve_sam3_checkpoint(explicit: Path | None) -> Path:
+    if explicit is not None:
+        if not explicit.is_file():
+            raise FileNotFoundError(f"SAM3 checkpoint not found: {explicit}")
+        return explicit
+    for cand in (DEFAULT_SAM3_MODEL, DEFAULT_SAM3_FALLBACK):
+        if cand.is_file():
+            return cand
+    raise FileNotFoundError(f"No SAM3 checkpoint found under {DEFAULT_SAM3_MODEL.parent}")
+
+
+def run_sam3_track(
+    input_mp4: Path,
+    prompt_text: str,
+    out_masks_npz: Path,
+    *,
+    comfyui_dir: Path = DEFAULT_COMFYUI_DIR,
+    checkpoint_path: Path | None = None,
+    score_threshold: float = 0.30,
+    start_frame: int = 0,
+    max_frames: int = -1,
+    anchor_frame: int = 0,
+    device: str = "cuda",
+    bin_dir: Path = DEFAULT_BIN_DIR,
+) -> dict[str, Any]:
+    """Run Easy-SAM3 text-prompted video segmentation directly (no ComfyUI server)."""
+    _ensure_temp_dir()
+    ckpt = _resolve_sam3_checkpoint(checkpoint_path)
+    easy_sam3_dir = comfyui_dir / "custom_nodes" / "comfyui-easy-sam3"
+    if not easy_sam3_dir.is_dir():
+        raise FileNotFoundError(f"comfyui-easy-sam3 not found: {easy_sam3_dir}")
+
+    info = probe_video(input_mp4, bin_dir / "ffprobe.exe")
+    w, h, total_f = info["width"], info["height"], info["frames"]
+    track_f = total_f if max_frames <= 0 else min(total_f, int(max_frames))
+
+    # Extract frames into a temporary JPEG folder on V: for SAM3 video predictor (low RAM, exact indices)
+    if str(comfyui_dir) not in sys.path:
+        sys.path.insert(0, str(comfyui_dir))
+    easy_parent = str(comfyui_dir / "custom_nodes")
+    if easy_parent not in sys.path:
+        sys.path.insert(0, easy_parent)
+
+    import torch
+    from PIL import Image
+
+    # Import vendored `sam3` package directly from comfyui-easy-sam3 without Comfy node registration
+    if str(easy_sam3_dir) not in sys.path:
+        sys.path.insert(0, str(easy_sam3_dir))
+    from sam3.model_builder import build_sam3_video_predictor  # type: ignore
+
+    t0 = time.perf_counter()
+    with tempfile.TemporaryDirectory(prefix="sam3-frames-", dir=str(DEFAULT_TEMP_DIR)) as tmp_dir:
+        frames_dir = Path(tmp_dir)
+        cmd = [
+            str(bin_dir / "ffmpeg.exe"), "-nostdin", "-v", "error",
+            "-i", str(input_mp4),
+            "-vf", f"select='between(n,{start_frame},{start_frame + track_f - 1})'",
+            "-fps_mode", "passthrough", "-q:v", "2",
+            str(frames_dir / "%06d.jpg"),
+        ]
+        subprocess.run(cmd, check=True)
+        frame_files = sorted(frames_dir.glob("*.jpg"))
+        if not frame_files:
+            raise RuntimeError("No frames extracted for SAM3 tracking")
+        pil_frames = [Image.open(fp).convert("RGB") for fp in frame_files]
+
+        predictor = build_sam3_video_predictor(checkpoint_path=str(ckpt), gpus_to_use=None)
+        if hasattr(predictor.model, "score_threshold_detection"):
+            predictor.model.score_threshold_detection = float(score_threshold)
+        resp = predictor.handle_request(request=dict(type="start_session", resource_path=pil_frames))
+        session_id = resp["session_id"]
+        predictor.model.to(torch.device(device))
+
+        masks_u8 = np.zeros((len(pil_frames), h, w), dtype=np.uint8)
+        try:
+            with torch.autocast("cuda" if device.startswith("cuda") else "cpu", dtype=torch.bfloat16):
+                predictor.handle_request(request=dict(
+                    type="add_prompt",
+                    session_id=session_id,
+                    frame_index=int(anchor_frame),
+                    text=prompt_text,
+                ))
+                for prop in predictor.handle_stream_request(request=dict(
+                    type="propagate_in_video",
+                    session_id=session_id,
+                    propagation_direction="both",
+                    start_frame_index=int(anchor_frame),
+                    max_frame_num_to_track=None,
+                )):
+                    fi = int(prop.get("frame_index", 0))
+                    outs = prop.get("outputs") or {}
+                    bm = outs.get("out_binary_masks")
+                    if bm is not None and getattr(bm, "shape", (0,))[0] > 0 and 0 <= fi < len(pil_frames):
+                        merged = np.any(np.asarray(bm), axis=0)
+                        masks_u8[fi] = (merged.astype(np.uint8) * 255)
+        finally:
+            try:
+                predictor.handle_request(request=dict(type="close_session", session_id=session_id))
+            except Exception:
+                pass
+            try:
+                predictor.model.to("cpu")
+                predictor.shutdown()
+            except Exception:
+                pass
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+    out_masks_npz.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(
+        str(out_masks_npz),
+        masks=masks_u8,
+        width=np.int32(w),
+        height=np.int32(h),
+        start_frame=np.int32(start_frame),
+        fps=np.float32(info["fps"]),
+    )
+    non_empty = int(np.sum(masks_u8.reshape(masks_u8.shape[0], -1).max(axis=1) > 0))
+    summary = {
+        "input": str(input_mp4),
+        "prompt": prompt_text,
+        "checkpoint": str(ckpt),
+        "frames_tracked": int(masks_u8.shape[0]),
+        "frames_detected": non_empty,
+        "coverage_pct": round(100.0 * non_empty / max(1, masks_u8.shape[0]), 2),
+        "elapsed_s": round(time.perf_counter() - t0, 2),
+        "masks_npz": str(out_masks_npz),
+    }
+    return summary
+
+
+def cleanup_mask_open_reconstruct(
+    masks_u8: np.ndarray,
+    *,
+    shrink_px: int = 4,
+    min_frames: int = 1,
+    edge_grow_px: int = 0,
+    threshold: int = 128,
+) -> tuple[np.ndarray, int, int]:
+    """3D (t, y, x) morphological opening by reconstruction (adapted from MaskVidExperiments).
+
+    Erodes spatially so thin flickering specks vanish, then keeps the exact original silhouette
+    (including thin protrusions like flags/antennae) of every 3D connected component with a
+    surviving core and persistence >= `min_frames`. Returns `(cleaned_u8, dropped_components, dropped_pixels)`.
+    """
+    if shrink_px <= 0 and min_frames <= 1:
+        return masks_u8, 0, 0
+    from scipy import ndimage
+
+    binary = masks_u8 >= int(threshold)
+    if not np.any(binary):
+        return masks_u8, 0, 0
+
+    spatial = np.zeros((3, 3, 3), dtype=bool)
+    spatial[1] = [[0, 1, 0], [1, 1, 1], [0, 1, 0]]
+    eroded = (
+        ndimage.binary_erosion(binary, structure=spatial, iterations=int(shrink_px), border_value=1)
+        if shrink_px > 0
+        else binary
+    )
+    labels, count = ndimage.label(binary, structure=np.ones((3, 3, 3), dtype=bool))
+    if count == 0:
+        return masks_u8, 0, 0
+
+    keep = np.zeros(count + 1, dtype=bool)
+    keep[np.unique(labels[eroded])] = True
+    if min_frames > 1:
+        for lbl, loc in enumerate(ndimage.find_objects(labels), start=1):
+            if loc is not None and (loc[0].stop - loc[0].start) < int(min_frames):
+                keep[lbl] = False
+    keep[0] = False
+    dropped_components = int(count - int(keep[1:].sum()))
+    mask_keep = keep[labels]
+    if edge_grow_px > 0 and np.any(mask_keep):
+        mask_keep = ndimage.binary_dilation(mask_keep, structure=spatial, iterations=int(edge_grow_px))
+    cleaned = np.where(mask_keep, masks_u8, np.uint8(0))
+    dropped_pixels = int(np.count_nonzero(binary) - np.count_nonzero(cleaned >= int(threshold)))
+    return cleaned, dropped_components, max(0, dropped_pixels)
+
+
+def project_h3_token_grid_2d(alpha_2d: np.ndarray, *, cell_px: int = 32, active_thresh: float = 1e-3) -> np.ndarray:
+    """Expand a 2D mask to the exact MiniMax-H3 16x16 VAE * 2x2 DiT patch token footprint (32x32 crop px)."""
+    h, w = alpha_2d.shape[:2]
+    c = max(1, int(cell_px))
+    gh = (h + c - 1) // c
+    gw = (w + c - 1) // c
+    padded = np.zeros((gh * c, gw * c), dtype=np.float32)
+    padded[:h, :w] = alpha_2d.astype(np.float32)
+    blocks = padded.reshape(gh, c, gw, c).max(axis=(1, 3))
+    active = (blocks > float(active_thresh)).astype(np.uint8)
+    return np.repeat(np.repeat(active, c, axis=0), c, axis=1)[:h, :w]
+
+
+def _draw_working_mask_overlay(
+    frame_rgb: np.ndarray,
+    fi: int,
+    masks_u8: np.ndarray,
+    seg_hit: tuple[SegmentPlan, int] | None,
+    *,
+    mask_overrides: dict[int, np.ndarray] | None = None,
+    mask_smooth_frames: int = 3,
+    mask_close_px: int = 5,
+    gen_grow_px: int = 14,
+    gen_feather_px: int = 18,
+    stitch_grow_px: int = -1,
+    stitch_feather_px: int = -1,
+    scale_to_source: bool = True,
+    filled_set: set[int] | None = None,
+    show_token_grid: bool = True,
+) -> tuple[np.ndarray, bool]:
+    """Overlay the exact working generation mask, stitch feather ring, and crop box onto a source frame.
+
+    Returns `(overlay_rgb, is_clipped)` where `is_clipped` is True when mask pixels extend outside `src_box`.
+    """
+    import cv2
+
+    vis = frame_rgb.copy()
+    h, w = vis.shape[:2]
+    font_s = max(0.55, w / 2200.0)
+    thick = max(2, w // 700)
+
+    if seg_hit is None:
+        hud = f"f{fi:03d} | UNTRACKED (original)"
+        (tw_, th_), _ = cv2.getTextSize(hud, cv2.FONT_HERSHEY_SIMPLEX, font_s, 2)
+        cv2.rectangle(vis, (8, 8), (22 + tw_, 20 + th_), (0, 0, 0), -1)
+        cv2.putText(vis, hud, (15, 13 + th_), cv2.FONT_HERSHEY_SIMPLEX, font_s, (200, 200, 200), 2, cv2.LINE_AA)
+        return vis, False
+
+    seg, li = seg_hit
+    x0, y0, x1, y1 = seg.rects[li]
+    full_m = _read_mask_frame(masks_u8, fi, mask_overrides)
+
+    # Check if raw mask extends outside src_box (guillotine clipping) at exact source coordinates
+    fys, fxs = np.where(full_m >= 128)
+    is_clipped = False
+    outside_raw: np.ndarray | None = None
+    if fxs.size > 0:
+        if int(fxs.min()) < x0 or int(fxs.max()) >= x1 or int(fys.min()) < y0 or int(fys.max()) >= y1:
+            is_clipped = True
+            outside_raw = full_m >= 128
+            outside_raw[y0:y1, x0:x1] = False
+
+    # Compute morphology/blur in ROI cropped to preview resolution when downscaled (identical visuals, ~10-15x faster!)
+    raw_patch = get_smoothed_mask_patch(
+        masks_u8, fi, seg.start_frame, seg.end_frame, y0, y1, x0, x1,
+        smooth_k=mask_smooth_frames, overrides=mask_overrides,
+    )
+    if outside_raw is not None and np.any(outside_raw):
+        vis[outside_raw] = np.clip(
+            vis[outside_raw].astype(np.float32) * 0.45 + np.array([255, 35, 35], dtype=np.float32) * 0.55,
+            0, 255,
+        ).astype(np.uint8)
+        ocnts, _ = cv2.findContours(outside_raw.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(vis, ocnts, -1, (255, 30, 30), max(2, thick))
+
+    eff_c = scale_px_to_source(int(mask_close_px), seg) if scale_to_source else max(0, int(mask_close_px))
+    eff_gg = scale_px_to_source(int(gen_grow_px), seg) if scale_to_source else max(0, int(gen_grow_px))
+    eff_gf = scale_px_to_source(int(gen_feather_px), seg) if scale_to_source else max(0, int(gen_feather_px))
+    base_sg = int(stitch_grow_px) if int(stitch_grow_px) >= 0 else int(gen_grow_px)
+    base_sf = int(stitch_feather_px) if int(stitch_feather_px) >= 0 else int(gen_feather_px)
+    eff_sg = scale_px_to_source(base_sg, seg) if scale_to_source else max(0, base_sg)
+    eff_sf = scale_px_to_source(base_sf, seg) if scale_to_source else max(0, base_sf)
+
+    if float(raw_patch.max()) > 0.0:
+        rh, rw = raw_patch.shape
+        # Work at <=640px max side for fast morphology/blur (exact visual match at preview resolution)
+        work_scale = min(1.0, 640.0 / max(1, max(rw, rh)))
+        if work_scale < 0.99:
+            wrw = max(2, int(round(rw * work_scale)))
+            wrh = max(2, int(round(rh * work_scale)))
+            p_work = cv2.resize(raw_patch, (wrw, wrh), interpolation=cv2.INTER_AREA)
+            wc = max(1, int(round(eff_c * work_scale))) if eff_c > 0 else 0
+            wgg = max(1, int(round(eff_gg * work_scale))) if eff_gg > 0 else 0
+            wgf = max(1, int(round(eff_gf * work_scale))) if eff_gf > 0 else 0
+            wsg = max(1, int(round(eff_sg * work_scale))) if eff_sg > 0 else 0
+            wsf = max(1, int(round(eff_sf * work_scale))) if eff_sf > 0 else 0
+        else:
+            p_work, wc, wgg, wgf, wsg, wsf = raw_patch, eff_c, eff_gg, eff_gf, eff_sg, eff_sf
+
+        gen_alpha_w = build_soft_alpha(p_work, grow_px=wgg, feather_px=wgf, rim_clamp_px=0, close_px=wc)
+        gen_alpha = gen_alpha_w if work_scale >= 0.99 else cv2.resize(gen_alpha_w, (rw, rh), interpolation=cv2.INTER_LINEAR)
+        if gen_feather_px <= 0:
+            gen_bin = gen_alpha >= 0.35
+            roi = vis[y0:y1, x0:x1]
+            roi[gen_bin] = np.clip(
+                roi[gen_bin].astype(np.float32) * 0.62 + np.array([0, 235, 85], dtype=np.float32) * 0.38,
+                0, 255,
+            ).astype(np.uint8)
+            g_u8 = gen_bin.astype(np.uint8)
+        else:
+            a3 = (gen_alpha * 0.42)[:, :, None]
+            roi = vis[y0:y1, x0:x1].astype(np.float32)
+            tint = np.array([0, 235, 85], dtype=np.float32)
+            vis[y0:y1, x0:x1] = np.clip(roi * (1.0 - a3) + tint * a3, 0, 255).astype(np.uint8)
+            g_u8 = (gen_alpha >= 0.35).astype(np.uint8)
+        gcnts, _ = cv2.findContours(g_u8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(vis, gcnts, -1, (0, 255, 70), max(2, thick // 2), offset=(x0, y0))
+
+        if eff_sf > 0 or eff_sg != eff_gg:
+            st_alpha_w = build_soft_alpha(p_work, grow_px=wsg, feather_px=wsf, rim_clamp_px=max(1, int(round(4 * work_scale))), close_px=wc)
+            st_alpha = st_alpha_w if work_scale >= 0.99 else cv2.resize(st_alpha_w, (rw, rh), interpolation=cv2.INTER_LINEAR)
+            scnts, _ = cv2.findContours((st_alpha >= 0.12).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            cv2.drawContours(vis, scnts, -1, (255, 210, 0), max(2, thick // 2), offset=(x0, y0))
+
+        if show_token_grid:
+            # Show the actual stepped 16x16x4 * 2x2 H3 DiT token grid footprint in crop space (32 crop px cells).
+            tok_mask_crop = project_h3_token_grid_2d(
+                cv2.resize(gen_alpha, (seg.crop_w, seg.crop_h), interpolation=cv2.INTER_LINEAR),
+                cell_px=32,
+                active_thresh=1e-3,
+            )
+            tok_src = cv2.resize(tok_mask_crop, (rw, rh), interpolation=cv2.INTER_NEAREST)
+            tcnts, _ = cv2.findContours(tok_src, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            cv2.drawContours(vis, tcnts, -1, (235, 65, 255), max(1, thick // 2), offset=(x0, y0))
+
+    box_col = (255, 40, 40) if is_clipped else (0, 255, 255)
+    cv2.rectangle(vis, (x0, y0), (x1 - 1, y1 - 1), box_col, max(2, thick))
+    tag = "CLIPPED!" if is_clipped else ("FILLED" if (filled_set and fi in filled_set) else "OK")
+    hud_col = (255, 80, 80) if is_clipped else (255, 255, 0)
+    hud = f"f{fi:03d} | s{seg.index} [{seg.src_box_w}x{seg.src_box_h}->{seg.crop_w}x{seg.crop_h}] {tag}"
+    (tw_, th_), _ = cv2.getTextSize(hud, cv2.FONT_HERSHEY_SIMPLEX, font_s, 2)
+    cv2.rectangle(vis, (8, 8), (22 + tw_, 20 + th_), (0, 0, 0), -1)
+    cv2.putText(vis, hud, (15, 13 + th_), cv2.FONT_HERSHEY_SIMPLEX, font_s, hud_col, 2, cv2.LINE_AA)
+    return vis, is_clipped
+
+
+def render_working_mask_preview(
+    input_mp4: Path,
+    masks_u8: np.ndarray,
+    plans: list[SegmentPlan],
+    *,
+    out_jpg: Path | None = None,
+    out_mp4: Path | None = None,
+    mask_overrides: dict[int, np.ndarray] | None = None,
+    filled_frames: list[int] | None = None,
+    mask_smooth_frames: int = 3,
+    mask_close_px: int = 5,
+    gen_grow_px: int = 14,
+    gen_feather_px: int = 18,
+    stitch_grow_px: int = -1,
+    stitch_feather_px: int = -1,
+    scale_to_source: bool = True,
+    samples: int = 12,
+    max_preview_width: int = 1280,
+    bin_dir: Path = DEFAULT_BIN_DIR,
+) -> dict[str, Any]:
+    """Render full-video overlay MP4 + contact sheet JPG showing the exact working mask over source video.
+
+    Green fill/contour = working generation mask sent to `tela.exe` (gap-filled, smoothed, closed, dilated).
+    Amber contour      = outer stitch feather zone (when different from generation mask).
+    Cyan box           = floating `src_box` crop window (turns red with red mask tint if CLIPPED outside box).
+    """
+    import cv2
+
+    _ensure_temp_dir()
+    info = probe_video(input_mp4, bin_dir / "ffprobe.exe")
+    w, h, total_f = info["width"], info["height"], info["frames"]
+    fps_s = info["r_frame_rate"]
+    frame_bytes = w * h * 3
+
+    lookup: dict[int, tuple[SegmentPlan, int]] = {}
+    for seg in plans:
+        for li in range(seg.frame_count):
+            lookup[seg.start_frame + li] = (seg, li)
+    filled_set = set(filled_frames or ())
+
+    pw = min(w, int(max_preview_width))
+    pw = max(2, (pw // 2) * 2)
+    ph = max(2, (int(round(h * pw / max(1, w))) // 2) * 2)
+
+    if out_mp4 is not None:
+        out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    if out_jpg is not None:
+        out_jpg.parent.mkdir(parents=True, exist_ok=True)
+
+    # Pick balanced contact-sheet frame indices (prioritizing active segments + clipped/filled frames)
+    sheet_tiles: dict[int, np.ndarray] = {}
+    clipped_frames: list[int] = []
+    if out_jpg is not None and total_f > 0:
+        active_idxs = sorted(lookup.keys())
+        base_pool = active_idxs if active_idxs else list(range(total_f))
+        picks: list[int] = []
+        if len(base_pool) <= samples:
+            picks = list(base_pool)
+        else:
+            picks = sorted({base_pool[int(round(i * (len(base_pool) - 1) / max(1, samples - 1)))] for i in range(samples)})
+        for ff in sorted(filled_set):
+            if ff not in picks and len(picks) < samples + 4:
+                picks.append(ff)
+        pick_set = set(picks)
+    else:
+        pick_set = set()
+
+    dec = subprocess.Popen([
+        str(bin_dir / "ffmpeg.exe"), "-nostdin", "-v", "error",
+        "-i", str(input_mp4), "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+    ], stdout=subprocess.PIPE)
+    enc = None
+    tmp_mp4 = None
+    tmp_ctx = None
+    if out_mp4 is not None:
+        tmp_ctx = tempfile.TemporaryDirectory(prefix="sam3-mprev-", dir=str(DEFAULT_TEMP_DIR))
+        tmp_mp4 = Path(tmp_ctx.name) / "mask_preview.mp4"
+        enc = subprocess.Popen([
+            str(bin_dir / "ffmpeg.exe"), "-y", "-nostdin", "-v", "error",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{pw}x{ph}", "-r", fps_s, "-i", "pipe:0",
+            "-c:v", "libx264", "-crf", "23", "-preset", "veryfast",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp_mp4),
+        ], stdin=subprocess.PIPE)
+
+    assert dec.stdout is not None
+    try:
+        for fi in range(total_f):
+            buf = dec.stdout.read(frame_bytes)
+            if len(buf) != frame_bytes:
+                break
+            frame = np.frombuffer(buf, dtype=np.uint8).reshape(h, w, 3)
+            vis, is_clip = _draw_working_mask_overlay(
+                frame, fi, masks_u8, lookup.get(fi),
+                mask_overrides=mask_overrides,
+                mask_smooth_frames=mask_smooth_frames,
+                mask_close_px=mask_close_px,
+                gen_grow_px=gen_grow_px,
+                gen_feather_px=gen_feather_px,
+                stitch_grow_px=stitch_grow_px,
+                stitch_feather_px=stitch_feather_px,
+                scale_to_source=scale_to_source,
+                filled_set=filled_set,
+            )
+            if is_clip:
+                clipped_frames.append(fi)
+            if enc is not None and enc.stdin is not None:
+                small = vis if (pw == w and ph == h) else cv2.resize(vis, (pw, ph), interpolation=cv2.INTER_AREA)
+                enc.stdin.write(small.tobytes())
+            if out_jpg is not None and (fi in pick_set or (is_clip and len(sheet_tiles) < samples + 4)):
+                sheet_tiles[fi] = cv2.resize(vis, (640, max(120, int(round(640 * h / max(1, w))))), interpolation=cv2.INTER_AREA)
+        if enc is not None and enc.stdin is not None:
+            enc.stdin.close()
+    finally:
+        dec.stdout.close()
+        if enc is not None and enc.stdin is not None and not enc.stdin.closed:
+            enc.stdin.close()
+    if dec.wait() or (enc is not None and enc.wait()):
+        if tmp_ctx is not None:
+            tmp_ctx.cleanup()
+        raise RuntimeError("FFmpeg error while rendering working mask preview")
+
+    if out_mp4 is not None and tmp_mp4 is not None:
+        shutil.copyfile(str(tmp_mp4), str(out_mp4))
+    if tmp_ctx is not None:
+        tmp_ctx.cleanup()
+
+    if out_jpg is not None and sheet_tiles:
+        # Ensure up to `samples` tiles, keeping clipped frames visible first if any exist
+        chosen_fs = sorted(sheet_tiles.keys())
+        if len(chosen_fs) > samples:
+            must = [f for f in clipped_frames if f in sheet_tiles][: max(1, samples // 3)]
+            rest = [f for f in chosen_fs if f not in must]
+            need = max(0, samples - len(must))
+            if need and rest:
+                sub = [rest[int(round(i * (len(rest) - 1) / max(1, need - 1)))] for i in range(min(need, len(rest)))]
+            else:
+                sub = []
+            chosen_fs = sorted(set(must + sub))
+        tw, th = next(iter(sheet_tiles.values())).shape[1], next(iter(sheet_tiles.values())).shape[0]
+        cols = min(4, len(chosen_fs))
+        rows = (len(chosen_fs) + cols - 1) // cols
+        canvas = np.zeros((rows * th, cols * tw, 3), dtype=np.uint8)
+        for k, fi in enumerate(chosen_fs):
+            r_i, c_i = divmod(k, cols)
+            canvas[r_i * th : (r_i + 1) * th, c_i * tw : (c_i + 1) * tw] = sheet_tiles[fi]
+        cv2.imwrite(str(out_jpg), cv2.cvtColor(canvas, cv2.COLOR_RGB2BGR), [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+
+    return {
+        "preview_jpg": str(out_jpg) if out_jpg is not None else "",
+        "preview_mp4": str(out_mp4) if out_mp4 is not None else "",
+        "frames_total": total_f,
+        "preview_size": f"{pw}x{ph}",
+        "clipped_frames": clipped_frames,
+    }
+
+
+def save_track_preview(
+    input_mp4: Path,
+    masks_u8: np.ndarray,
+    plans: list[SegmentPlan],
+    out_jpg: Path,
+    bin_dir: Path = DEFAULT_BIN_DIR,
+    samples: int = 8,
+    mask_overrides: dict[int, np.ndarray] | None = None,
+) -> None:
+    """Render an evenly-spaced preview sheet showing green SAM3 masks and cyan floating crop boxes."""
+    import cv2
+
+    n = int(masks_u8.shape[0])
+    idxs = sorted({int(round(i * (n - 1) / max(1, samples - 1))) for i in range(min(samples, n))})
+    rect_by_frame: dict[int, tuple[int, int, int, int]] = {}
+    for seg in plans:
+        for i, r in enumerate(seg.rects):
+            rect_by_frame[seg.start_frame + i] = r
+
+    sel = "+".join(f"eq(n,{i})" for i in idxs)
+    info = probe_video(input_mp4, bin_dir / "ffprobe.exe")
+    raw = subprocess.check_output([
+        str(bin_dir / "ffmpeg.exe"), "-nostdin", "-v", "error",
+        "-i", str(input_mp4), "-vf", f"select='{sel}'", "-fps_mode", "passthrough",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+    ])
+    frames = np.frombuffer(raw, dtype=np.uint8).reshape(len(idxs), info["height"], info["width"], 3)
+
+    tw, th = 480, max(120, int(round(480 * info["height"] / info["width"])))
+    cols = min(4, len(idxs))
+    rows = (len(idxs) + cols - 1) // cols
+    canvas = np.zeros((rows * th, cols * tw, 3), dtype=np.uint8)
+    for k, fi in enumerate(idxs):
+        vis = frames[k].copy()
+        m = _read_mask_frame(masks_u8, fi, mask_overrides) > 127
+        if np.any(m):
+            vis[m] = np.clip(vis[m].astype(np.float32) * 0.6 + np.array([0, 220, 80], dtype=np.float32) * 0.4, 0, 255).astype(np.uint8)
+        if fi in rect_by_frame:
+            x0, y0, x1, y1 = rect_by_frame[fi]
+            cv2.rectangle(vis, (x0, y0), (x1 - 1, y1 - 1), (0, 255, 255), max(2, info["width"] // 500))
+        tile = cv2.resize(vis, (tw, th), interpolation=cv2.INTER_AREA)
+        cv2.rectangle(tile, (0, 0), (130, 24), (0, 0, 0), -1)
+        cv2.putText(tile, f"f{fi}", (6, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 0), 1, cv2.LINE_AA)
+        r_i, c_i = divmod(k, cols)
+        canvas[r_i * th : (r_i + 1) * th, c_i * tw : (c_i + 1) * tw] = tile
+
+    out_jpg.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(out_jpg), cv2.cvtColor(canvas, cv2.COLOR_RGB2BGR), [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+
+
+def extract_segment_crops(
+    input_mp4: Path,
+    masks_u8: np.ndarray,
+    seg: SegmentPlan,
+    out_rgb_mp4: Path,
+    out_mask_mp4: Path,
+    *,
+    fps: float = 24.0,
+    mask_overrides: dict[int, np.ndarray] | None = None,
+    mask_smooth_frames: int = 1,
+    mask_close_px: int = 0,
+    binarize_mask: bool = False,
+    binarize_threshold: float = 0.35,
+    bin_dir: Path = DEFAULT_BIN_DIR,
+) -> None:
+    """Stream source frames and write padded H3-ready RGB + grayscale mask crop videos."""
+    import cv2
+
+    info = probe_video(input_mp4, bin_dir / "ffprobe.exe")
+    w, h = info["width"], info["height"]
+    frame_bytes = w * h * 3
+    padded_n = h3_padded_frames(seg.frame_count)
+    fps_s = f"{fps:.6f}".rstrip("0").rstrip(".")
+
+    dec = subprocess.Popen([
+        str(bin_dir / "ffmpeg.exe"), "-nostdin", "-v", "error",
+        "-i", str(input_mp4),
+        "-vf", f"select='between(n,{seg.start_frame},{seg.end_frame})'",
+        "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+    ], stdout=subprocess.PIPE)
+    enc_rgb = subprocess.Popen([
+        str(bin_dir / "ffmpeg.exe"), "-y", "-nostdin", "-v", "error",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{seg.crop_w}x{seg.crop_h}", "-r", fps_s, "-i", "pipe:0",
+        "-c:v", "libx264", "-crf", "8", "-preset", "fast", "-pix_fmt", "yuv420p", str(out_rgb_mp4),
+    ], stdin=subprocess.PIPE)
+    enc_msk = subprocess.Popen([
+        str(bin_dir / "ffmpeg.exe"), "-y", "-nostdin", "-v", "error",
+        "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{seg.crop_w}x{seg.crop_h}", "-r", fps_s, "-i", "pipe:0",
+        "-c:v", "libx264", "-crf", "0", "-preset", "fast", "-pix_fmt", "yuv420p", str(out_mask_mp4),
+    ], stdin=subprocess.PIPE)
+
+    ckernel = None
+    if mask_close_px > 0:
+        ck = max(3, int(mask_close_px) * 2 + 1)
+        ckernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ck, ck))
+
+    assert dec.stdout and enc_rgb.stdin and enc_msk.stdin
+    last_rgb = last_msk = None
+    count = 0
+    try:
+        for local_i, (x0, y0, x1, y1) in enumerate(seg.rects):
+            buf = dec.stdout.read(frame_bytes)
+            if len(buf) != frame_bytes:
+                raise RuntimeError(f"Short read decoding frame {seg.start_frame + local_i}")
+            frame = np.frombuffer(buf, dtype=np.uint8).reshape(h, w, 3)
+            fi = seg.start_frame + local_i
+            m_f = get_smoothed_mask_patch(
+                masks_u8, fi, seg.start_frame, seg.end_frame, y0, y1, x0, x1,
+                smooth_k=mask_smooth_frames, overrides=mask_overrides,
+            )
+            if ckernel is not None:
+                m_f = cv2.morphologyEx(m_f, cv2.MORPH_CLOSE, ckernel)
+            if binarize_mask:
+                m_u8 = (m_f >= float(binarize_threshold)).astype(np.uint8) * 255
+            else:
+                m_u8 = np.clip(np.round(m_f * 255.0), 0, 255).astype(np.uint8)
+            crop_rgb = cv2.resize(frame[y0:y1, x0:x1], (seg.crop_w, seg.crop_h), interpolation=cv2.INTER_LANCZOS4)
+            crop_msk = cv2.resize(m_u8, (seg.crop_w, seg.crop_h), interpolation=cv2.INTER_NEAREST if binarize_mask else cv2.INTER_AREA)
+            enc_rgb.stdin.write(crop_rgb.tobytes())
+            enc_msk.stdin.write(crop_msk.tobytes())
+            last_rgb, last_msk = crop_rgb, crop_msk
+            count += 1
+        while count < padded_n and last_rgb is not None and last_msk is not None:
+            enc_rgb.stdin.write(last_rgb.tobytes())
+            enc_msk.stdin.write(last_msk.tobytes())
+            count += 1
+    finally:
+        dec.stdout.close()
+        enc_rgb.stdin.close()
+        enc_msk.stdin.close()
+    if dec.wait() or enc_rgb.wait() or enc_msk.wait():
+        raise RuntimeError("FFmpeg error while extracting floating segment crops")
+
+
+def resolve_lora_specs(
+    lora_preset: str = "taomate_lms",
+    *,
+    lora_strength: float = -1.0,
+    lora_file: Path | None = None,
+    lora_mode: str = "branch",
+    models: Path = DEFAULT_MODELS_DIR,
+    tela_models: Path = DEFAULT_TELA_MODELS,
+) -> list[str]:
+    """Resolve CLI `--lora` values from a preset or custom file with optional strength override.
+
+    `lora_strength < 0` keeps the preset's built-in weights (or `1.0` for `--lora-file`).
+    `lora_strength == 0` disables LoRA (`["none"]`).
+    For `overlay:fold + main:branch` companion presets, the `:fold` overlay stays at its built-in
+    weight while the main `:branch` LoRA takes `lora_strength`. For multi-branch presets such as
+    `taomate_lms`, all branch weights scale proportionally by `lora_strength`.
+    """
+    strength = float(lora_strength)
+    if not math.isfinite(strength):
+        raise ValueError(f"lora_strength must be finite, got {lora_strength!r}")
+    if lora_mode not in ("branch", "fold"):
+        raise ValueError(f"Invalid lora_mode {lora_mode!r}; expected 'branch' or 'fold'")
+    if lora_file is not None:
+        if strength == 0.0:
+            return ["none"]
+        eff_s = 1.0 if strength < 0.0 else strength
+        return [f"{lora_file}:{eff_s:g}:{lora_mode}"]
+
+    if lora_preset not in LORA_PRESETS:
+        raise ValueError(f"Unknown lora_preset {lora_preset!r}; expected one of {tuple(LORA_PRESETS)}")
+    lp = LORA_PRESETS[lora_preset]
+    if not lp["loras"] or strength == 0.0:
+        return ["none"]
+
+    specs: list[str] = []
+    has_fold_companion = any(mode == "fold" for _, _, _, mode in lp["loras"]) and any(
+        mode != "fold" for _, _, _, mode in lp["loras"]
+    )
+    for root_kind, rel_path, base_strength, attach_mode in lp["loras"]:
+        base_root = tela_models if root_kind == "tela_models" else models
+        if strength < 0.0:
+            eff_s = float(base_strength)
+        elif has_fold_companion and attach_mode == "fold":
+            eff_s = float(base_strength)
+        elif has_fold_companion or len(lp["loras"]) == 1:
+            eff_s = strength
+        else:
+            eff_s = float(base_strength) * strength
+        specs.append(f"{base_root / rel_path}:{round(eff_s, 4):g}:{attach_mode}")
+    return specs
+
+
+def build_tela_refine_command(
+    *,
+    models: Path,
+    bin_dir: Path,
+    crop_rgb_mp4: Path,
+    crop_mask_mp4: Path,
+    prompt_file: Path,
+    output_mp4: Path,
+    crop_w: int,
+    crop_h: int,
+    frames: int,
+    knots: tuple[float, ...],
+    grow_px: int,
+    feather_px: int,
+    denoise: float,
+    refs: list[Path],
+    seed: int = 202620,
+    device: int = 0,
+    spark: str = "off",
+    diff_diffusion: str = "auto",
+    diff_diffusion_softness: float = 0.0,
+    mask_token_align: bool = True,
+    grow_shape: str = "square",
+    feather_mode: str = "symmetric",
+    lora_preset: str = "taomate_lms",
+    lora_strength: float = -1.0,
+    lora_file: Path | None = None,
+    lora_mode: str = "branch",
+    lora_specs: list[str] | None = None,
+    tela_models: Path = DEFAULT_TELA_MODELS,
+    audio_path: Path | None = None,
+) -> list[str]:
+    if lora_preset not in LORA_PRESETS:
+        raise ValueError(f"Unknown lora_preset {lora_preset!r}; expected one of {tuple(LORA_PRESETS)}")
+    lp = LORA_PRESETS[lora_preset]
+    resolved_loras = (
+        list(lora_specs)
+        if lora_specs is not None
+        else resolve_lora_specs(
+            lora_preset,
+            lora_strength=lora_strength,
+            lora_file=lora_file,
+            lora_mode=lora_mode,
+            models=models,
+            tela_models=tela_models,
+        )
+    )
+    if not resolved_loras:
+        resolved_loras = ["none"]
+    padded_f = h3_padded_frames(frames)
+    cmd = [
+        str(bin_dir / "tela.exe"), "render",
+        "--models", str(models),
+        "--checkpoint", str(models / REF2VA_CKPT),
+        "--text-encoder", str(models / TEXT_ENC),
+        "--video-vae", str(models / VIDEO_VAE),
+        "--video-vae-decode", str(models / VIDEO_VAE_DEC),
+        "--audio-vae", str(models / AUDIO_VAE),
+        "--device", str(device),
+        "--quant", "dit=int8",
+        "--quant", "text=int8",
+        "--quant", "vae-video-dec=int8:bf16",
+    ]
+    if refs:
+        cmd.extend(["--quant", "vae-video-enc=fp16"])
+    for spec in resolved_loras:
+        cmd.extend(["--lora", spec])
+    mask_spec = f"{crop_mask_mp4}:grow={int(grow_px)}:feather={int(feather_px)}"
+    if grow_shape not in ("square", "round"):
+        raise ValueError(f"Invalid grow_shape {grow_shape!r}; expected 'square' or 'round'")
+    if feather_mode not in ("symmetric", "outward"):
+        raise ValueError(f"Invalid feather_mode {feather_mode!r}; expected 'symmetric' or 'outward'")
+    if grow_shape != "square":
+        mask_spec += f":grow_shape={grow_shape}"
+    if feather_mode != "symmetric":
+        mask_spec += f":feather_mode={feather_mode}"
+    soft = float(diff_diffusion_softness)
+    if not math.isfinite(soft) or soft < 0.0 or soft > 1.0:
+        raise ValueError(f"diff_diffusion_softness must be in [0, 1], got {diff_diffusion_softness!r}")
+    cmd.extend([
+        "--canvas", str(crop_rgb_mp4),
+        "--mask", mask_spec,
+        "--denoise", f"{float(denoise):.4f}".rstrip("0").rstrip("."),
+        "--diff-diffusion", str(diff_diffusion),
+        "--size", f"{crop_w}x{crop_h}",
+        "--frames", str(padded_f),
+        "--sampler", "euler",
+        "--knots", ",".join(f"{k:g}" for k in knots),
+        "--shift", str(lp["shift"]),
+        "--cfg", "1",
+        "--spark", spark,
+        "--ref-tokens", "full",
+        "--seed", str(int(seed)),
+        "--prompt", "@" + str(prompt_file),
+        "--preview", "off",
+        "--metadata", "none",
+    ])
+    if soft > 0.0:
+        cmd.extend(["--diff-diffusion-softness", f"{soft:g}"])
+    if not mask_token_align:
+        cmd.extend(["--mask-token-align", "off"])
+    if padded_f > 124:
+        cmd.extend(["--window-frames", "124", "--window-overlap", "22", "--window-rope", "local", "--window-blend", "average"])
+    if audio_path is not None:
+        cmd.extend(["--audio", str(audio_path)])
+    for ref in refs:
+        cmd.extend(["--ref", f"{ref}:max"])
+    cmd.extend(["-o", str(output_mp4)])
+    return cmd
+
+
+def stitch_segments_into_video(
+    base_mp4: Path,
+    masks_u8: np.ndarray,
+    segment_outputs: list[tuple[SegmentPlan, Path]],
+    output_mp4: Path,
+    *,
+    grow_px: int = 14,
+    feather_px: int = 18,
+    stitch_grow_px: int = -1,
+    stitch_feather_px: int = -1,
+    scale_to_source: bool = True,
+    mask_close_px: int = 0,
+    mask_smooth_frames: int = 1,
+    mask_overrides: dict[int, np.ndarray] | None = None,
+    rim_clamp_px: int = 4,
+    color_match: bool = True,
+    color_smooth_alpha: float = 0.25,
+    fade_frames: int = 0,
+    crf: int = 16,
+    bin_dir: Path = DEFAULT_BIN_DIR,
+) -> dict[str, Any]:
+    """Composite refined floating crops seamlessly onto full-res video and copy original AAC.
+
+    `grow_px` and `feather_px` are interpreted in crop canvas pixels and scaled to each segment's
+    extracted source box unless `scale_to_source=False`. `stitch_grow_px`/`stitch_feather_px`
+    override the stitch-side radii (still scaled from crop space) so generation can use a crisp
+    mask while final compositing keeps a soft feathered edge.
+    """
+    import cv2
+
+    _ensure_temp_dir()
+    info = probe_video(base_mp4, bin_dir / "ffprobe.exe")
+    w, h, total_f = info["width"], info["height"], info["frames"]
+    frame_bytes = w * h * 3
+    fps_s = info["r_frame_rate"]
+
+    if output_mp4.exists():
+        raise FileExistsError(f"Output already exists: {output_mp4}")
+    output_mp4.parent.mkdir(parents=True, exist_ok=True)
+
+    # Map frame index -> (SegmentPlan, local_idx, cap)
+    seg_caps: list[tuple[SegmentPlan, Any]] = []
+    seg_radii: list[tuple[int, int, int]] = []
+    frame_lookup: dict[int, tuple[int, int]] = {}
+    base_g = int(stitch_grow_px) if int(stitch_grow_px) >= 0 else int(grow_px)
+    base_f = int(stitch_feather_px) if int(stitch_feather_px) >= 0 else int(feather_px)
+    for seg_pos, (seg, ref_mp4) in enumerate(segment_outputs):
+        cap = subprocess.Popen([
+            str(bin_dir / "ffmpeg.exe"), "-nostdin", "-v", "error",
+            "-i", str(ref_mp4), "-frames:v", str(seg.frame_count),
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+        ], stdout=subprocess.PIPE)
+        seg_caps.append((seg, cap))
+        eff_g = scale_px_to_source(base_g, seg) if scale_to_source else max(0, base_g)
+        eff_f = scale_px_to_source(base_f, seg) if scale_to_source else max(0, base_f)
+        eff_c = scale_px_to_source(int(mask_close_px), seg) if scale_to_source else max(0, int(mask_close_px))
+        seg_radii.append((eff_g, eff_f, eff_c))
+        for li in range(seg.frame_count):
+            frame_lookup[seg.start_frame + li] = (seg_pos, li)
+
+    dec = subprocess.Popen([
+        str(bin_dir / "ffmpeg.exe"), "-nostdin", "-v", "error",
+        "-i", str(base_mp4), "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+    ], stdout=subprocess.PIPE)
+
+    shifts: list[float] = []
+    scales: list[float] = []
+    skipped_empty: list[int] = []
+    seg_color_states: dict[int, dict[str, np.ndarray]] = {}
+    seg_stitched: list[int] = [0] * len(segment_outputs)
+    stitched_frames = 0
+    fade_n = max(0, int(fade_frames))
+    with tempfile.TemporaryDirectory(prefix="sam3-stitch-", dir=str(DEFAULT_TEMP_DIR)) as tmp_dir:
+        tmp_mp4 = Path(tmp_dir) / "stitched.mp4"
+        enc_cmd = [
+            str(bin_dir / "ffmpeg.exe"), "-y", "-nostdin", "-v", "error",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", fps_s, "-i", "pipe:0",
+        ]
+        if info["has_audio"]:
+            enc_cmd.extend(["-i", str(base_mp4), "-map", "0:v:0", "-map", "1:a:0", "-c:a", "copy"])
+        else:
+            enc_cmd.extend(["-map", "0:v:0"])
+        enc_cmd.extend([
+            "-c:v", "libx264", "-crf", str(int(crf)), "-preset", "fast",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-shortest", str(tmp_mp4),
+        ])
+        enc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE)
+        assert dec.stdout and enc.stdin
+        try:
+            for fi in range(total_f):
+                buf = dec.stdout.read(frame_bytes)
+                if len(buf) != frame_bytes:
+                    break
+                frame = np.frombuffer(buf, dtype=np.uint8).reshape(h, w, 3).copy()
+                hit = frame_lookup.get(fi)
+                if hit is not None:
+                    seg_pos, li = hit
+                    seg, cap = seg_caps[seg_pos]
+                    eff_g, eff_f, eff_c = seg_radii[seg_pos]
+                    c_bytes = seg.crop_w * seg.crop_h * 3
+                    assert cap.stdout is not None
+                    cbuf = cap.stdout.read(c_bytes)
+                    if len(cbuf) == c_bytes:
+                        x0, y0, x1, y1 = seg.rects[li]
+                        bw, bh = x1 - x0, y1 - y0
+                        ref_crop = np.frombuffer(cbuf, dtype=np.uint8).reshape(seg.crop_h, seg.crop_w, 3)
+                        ref_rs = cv2.resize(ref_crop, (bw, bh), interpolation=cv2.INTER_LANCZOS4)
+                        raw_m = get_smoothed_mask_patch(
+                            masks_u8, fi, seg.start_frame, seg.end_frame, y0, y1, x0, x1,
+                            smooth_k=mask_smooth_frames, overrides=mask_overrides,
+                        )
+                        if float(raw_m.max()) > 0.0:
+                            alpha = build_soft_alpha(
+                                raw_m, grow_px=eff_g, feather_px=eff_f,
+                                rim_clamp_px=rim_clamp_px, close_px=eff_c,
+                            )
+                            if fade_n > 0 and seg.frame_count > 1:
+                                fade_in = min(1.0, float(li + 1) / float(fade_n))
+                                fade_out = min(1.0, float(seg.frame_count - li) / float(fade_n))
+                                alpha *= min(fade_in, fade_out)
+                            orig_patch = frame[y0:y1, x0:x1]
+                            if color_match:
+                                ema_state = seg_color_states.setdefault(seg_pos, {})
+                                ref_f, stats = match_border_color(
+                                    ref_rs, orig_patch, alpha,
+                                    ema_state=ema_state, ema_alpha=color_smooth_alpha,
+                                )
+                                shifts.append(stats["mean_shift"])
+                                scales.append(stats["scale"])
+                            else:
+                                ref_f = ref_rs.astype(np.float32)
+                            a3 = alpha[:, :, None]
+                            blended = orig_patch.astype(np.float32) * (1.0 - a3) + ref_f * a3
+                            frame[y0:y1, x0:x1] = np.clip(np.round(blended), 0, 255).astype(np.uint8)
+                            stitched_frames += 1
+                            seg_stitched[seg_pos] += 1
+                        else:
+                            skipped_empty.append(fi)
+                enc.stdin.write(frame.tobytes())
+        finally:
+            dec.stdout.close()
+            enc.stdin.close()
+            for _, cap in seg_caps:
+                if cap.stdout:
+                    cap.stdout.close()
+                cap.wait()
+        if dec.wait() or enc.wait():
+            raise RuntimeError("FFmpeg error during stitch-back")
+        shutil.copyfile(str(tmp_mp4), str(output_mp4))
+
+    return {
+        "output": str(output_mp4),
+        "out_bytes": output_mp4.stat().st_size,
+        "frames_total": total_f,
+        "frames_stitched": stitched_frames,
+        "skipped_empty_in_seg": skipped_empty,
+        "mean_color_shift": round(float(np.mean(shifts)), 3) if shifts else 0.0,
+        "mean_color_scale": round(float(np.mean(scales)), 4) if scales else 1.0,
+        "color_smooth_alpha": float(color_smooth_alpha),
+        "fade_frames": fade_n,
+        "segments_stitch": [
+            {
+                "index": seg.index,
+                "effective_grow_px": seg_radii[i][0],
+                "effective_feather_px": seg_radii[i][1],
+                "effective_close_px": seg_radii[i][2],
+                "frames_stitched": seg_stitched[i],
+            }
+            for i, (seg, _) in enumerate(segment_outputs)
+        ],
+    }
+
+
+def make_before_after_sheet(
+    base_mp4: Path,
+    out_mp4: Path,
+    plans: list[SegmentPlan],
+    out_jpg: Path,
+    *,
+    bin_dir: Path = DEFAULT_BIN_DIR,
+    samples: int = 6,
+) -> None:
+    """Create zoomed side-by-side before/after crop sheet across active tracked frames."""
+    import cv2
+
+    if not plans:
+        return
+    all_pairs = [(seg.start_frame + i, r) for seg in plans for i, r in enumerate(seg.rects)]
+    picks = sorted({int(round(i * (len(all_pairs) - 1) / max(1, samples - 1))) for i in range(min(samples, len(all_pairs)))})
+    chosen = [all_pairs[p] for p in picks]
+    idxs = [f for f, _ in chosen]
+    info = probe_video(base_mp4, bin_dir / "ffprobe.exe")
+    sel = "+".join(f"eq(n,{i})" for i in idxs)
+
+    def _read(path: Path) -> np.ndarray:
+        raw = subprocess.check_output([
+            str(bin_dir / "ffmpeg.exe"), "-nostdin", "-v", "error",
+            "-i", str(path), "-vf", f"select='{sel}'", "-fps_mode", "passthrough",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+        ])
+        return np.frombuffer(raw, dtype=np.uint8).reshape(len(idxs), info["height"], info["width"], 3)
+
+    b_arr, o_arr = _read(base_mp4), _read(out_mp4)
+    cw, ch = 320, 320
+    canvas = np.zeros((ch * 2, cw * len(chosen), 3), dtype=np.uint8)
+    for col, (fi, (x0, y0, x1, y1)) in enumerate(chosen):
+        for row, (label, arr) in enumerate((("BEFORE", b_arr), ("AFTER", o_arr))):
+            patch = cv2.resize(arr[col, y0:y1, x0:x1], (cw, ch), interpolation=cv2.INTER_LANCZOS4)
+            cv2.rectangle(patch, (0, 0), (140, 22), (0, 0, 0), -1)
+            cv2.putText(patch, f"{label} f{fi}", (5, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 0), 1, cv2.LINE_AA)
+            canvas[row * ch : (row + 1) * ch, col * cw : (col + 1) * cw] = patch
+    out_jpg.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(out_jpg), cv2.cvtColor(canvas, cv2.COLOR_RGB2BGR), [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+
+
+def load_and_union_masks(paths: list[Path]) -> tuple[np.ndarray, int, int, float]:
+    """Load one or more SAM3 `.npz` mask archives and merge them via pixelwise OR."""
+    if not paths:
+        raise ValueError("Provide at least one mask archive")
+    merged: np.ndarray | None = None
+    w = h = 0
+    fps = 24.0
+    for idx, p in enumerate(paths):
+        data = np.load(str(p))
+        arr = data["masks"]
+        pw, ph, pfps = int(data["width"]), int(data["height"]), float(data["fps"])
+        if idx == 0:
+            merged = arr.copy()
+            w, h, fps = pw, ph, pfps
+        else:
+            if (pw, ph) != (w, h) or arr.shape != merged.shape:
+                raise ValueError(
+                    f"Mask shape mismatch for {p}: expected {merged.shape} ({w}x{h}), got {arr.shape} ({pw}x{ph})"
+                )
+            merged = np.maximum(merged, arr)
+    assert merged is not None
+    return merged, w, h, fps
+
+
+def check_downscale_warnings(plans: list[SegmentPlan]) -> list[str]:
+    """Warn when a target crop canvas is smaller than the extracted source box."""
+    warns: list[str] = []
+    for seg in plans:
+        if seg.crop_w < seg.src_box_w or seg.crop_h < seg.src_box_h:
+            warns.append(
+                f"seg {seg.index} (f{seg.start_frame}..f{seg.end_frame}): DOWNSCALE "
+                f"{seg.src_box_w}x{seg.src_box_h} -> {seg.crop_w}x{seg.crop_h} "
+                "(may soften fine rivets/edges; raise --crop-size >= src_box when refining large objects)."
+            )
+    return warns
+
+
+def check_segment_warnings(
+    plans: list[SegmentPlan],
+    masks_u8: np.ndarray | None = None,
+    *,
+    mask_overrides: dict[int, np.ndarray] | None = None,
+    filled_frames: list[int] | None = None,
+    diff_diffusion: str = "auto",
+    rim_margin_px: int = 12,
+    total_frames: int | None = None,
+    mode: str = "",
+    grow_px: int = -1,
+    stitch_grow_px: int = -1,
+    stitch_feather_px: int = -1,
+) -> list[str]:
+    """Emit actionable pre-flight warnings for downscale, gap repairs, edge clipping, halo risk, and windowing."""
+    warns = check_downscale_warnings(plans)
+    eff_sg = stitch_grow_px if stitch_grow_px >= 0 else grow_px
+    if (
+        mode == "replace"
+        and diff_diffusion == "off"
+        and grow_px >= 20
+        and (eff_sg >= 10 or stitch_feather_px >= 12)
+    ):
+        warns.append(
+            f"WIDE_MASK_HALO_RISK: grow_px={grow_px} (+ 16x16x4 latent & 2x2 DiT patch max-pool) with "
+            f"stitch_grow={eff_sg}/stitch_feather={stitch_feather_px} and diff_diffusion=off can paint and paste "
+            "a warm yellow halo over sunlit edges behind the object (seen on base_25 f210/f214 & pdd8 f109/f137). "
+            "Use tighter grow_px=6..8 and stitch_grow_px=0..2, stitch_feather_px=5..6 on accurate masks with shadow."
+        )
+    if filled_frames:
+        sample = ",".join(f"f{i}" for i in filled_frames[:12])
+        more = f" (+{len(filled_frames) - 12} more)" if len(filled_frames) > 12 else ""
+        warns.append(f"FILLED_GAPS: auto-repaired {len(filled_frames)} empty mask frame(s) inside segments [{sample}{more}].")
+
+    if plans and total_frames is not None and total_frames > 0:
+        gaps: list[str] = []
+        if plans[0].start_frame > 0:
+            gaps.append(f"f0..f{plans[0].start_frame - 1}")
+        for i in range(len(plans) - 1):
+            g0, g1 = plans[i].end_frame + 1, plans[i + 1].start_frame - 1
+            if g0 <= g1:
+                gaps.append(f"f{g0}..f{g1}")
+        if plans[-1].end_frame < total_frames - 1:
+            gaps.append(f"f{plans[-1].end_frame + 1}..f{total_frames - 1}")
+        if gaps:
+            warns.append("UNTRACKED_GAPS: original video left untouched on " + ", ".join(gaps) + ".")
+
+    for seg in plans:
+        if diff_diffusion == "off" and seg.frame_count > 124:
+            warns.append(
+                f"seg {seg.index} (f{seg.start_frame}..f{seg.end_frame}): WINDOWED_NO_DD ({seg.frame_count}f > 124 with "
+                "--diff-diffusion off; Window 1+ seams may erase/drift objects — split into shorter segments)."
+            )
+        if masks_u8 is not None:
+            clip_hits = 0
+            max_ol = max_or = max_ot = max_ob = 0
+            edge_hits = 0
+            for li, (x0, y0, x1, y1) in enumerate(seg.rects):
+                fi = seg.start_frame + li
+                full_m = _read_mask_frame(masks_u8, fi, mask_overrides)
+                fys, fxs = np.where(full_m >= 128)
+                if fxs.size > 0:
+                    ol = max(0, x0 - int(fxs.min()))
+                    or_ = max(0, int(fxs.max()) + 1 - x1)
+                    ot = max(0, y0 - int(fys.min()))
+                    ob = max(0, int(fys.max()) + 1 - y1)
+                    if ol or or_ or ot or ob:
+                        clip_hits += 1
+                        max_ol = max(max_ol, ol)
+                        max_or = max(max_or, or_)
+                        max_ot = max(max_ot, ot)
+                        max_ob = max(max_ob, ob)
+                if rim_margin_px > 0:
+                    m = full_m[y0:y1, x0:x1]
+                    ys, xs = np.where(m >= 128)
+                    if xs.size == 0:
+                        continue
+                    bw, bh = x1 - x0, y1 - y0
+                    mx = max(1, int(round(rim_margin_px * bw / max(1, seg.crop_w))))
+                    my = max(1, int(round(rim_margin_px * bh / max(1, seg.crop_h))))
+                    if int(xs.min()) < mx or int(ys.min()) < my or int(xs.max()) >= bw - mx or int(ys.max()) >= bh - my:
+                        edge_hits += 1
+            if clip_hits > 0:
+                warns.append(
+                    f"seg {seg.index} (f{seg.start_frame}..f{seg.end_frame}): MASK_CLIPPED_BY_BOX "
+                    f"({clip_hits}/{seg.frame_count} frames extend outside src_box {seg.src_box_w}x{seg.src_box_h}; "
+                    f"max_over L={max_ol}px R={max_or}px T={max_ot}px B={max_ob}px — match --crop-size aspect ratio "
+                    "to the source/mask, e.g. 1344x576 for 2688x1152)."
+                )
+            if edge_hits > 0:
+                warns.append(
+                    f"seg {seg.index} (f{seg.start_frame}..f{seg.end_frame}): EDGE_CLIP ({edge_hits}/{seg.frame_count} "
+                    "frames have mask near crop border / rim_clamp; raise --pad-factor or --crop-size)."
+                )
+    return warns
+
+
+def _format_sam3_preflight(
+    *,
+    mode: str,
+    input_mp4: Path,
+    output_mp4: Path,
+    crop_w: int,
+    crop_h: int,
+    pad_factor: float,
+    knots: tuple[float, ...],
+    grow_px: int,
+    feather_px: int,
+    stitch_grow_px: int,
+    stitch_feather_px: int,
+    mask_close_px: int,
+    mask_smooth_frames: int,
+    color_smooth_alpha: float,
+    fade_frames: int,
+    diff_diffusion: str,
+    lora_preset: str = "taomate_lms",
+    lora_strength: float = -1.0,
+    lora_file: Path | None = None,
+    lora_specs_display: list[str] | None = None,
+    denoise: float,
+    spark: str,
+    min_segment_frames: int,
+    refs: list[Path],
+    plans: list[SegmentPlan],
+    warnings: list[str],
+) -> str:
+    sg = stitch_grow_px if stitch_grow_px >= 0 else grow_px
+    sf = stitch_feather_px if stitch_feather_px >= 0 else feather_px
+    lp_label = LORA_PRESETS.get(lora_preset, {}).get("label", lora_preset)
+    if lora_specs_display:
+        def _short_lora_spec(spec: str) -> str:
+            if spec == "none":
+                return "none"
+            parts = spec.rsplit(":", 2)
+            if len(parts) == 3 and parts[2] in ("branch", "fold"):
+                return f"{Path(parts[0]).name}:{parts[1]}:{parts[2]}"
+            parts2 = spec.rsplit(":", 1)
+            if len(parts2) == 2 and parts2[1] not in ("", "\\", "/"):
+                return f"{Path(parts2[0]).name}:{parts2[1]}"
+            return Path(spec).name
+
+        lora_desc = ", ".join(_short_lora_spec(s) for s in lora_specs_display)
+    elif lora_file is not None:
+        lora_desc = f"{lora_file.name} (w={'auto(1.0)' if lora_strength < 0 else f'{lora_strength:g}'})"
+    else:
+        w_tag = "preset" if lora_strength < 0 else f"w={lora_strength:g}"
+        lora_desc = f"{lp_label} [{w_tag}]"
+    lines = [
+        f"========== PRE-FLIGHT ENHANCERS (SAM3 {mode}) ==========",
+        f"  Input: {input_mp4.name} -> {output_mp4.name}",
+        f"  Crop: {crop_w}x{crop_h} | pad={pad_factor:g} | gen_mask(grow={grow_px}px, feather={feather_px}px) | "
+        f"stitch_mask(grow={sg}px, feather={sf}px, crop-scaled) | min_seg={min_segment_frames}f",
+        f"  Mask repair: close={mask_close_px}px | smooth={mask_smooth_frames}f | color_ema={color_smooth_alpha:g} | fade={fade_frames}f",
+        f"  LoRA preset [{lora_preset}]: {lora_desc} | dd={diff_diffusion} | Spark: {spark} | CodecOPSD: full",
+        f"  Knots: {','.join(f'{k:g}' for k in knots)} | denoise={denoise:g} | refs={len(refs)} (:max)",
+        f"  Active segments ({len(plans)}): "
+        + ", ".join(
+            f"s{p.index}[f{p.start_frame}..f{p.end_frame}, {p.src_box_w}x{p.src_box_h}->{p.crop_w}x{p.crop_h}, "
+            f"st_f={scale_px_to_source(sf, p)}px]"
+            for p in plans
+        ),
+    ]
+    for w in warnings:
+        lines.append(f"  [!] {w}")
+    lines.append("=======================================================")
+    return "\n".join(lines)
+
+
+def _parse_knots(raw: str) -> tuple[float, ...]:
+    vals = tuple(float(x.strip()) for x in raw.split(",") if x.strip())
+    if len(vals) < 2 or any(not math.isfinite(v) or v < 0.0 or v > 1.0 for v in vals):
+        raise ValueError(f"Invalid knots CSV: {raw!r}")
+    if any(vals[i] <= vals[i + 1] for i in range(len(vals) - 1)):
+        raise ValueError(f"Knots must strictly decrease: {vals}")
+    return vals
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p_track = sub.add_parser("track", help="Run SAM3 text-prompted video tracking only.")
+    p_track.add_argument("--input", type=Path, required=True)
+    p_track.add_argument("--text", required=True, help="Open-vocab SAM3 prompt, e.g. 'woman face' or 'robot head'.")
+    p_track.add_argument("--out-masks", type=Path, required=True)
+    p_track.add_argument("--preview", type=Path, default=None)
+    p_track.add_argument("--checkpoint", type=Path, default=None)
+    p_track.add_argument("--score-threshold", type=float, default=0.30)
+    p_track.add_argument("--anchor-frame", type=int, default=0)
+    p_track.add_argument("--max-frames", type=int, default=-1)
+    p_track.add_argument("--bin", type=Path, default=DEFAULT_BIN_DIR)
+
+    p_run = sub.add_parser("run", help="End-to-end track -> crop -> refine -> stitch.")
+    p_run.add_argument("--input", type=Path, required=True)
+    p_run.add_argument("--masks", type=Path, default=None, help="Existing .npz masks (skips SAM3 GPU pass).")
+    p_run.add_argument("--union-masks", type=Path, action="append", default=[],
+                       help="Merge multiple existing .npz masks (OR) into one unified floating-mask object.")
+    p_run.add_argument("--text", default="", help="SAM3 prompt when --masks is omitted.")
+    p_run.add_argument("--mode", choices=tuple(MODE_PRESETS), default="refine_face")
+    p_run.add_argument("--prompt-file", type=Path, required=True)
+    p_run.add_argument("--ref", type=Path, action="append", default=[])
+    p_run.add_argument("--output", type=Path, required=True)
+    p_run.add_argument("--work-dir", type=Path, default=None)
+    p_run.add_argument("--crop-size", default="", help="Override WxH (multiples of 32).")
+    p_run.add_argument("--pad-factor", type=float, default=0.0)
+    p_run.add_argument("--knots", default="")
+    p_run.add_argument("--grow-px", type=int, default=-1, help="Mask grow radius in crop px (scaled to source on stitch).")
+    p_run.add_argument("--feather-px", type=int, default=-1, help="Mask feather radius in crop px (0 keeps hard mask for tela.exe).")
+    p_run.add_argument("--stitch-grow-px", type=int, default=-1, help="Override stitch grow radius in crop px (-1 = match --grow-px).")
+    p_run.add_argument("--stitch-feather-px", type=int, default=-1, help="Override stitch feather radius in crop px (-1 = match --feather-px).")
+    p_run.add_argument("--mask-close-px", type=int, default=5, help="Morphological close radius in crop px to seal pinholes (0 disables).")
+    p_run.add_argument("--mask-smooth-frames", type=int, default=3, help="Temporal mask smoothing window in frames (1 disables).")
+    p_run.add_argument("--color-smooth-alpha", type=float, default=0.25, help="EMA alpha for border color match smoothing (1.0 = per-frame).")
+    p_run.add_argument("--fade-frames", type=int, default=0, help="Linear alpha fade-in/fade-out frames at segment edges (0 disables).")
+    p_run.add_argument("--denoise", type=float, default=0.0)
+    p_run.add_argument("--min-segment-frames", type=int, default=3,
+                       help="Drop isolated tracking blips shorter than N frames (default: 3).")
+    p_run.add_argument("--max-gap", type=int, default=12,
+                       help="Linearly interpolate mask gaps up to N frames (default: 12).")
+    p_run.add_argument("--seed", type=int, default=202620)
+    p_run.add_argument("--device", type=int, default=0)
+    p_run.add_argument("--spark", choices=("off", "on"), default="off")
+    p_run.add_argument("--lora-preset", choices=tuple(LORA_PRESETS), default="taomate_lms",
+                       help="LoRA bundle for Ref2VA edit/refine (default: taomate_lms; escalate to base_25 or ref2v_turbo_v4 -> ref2v_turbo8 on issues).")
+    p_run.add_argument("--lora-strength", type=float, default=-1.0,
+                       help="-1 = preset default weights, 0 = disable LoRA, >0 = override strength (or scale multi-branch presets).")
+    p_run.add_argument("--lora-file", type=Path, default=None,
+                       help="Optional custom .safetensors LoRA path overriding preset LoRAs while keeping shift/knots.")
+    p_run.add_argument("--lora-mode", choices=("branch", "fold"), default="branch",
+                       help="Attachment mode for --lora-file (default: branch).")
+    p_run.add_argument("--lora-spec", action="append", default=None,
+                       help="Pre-expanded tela.exe --lora spec (repeatable; used by Tela Flow for companion overlays).")
+    p_run.add_argument("--diff-diffusion", choices=("auto", "on", "off"), default="auto",
+                       help="Use 'off' with sigma=1.0 for hard color/brand swaps to prevent canvas color bleed.")
+    p_run.add_argument("--diff-diffusion-softness", type=float, default=0.0,
+                       help="Soft DD ramp width in [0..1] (0 = hard binary DD, 0.2 = MVEx soft edge on every step).")
+    p_run.add_argument("--mask-token-align", choices=("on", "off"), default="on",
+                       help="Align mixed 2x2 DiT patch inputs to patch max (ComfyUI PR #15375 x_blend_weight).")
+    p_run.add_argument("--grow-shape", choices=("square", "round"), default="square",
+                       help="Mask dilation shape passed to tela.exe (round clips square corners).")
+    p_run.add_argument("--feather-mode", choices=("symmetric", "outward"), default="symmetric",
+                       help="Outward feathering keeps object core strictly at 1.0 (avoids v1 bleaching).")
+    p_run.add_argument("--mask-cleanup-shrink", type=int, default=0,
+                       help="3D opening-by-reconstruction speck removal shrink radius in px (0 disables).")
+    p_run.add_argument("--mask-cleanup-min-frames", type=int, default=1,
+                       help="Minimum component persistence in frames during mask cleanup.")
+    p_run.add_argument("--mask-cleanup-edge-grow", type=int, default=0,
+                       help="Extra px dilation after mask cleanup to keep soft SAM3 edges.")
+    p_run.add_argument("--score-threshold", type=float, default=0.30)
+    p_run.add_argument("--anchor-frame", type=int, default=0)
+    p_run.add_argument("--no-color-match", action="store_true")
+    p_run.add_argument("--allow-box-clip", action="store_true",
+                       help="Allow running even when MASK_CLIPPED_BY_BOX detects mask pixels outside src_box.")
+    p_run.add_argument("--preview-only", action="store_true",
+                       help="Render working mask overlay JPG/MP4 over source video and exit without running tela.exe.")
+    p_run.add_argument("--preview-mp4", type=Path, default=None,
+                       help="Custom path for working mask overlay MP4 (default: <output_stem>_mask_preview.mp4).")
+    p_run.add_argument("--preview-jpg", type=Path, default=None,
+                       help="Custom path for working mask overlay JPG sheet (default: <output_stem>_mask_preview.jpg).")
+    p_run.add_argument("--models", type=Path, default=DEFAULT_MODELS_DIR)
+    p_run.add_argument("--bin", type=Path, default=DEFAULT_BIN_DIR)
+    p_run.add_argument("--dry-run", action="store_true")
+
+    args = ap.parse_args(argv)
+    _ensure_temp_dir()
+
+    if args.cmd == "track":
+        summary = run_sam3_track(
+            args.input, args.text, args.out_masks,
+            checkpoint_path=args.checkpoint,
+            score_threshold=args.score_threshold,
+            anchor_frame=args.anchor_frame,
+            max_frames=args.max_frames,
+            bin_dir=args.bin,
+        )
+        if args.preview is not None:
+            data = np.load(str(args.out_masks))
+            m = data["masks"]
+            boxes = [mask_bbox(m[i] / 255.0) for i in range(m.shape[0])]
+            plans = plan_floating_segments(boxes, int(data["width"]), int(data["height"]))
+            save_track_preview(args.input, m, plans, args.preview, bin_dir=args.bin)
+            summary["preview"] = str(args.preview)
+        print(json.dumps(summary, indent=2, ensure_ascii=False))
+        return 0
+
+    preset = MODE_PRESETS[args.mode]
+    if args.crop_size:
+        cw, ch = (int(x) for x in args.crop_size.lower().split("x"))
+    else:
+        cw, ch = preset["crop_size"]
+    pad_factor = float(args.pad_factor) if args.pad_factor > 0 else float(preset["pad_factor"])
+    lp_knots = LORA_PRESETS[args.lora_preset]["default_knots"]
+    knots = _parse_knots(args.knots) if args.knots else tuple(lp_knots if lp_knots is not None else preset["knots"])
+    grow_px = int(args.grow_px) if args.grow_px >= 0 else int(preset["grow_px"])
+    feather_px = int(args.feather_px) if args.feather_px >= 0 else int(preset["feather_px"])
+    denoise = float(args.denoise) if args.denoise > 0 else float(preset["denoise"])
+
+    work_dir = args.work_dir or (DEFAULT_TEMP_DIR / f"sam3_cs_{args.output.stem}")
+    work_dir.mkdir(parents=True, exist_ok=True)
+    if args.masks and args.union_masks:
+        raise ValueError("Use either --masks or --union-masks, not both.")
+    union_list = [Path(p) for p in (args.union_masks or [])]
+    masks_npz = args.masks or (work_dir / "masks.npz")
+
+    if args.dry_run:
+        plan_info = {
+            "mode": args.mode,
+            "input": str(args.input),
+            "output": str(args.output),
+            "crop_size": f"{cw}x{ch}",
+            "pad_factor": pad_factor,
+            "knots": list(knots),
+            "grow_px": grow_px,
+            "feather_px": feather_px,
+            "stitch_grow_px": int(args.stitch_grow_px),
+            "stitch_feather_px": int(args.stitch_feather_px),
+            "mask_close_px": int(args.mask_close_px),
+            "mask_smooth_frames": int(args.mask_smooth_frames),
+            "color_smooth_alpha": float(args.color_smooth_alpha),
+            "fade_frames": int(args.fade_frames),
+            "diff_diffusion": args.diff_diffusion,
+            "diff_diffusion_softness": float(args.diff_diffusion_softness),
+            "mask_token_align": args.mask_token_align,
+            "grow_shape": args.grow_shape,
+            "feather_mode": args.feather_mode,
+            "mask_cleanup_shrink": int(args.mask_cleanup_shrink),
+            "mask_cleanup_min_frames": int(args.mask_cleanup_min_frames),
+            "mask_cleanup_edge_grow": int(args.mask_cleanup_edge_grow),
+            "lora_preset": args.lora_preset,
+            "lora_strength": float(args.lora_strength),
+            "lora_file": str(args.lora_file) if args.lora_file is not None else "",
+            "lora_mode": args.lora_mode,
+            "lora_specs": list(args.lora_spec) if args.lora_spec else [],
+            "denoise": denoise,
+            "min_segment_frames": int(args.min_segment_frames),
+            "max_gap": int(args.max_gap),
+            "spark": args.spark,
+            "refs": [str(r) for r in args.ref],
+            "masks_npz": [str(p) for p in union_list] if union_list else str(masks_npz),
+            "work_dir": str(work_dir),
+        }
+        print(json.dumps(plan_info, indent=2, ensure_ascii=False))
+        return 0
+
+    if union_list:
+        missing = [str(p) for p in union_list if not p.is_file()]
+        if missing:
+            raise FileNotFoundError("Missing --union-masks files: " + ", ".join(missing))
+        masks_u8, w, h, fps = load_and_union_masks(union_list)
+        if not masks_npz.exists():
+            np.savez_compressed(
+                str(masks_npz),
+                masks=masks_u8,
+                width=np.int32(w),
+                height=np.int32(h),
+                start_frame=np.int32(0),
+                fps=np.float32(fps),
+            )
+    else:
+        if not masks_npz.is_file():
+            if not args.text:
+                raise ValueError("Supply --text for SAM3 tracking or an existing --masks .npz file")
+            track_sum = run_sam3_track(
+                args.input, args.text, masks_npz,
+                score_threshold=args.score_threshold,
+                anchor_frame=args.anchor_frame,
+                bin_dir=args.bin,
+            )
+            print(f"[sam3] Tracked: {track_sum}", flush=True)
+
+        data = np.load(str(masks_npz))
+        masks_u8 = data["masks"]
+        w, h, fps = int(data["width"]), int(data["height"]), float(data["fps"])
+    cleanup_stats = {"dropped_components": 0, "dropped_pixels": 0}
+    if int(args.mask_cleanup_shrink) > 0 or int(args.mask_cleanup_min_frames) > 1:
+        masks_u8, drop_c, drop_p = cleanup_mask_open_reconstruct(
+            masks_u8,
+            shrink_px=int(args.mask_cleanup_shrink),
+            min_frames=int(args.mask_cleanup_min_frames),
+            edge_grow_px=int(args.mask_cleanup_edge_grow),
+        )
+        cleanup_stats = {"dropped_components": drop_c, "dropped_pixels": drop_p}
+        print(f"[sam3] Mask cleanup (open-reconstruct shrink={args.mask_cleanup_shrink}, min_f={args.mask_cleanup_min_frames}): "
+              f"dropped {drop_c} component(s), {drop_p} px", flush=True)
+    raw_boxes = [mask_bbox(masks_u8[i].astype(np.float32) / 255.0) for i in range(masks_u8.shape[0])]
+    plans = plan_floating_segments(
+        raw_boxes, w, h, crop_w=cw, crop_h=ch, pad_factor=pad_factor,
+        max_gap=int(args.max_gap), min_segment_frames=int(args.min_segment_frames),
+    )
+    if not plans:
+        raise RuntimeError("SAM3 produced zero active segments after filtering")
+
+    if args.lora_file is not None and not args.lora_file.is_file():
+        raise FileNotFoundError(f"Custom LoRA file not found: {args.lora_file}")
+    resolved_lora_specs = (
+        list(args.lora_spec)
+        if args.lora_spec
+        else resolve_lora_specs(
+            args.lora_preset,
+            lora_strength=float(args.lora_strength),
+            lora_file=args.lora_file,
+            lora_mode=args.lora_mode,
+            models=args.models,
+        )
+    )
+    mask_overrides, filled_frames = fill_segment_mask_gaps(masks_u8, plans)
+    seg_warns = check_segment_warnings(
+        plans, masks_u8,
+        mask_overrides=mask_overrides,
+        filled_frames=filled_frames,
+        diff_diffusion=args.diff_diffusion,
+        total_frames=int(masks_u8.shape[0]),
+        mode=args.mode,
+        grow_px=grow_px,
+        stitch_grow_px=int(args.stitch_grow_px),
+        stitch_feather_px=int(args.stitch_feather_px),
+    )
+    print(_format_sam3_preflight(
+        mode=args.mode, input_mp4=args.input, output_mp4=args.output,
+        crop_w=cw, crop_h=ch, pad_factor=pad_factor, knots=knots,
+        grow_px=grow_px, feather_px=feather_px,
+        stitch_grow_px=int(args.stitch_grow_px), stitch_feather_px=int(args.stitch_feather_px),
+        mask_close_px=int(args.mask_close_px), mask_smooth_frames=int(args.mask_smooth_frames),
+        color_smooth_alpha=float(args.color_smooth_alpha), fade_frames=int(args.fade_frames),
+        diff_diffusion=args.diff_diffusion, lora_preset=args.lora_preset,
+        lora_strength=float(args.lora_strength), lora_file=args.lora_file,
+        lora_specs_display=resolved_lora_specs,
+        denoise=denoise, spark=args.spark,
+        min_segment_frames=int(args.min_segment_frames), refs=args.ref,
+        plans=plans, warnings=seg_warns,
+    ), flush=True)
+
+    mask_preview_mp4 = args.preview_mp4 or args.output.with_name(f"{args.output.stem}_mask_preview.mp4")
+    mask_preview_jpg = args.preview_jpg or args.output.with_name(f"{args.output.stem}_mask_preview.jpg")
+    preview_rep = render_working_mask_preview(
+        args.input, masks_u8, plans,
+        out_jpg=mask_preview_jpg, out_mp4=mask_preview_mp4,
+        mask_overrides=mask_overrides, filled_frames=filled_frames,
+        mask_smooth_frames=int(args.mask_smooth_frames),
+        mask_close_px=int(args.mask_close_px),
+        gen_grow_px=grow_px, gen_feather_px=feather_px,
+        stitch_grow_px=int(args.stitch_grow_px),
+        stitch_feather_px=int(args.stitch_feather_px),
+        scale_to_source=True,
+        bin_dir=args.bin,
+    )
+    print(
+        f"[sam3] Working mask preview saved: {mask_preview_mp4} ({preview_rep['preview_size']}) & {mask_preview_jpg}",
+        flush=True,
+    )
+
+    if args.preview_only:
+        prev_json = {
+            "mode": args.mode,
+            "preview_only": True,
+            "masks_npz": str(masks_npz),
+            "mask_cleanup": cleanup_stats,
+        "filled_gap_frames": filled_frames,
+            "warnings": seg_warns,
+            "segments": [asdict(p) for p in plans],
+            "mask_preview": preview_rep,
+        }
+        prev_rep_path = mask_preview_jpg.with_suffix(".report.json")
+        prev_rep_path.write_text(json.dumps(prev_json, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(json.dumps(prev_json, indent=2, ensure_ascii=False))
+        return 0
+
+    box_clips = [msg for msg in seg_warns if "MASK_CLIPPED_BY_BOX" in msg]
+    if box_clips and not args.allow_box_clip:
+        raise ValueError(
+            "Aborting before GPU render because mask pixels fall outside the crop box "
+            "(would guillotine the object with straight edges): "
+            + " | ".join(box_clips)
+            + f" (inspect {mask_preview_mp4} / {mask_preview_jpg}; pass --allow-box-clip only if intentional)."
+        )
+
+    preview_jpg = mask_preview_jpg
+
+    # Create silent WAV for tela.exe audio port (original AAC is copied back at stitch time)
+    silence_wav = work_dir / "silence.wav"
+    if not silence_wav.is_file():
+        subprocess.run([
+            str(args.bin / "ffmpeg.exe"), "-y", "-nostdin", "-v", "error",
+            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+            "-t", f"{h3_padded_frames(max(s.frame_count for s in plans)) / max(1.0, fps):.3f}",
+            str(silence_wav),
+        ], check=True)
+
+    seg_outputs: list[tuple[SegmentPlan, Path]] = []
+    env = dict(os.environ)
+    env["TEMP"] = str(DEFAULT_TEMP_DIR)
+    env["TMP"] = str(DEFAULT_TEMP_DIR)
+    env["TMPDIR"] = str(DEFAULT_TEMP_DIR)
+    env["TELA_MODELS"] = str(DEFAULT_TELA_MODELS)
+    env["TELA_CACHE"] = r"V:\Tela_Cache"
+    env.pop("CUDA_VISIBLE_DEVICES", None)
+
+    for seg in plans:
+        s_rgb = work_dir / f"seg_{seg.index:02d}_rgb.mp4"
+        s_msk = work_dir / f"seg_{seg.index:02d}_mask.mp4"
+        s_out = work_dir / f"seg_{seg.index:02d}_refined.mp4"
+        extract_segment_crops(
+            args.input, masks_u8, seg, s_rgb, s_msk,
+            fps=fps,
+            mask_overrides=mask_overrides,
+            mask_smooth_frames=int(args.mask_smooth_frames),
+            mask_close_px=int(args.mask_close_px),
+            binarize_mask=(feather_px <= 0),
+            bin_dir=args.bin,
+        )
+        cmd = build_tela_refine_command(
+            models=args.models, bin_dir=args.bin,
+            crop_rgb_mp4=s_rgb, crop_mask_mp4=s_msk,
+            prompt_file=args.prompt_file, output_mp4=s_out,
+            crop_w=seg.crop_w, crop_h=seg.crop_h, frames=seg.frame_count,
+            knots=knots, grow_px=grow_px, feather_px=feather_px, denoise=denoise,
+            refs=args.ref, seed=args.seed + seg.index, device=args.device,
+            spark=args.spark, diff_diffusion=args.diff_diffusion,
+            diff_diffusion_softness=float(args.diff_diffusion_softness),
+            mask_token_align=(args.mask_token_align == "on"),
+            grow_shape=args.grow_shape,
+            feather_mode=args.feather_mode,
+            lora_preset=args.lora_preset,
+            lora_strength=float(args.lora_strength), lora_file=args.lora_file,
+            lora_mode=args.lora_mode, lora_specs=resolved_lora_specs, audio_path=silence_wav,
+        )
+        print(f"[sam3] Refining seg {seg.index} f{seg.start_frame}..f{seg.end_frame} ({seg.frame_count}f @ {seg.crop_w}x{seg.crop_h})", flush=True)
+        subprocess.run(cmd, cwd=str(ROOT), env=env, check=True)
+        seg_outputs.append((seg, s_out))
+
+    stitch_rep = stitch_segments_into_video(
+        args.input, masks_u8, seg_outputs, args.output,
+        grow_px=grow_px, feather_px=feather_px,
+        stitch_grow_px=int(args.stitch_grow_px),
+        stitch_feather_px=int(args.stitch_feather_px),
+        scale_to_source=True,
+        mask_close_px=int(args.mask_close_px),
+        mask_smooth_frames=int(args.mask_smooth_frames),
+        mask_overrides=mask_overrides,
+        color_match=(not args.no_color_match),
+        color_smooth_alpha=float(args.color_smooth_alpha),
+        fade_frames=int(args.fade_frames),
+        bin_dir=args.bin,
+    )
+    ba_jpg = args.output.with_name(f"{args.output.stem}_before_after.jpg")
+    make_before_after_sheet(args.input, args.output, plans, ba_jpg, bin_dir=args.bin)
+
+    report = {
+        "mode": args.mode,
+        "params": {
+            "crop_size": f"{cw}x{ch}",
+            "pad_factor": pad_factor,
+            "knots": list(knots),
+            "grow_px": grow_px,
+            "feather_px": feather_px,
+            "stitch_grow_px": int(args.stitch_grow_px),
+            "stitch_feather_px": int(args.stitch_feather_px),
+            "mask_close_px": int(args.mask_close_px),
+            "mask_smooth_frames": int(args.mask_smooth_frames),
+            "color_smooth_alpha": float(args.color_smooth_alpha),
+            "fade_frames": int(args.fade_frames),
+            "diff_diffusion": args.diff_diffusion,
+            "diff_diffusion_softness": float(args.diff_diffusion_softness),
+            "mask_token_align": args.mask_token_align,
+            "grow_shape": args.grow_shape,
+            "feather_mode": args.feather_mode,
+            "mask_cleanup_shrink": int(args.mask_cleanup_shrink),
+            "mask_cleanup_min_frames": int(args.mask_cleanup_min_frames),
+            "mask_cleanup_edge_grow": int(args.mask_cleanup_edge_grow),
+            "lora_preset": args.lora_preset,
+            "lora_strength": float(args.lora_strength),
+            "lora_file": str(args.lora_file) if args.lora_file is not None else "",
+            "lora_mode": args.lora_mode,
+            "lora_specs": resolved_lora_specs,
+            "denoise": denoise,
+            "max_gap": int(args.max_gap),
+            "min_segment_frames": int(args.min_segment_frames),
+        },
+        "mask_cleanup": cleanup_stats,
+        "filled_gap_frames": filled_frames,
+        "warnings": seg_warns,
+        "segments": [asdict(p) for p in plans],
+        "stitch": stitch_rep,
+        "preview_jpg": str(preview_jpg),
+        "mask_preview_jpg": str(mask_preview_jpg),
+        "mask_preview_mp4": str(mask_preview_mp4),
+        "before_after_jpg": str(ba_jpg),
+    }
+    rep_json = args.output.with_suffix(".report.json")
+    rep_json.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(json.dumps(stitch_rep, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

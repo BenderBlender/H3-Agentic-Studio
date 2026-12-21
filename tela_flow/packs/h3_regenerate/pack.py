@@ -554,7 +554,7 @@ def _execute_classic(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -
     }
 
 
-_TESSERA_RECIPES = ("tessera_lms", "tessera_split", "regen_std_nosharp", "turbo8_nosharp")
+_TESSERA_RECIPES = ("tessera_lms", "tessera_lms_hq5", "tessera_split", "regen_std_nosharp", "turbo8_nosharp")
 
 
 def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
@@ -580,6 +580,9 @@ def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
     seed_mode = str(params.get("seed_mode") or "global").strip().lower()
     if seed_mode not in ("global", "per_tile"):
         errs.append(f"Неизвестный режим seed_mode: {seed_mode!r}")
+    prompt_mode = str(params.get("prompt_mode") or "auto").strip().lower()
+    if prompt_mode not in ("auto", "tessera_minimal", "scene", "tile_safe"):
+        errs.append(f"Неизвестный режим prompt_mode: {prompt_mode!r}")
     decode_mode = str(params.get("decode_mode") or "single").strip().lower()
     if decode_mode not in ("single", "tiled"):
         errs.append(f"Неизвестный режим decode_mode: {decode_mode!r}")
@@ -680,15 +683,20 @@ def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
             recipe_label = f"2 ст. · {rcfg['head_sampler']}→{rcfg['sampler']}"
             head_s = ", ".join(f"{x:g}" for x in head_k)
             tail_s = ", ".join(f"{x:g}" for x in tail_k)
-            recipe_reason = f"Голова ({head_s}) → хвост ({tail_s}); на окнах >124 к. голова берёт pin"
+            recipe_reason = f"Голова ({head_s}) → хвост ({tail_s}); Spark {'ON' if rcfg['spark'] else 'OFF'}; на окнах >124 к. голова берёт pin"
         else:
             recipe_label = f"1 ст. · {recipe} ({len(rcfg['knots']) - 1} ш.)"
             knot_s = ", ".join(f"{x:g}" for x in rcfg["knots"])
-            recipe_reason = f"{rcfg['sampler']}: {knot_s}"
+            recipe_reason = f"{rcfg['sampler']}: {knot_s}; Spark {'ON' if rcfg['spark'] else 'OFF'}"
         if rcfg["knots"][0] >= 1.0 - 1e-4 and seed_mode == "global" and (plan is None or plan["count"] > 1):
             warns.append(
                 "При старте с σ=1.0 общий шум между тайлами отключается "
                 "(чтобы сохранить синхронный шум, задайте knots со стартом < 1, напр. 0.85,0.65,0.4,0.0)."
+            )
+        if prompt_mode in ("auto", "scene") and recipe != "tessera_split" and rcfg["knots"][0] >= 0.85 and ref_count > 0 and (plan is None or plan["count"] > 1):
+            warns.append(
+                "Риск дубликатов (урок 001_robbie_dream): полный промпт сцены на σ≥0.85 с <Picture N> "
+                "в пустых тайлах неба/воды может клонировать лишних персонажей/котов. Для общих планов выберите prompt_mode='tile_safe'."
             )
         rpaths = tess.resolve_recipe_paths(base_models, rcfg)
         req_files: list[Path] = [
@@ -747,6 +755,7 @@ def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
         "dc_match": dc_match,
         "frame_match": frame_match,
         "seed_mode": seed_mode,
+        "prompt_mode": prompt_mode,
         "decode_mode": decode_mode,
         "size_mode": str(params.get("size_mode") or "auto"),
         "target_size": target_size,
@@ -819,6 +828,7 @@ def _execute_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -
         "--dc-match", eff["dc_match"],
         "--frame-match", eff["frame_match"],
         "--seed-mode", eff["seed_mode"],
+        "--prompt-mode", eff.get("prompt_mode", "auto"),
         "--window-frames", str(eff["window_frames"]),
         "--decode-mode", eff["decode_mode"],
     ]
@@ -914,7 +924,7 @@ PACK = PackManifest(
                     "IC Семплер",
                     default=wf.DEFAULT_IC_SAMPLER,
                     options=(
-                        {"value": "up4_nosharp", "label": "IC up4 без Sharp (4 шага, B2, по умолч.)"},
+                        {"value": "up4_nosharp", "label": "IC up4 без Sharp (4 шага, B2, прежний дефолт)"},
                         {"value": "hf8", "label": "IC hf8 (8 шагов с σ=1)"},
                         {"value": "up4", "label": "IC up4 (4 шага, с Sharp)"},
                         {"value": "up3", "label": "IC up3 (3 шага)"},
@@ -1022,14 +1032,16 @@ PACK = PackManifest(
                     "Режим / рецепт Tessera",
                     default="tessera_lms",
                     options=(
-                        {"value": "tessera_lms", "label": "1 ступень · Tessera LMS (Euler, σ=0.55 · по умолч.)"},
+                        {"value": "tessera_lms", "label": "1 ступень · Tessera LMS (Euler, 3 ш., σ=0.90→0, Spark OFF, B4p · по умолч.)"},
+                        {"value": "tessera_lms_hq5", "label": "HQ 5-step · Tessera LMS (Euler, 5 ш., σ=0.75→0, Spark OFF, B4m)"},
                         {"value": "tessera_split", "label": "2 ступени · Tessera Split (ER-SDE σ=1→0.7 → Euler σ=0.7→0)"},
                         {"value": "regen_std_nosharp", "label": "1 ступень · Regenerate Std no-sharp (FL2VA, 5 шагов)"},
                         {"value": "turbo8_nosharp", "label": "1 ступень · Turbo 8-step no-sharp (FL2VA, 5 шагов)"},
                     ),
                     help=(
                         "Выбор стратегии рефайна каждого тайла:\n"
-                        "• 1 ступень · Tessera LMS (по умолчанию) — «одной кистью»: стартует с увеличенного черновика (σ=0.55) и за 3 шага Euler (LMS 0.85) аккуратно дорисовывает детали. Быстрее, ближе к черновику и сохраняет общий шум между тайлами.\n"
+                        "• 1 ступень · Tessera LMS (B4p, по умолчанию, Spark OFF) — «одной кистью»: стартует с увеличенного черновика (σ=0.90) и за 3 шага Euler (0.90→0.65→0.35→0.0, LMS 0.85, dense attention) перерисовывает и восстанавливает детали: лучшая чёткость лиц (face lap_var 520.1 vs 460.6 на σ=0.75) и общий lap_var 134.6 без лишнего шума (~35–40 мин с кэшем промпта). Если на однотонном небе/море заметен стык тайлов — задайте в «Сетка σ / knots» более спокойный вариант 0.75,0.50,0.25,0.0 (B4o).\n"
+                        "• HQ 5-step · Tessera LMS (B4m, Spark OFF) — тот же рецепт на 5 шагах (0.75→0.55→0.35→0.18→0.06→0.0, dense attention): максимальная резкость (lap_var 128.8) и лучшая плавность между временными окнами (seam_l1_mean 0.0091 vs 0.0104 со Spark и 0.0782 у B2), чуть дольше (~46 мин с кэшем промпта). Для лучшей точности передавайте сфокусированный Stage 2 промпт с якорями лиц и надписей.\n"
                         "• 2 ступени · Tessera Split — «двумя кистями» (3 шага, но 2 запуска tela на тайл):\n"
                         "  1) «Голова» (ER-SDE, σ=1.0→0.7, LMS 0.75) — старт с чистого шума по видео-кропу и фото-рефам, чтобы перерисовать мыльные формы без «грязи» апскейла.\n"
                         "  2) «Хвост» (Euler, σ=0.7→0.4→0.0, LMS 1.0) — точное продолжение без лишнего шума для резкой фактуры кожи и волос.\n"
@@ -1159,6 +1171,20 @@ PACK = PackManifest(
                     options=("dc_transient", "off"),
                     section="advanced",
                     help="Стабилизирует покадровые скачки яркости (мерцание на длинных окнах), не затирая общий контраст после рефайна.",
+                ),
+                WidgetSpec(
+                    "prompt_mode",
+                    "select",
+                    "Режим промпта",
+                    default="auto",
+                    options=(
+                        {"value": "auto", "label": "Авто (сцена для LMS / нейтральный для Split)"},
+                        {"value": "tile_safe", "label": "Tile-Safe (без клонирования <Picture N> в пустые тайлы)"},
+                        {"value": "tessera_minimal", "label": "Нейтральный Tessera (без сюжета)"},
+                        {"value": "scene", "label": "Полный промпт сцены (из бандла)"},
+                    ),
+                    section="advanced",
+                    help="Как передавать текст в каждый тайл. Полный сюжетный промпт сцены на высокой σ может рисовать «мини-героев» в пустых углах (коллаж). Нейтральный промпт Tessera просит лишь резко восстановить <Video 1> без добавления лишних объектов (и автоматически убирает <Video 1>, если видео-реф выключен).",
                 ),
                 WidgetSpec(
                     "seed_mode",

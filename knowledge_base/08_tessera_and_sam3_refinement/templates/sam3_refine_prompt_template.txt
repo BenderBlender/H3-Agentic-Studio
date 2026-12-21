@@ -1,0 +1,1 @@
+Photorealistic cinema close-up inside the moving frame <Video 1>. Preserve the exact pose, lighting, camera motion, framing, and surrounding background outside the masked object. Use <Picture 1> as the exact appearance and material reference for the refined/replaced subject. Sharp natural textures, clean edges, zero artifacts, no extra objects.

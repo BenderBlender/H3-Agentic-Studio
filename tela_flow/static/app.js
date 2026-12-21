@@ -34,6 +34,7 @@ const state = {
   paletteWorldPos: null,
   paletteLinkOrigin: null,
   viewingHistoryRunId: "",
+  sam3MaskPreviews: {},
 };
 
 let autosaveTimer = null;
@@ -532,6 +533,8 @@ function renderRightInspector() {
     onForceNode: (id) => executeRun({ targets: null, forceNodes: [id] }),
     onDuplicateNode: () => canvas.duplicateSelected(),
     onDeleteNode: (id) => canvas.deleteNode(id),
+    sam3MaskPreview: nid ? (state.sam3MaskPreviews[nid] || null) : null,
+    onPreviewSam3Mask: (id) => handlePreviewSam3Mask(id),
   });
 
   renderProvenanceInspector({
@@ -544,6 +547,39 @@ function renderRightInspector() {
 
 function isActiveRunStatus(status) {
   return status === "running" || status === "queued";
+}
+
+async function handlePreviewSam3Mask(nodeId) {
+  if (!nodeId || !state.graph?.nodes?.[nodeId]) return;
+  try {
+    await ensureActiveSession();
+    await flushPendingAutosave();
+  } catch (err) {
+    toast(`Ошибка подготовки сессии: ${err.message}`, true);
+    return;
+  }
+  state.sam3MaskPreviews[nodeId] = { loading: true, data: null, error: "" };
+  renderRightInspector();
+  try {
+    const data = await api.previewSam3Mask({
+      session_id: state.sessionId,
+      graph: state.graph,
+      node_id: nodeId,
+    });
+    state.sam3MaskPreviews[nodeId] = { loading: false, data, error: "" };
+    const clipped = (data.clipped_frames || []).length;
+    if (clipped > 0) {
+      toast(`⚠ Маска обрезается кропом на ${clipped} к. — см. красную рамку!`, true);
+    } else {
+      toast("Превью рабочей маски готово");
+    }
+  } catch (err) {
+    state.sam3MaskPreviews[nodeId] = { loading: false, data: null, error: err.message || String(err) };
+    toast(`Ошибка превью маски: ${err.message}`, true);
+  }
+  if (canvas.selectedNodeId === nodeId) {
+    renderRightInspector();
+  }
 }
 
 function updateLatentBanner(latents) {

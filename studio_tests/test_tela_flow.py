@@ -1215,12 +1215,12 @@ class TelaFlowCoreTests(unittest.TestCase):
         from tela_flow.templates import list_templates
 
         reg = FlowRegistry()
-        self.assertEqual(len(reg.list_packs()), 11)
-        self.assertEqual(len(reg.list_nodes()), 28)
+        self.assertEqual(len(reg.list_packs()), 12)
+        self.assertEqual(len(reg.list_nodes()), 29)
         self.assertEqual(reg._load_errors, {})
 
         tpls = list_templates(reg)
-        self.assertEqual(len(tpls), 23)
+        self.assertEqual(len(tpls), 26)
         self.assertEqual(tpls[0]["id"], "open_h3_ic_up4_nosharp")
         self.assertEqual(tpls[0]["graph"]["nodes"]["ic_up4_nosharp"]["params"]["sampler"], "up4_nosharp")
         for tpl in tpls:
@@ -2118,6 +2118,9 @@ class TelaFlowCoreTests(unittest.TestCase):
         self.assertIn("2 ступени", w_map["recipe"].help)
         self.assertIn("knots", w_map)
         self.assertTrue(bool(w_map["knots"].help))
+        self.assertIn("prompt_mode", w_map)
+        self.assertEqual(w_map["prompt_mode"].default, "auto")
+        self.assertTrue(bool(w_map["prompt_mode"].help))
 
         for recipe in ("tessera_lms", "tessera_split", "regen_std_nosharp", "turbo8_nosharp"):
             g = {
@@ -2233,6 +2236,8 @@ class TelaFlowCoreTests(unittest.TestCase):
             argv = recorded_cmds[0]
             self.assertIn("--knots", argv)
             self.assertEqual(argv[argv.index("--knots") + 1], "0.85,0.65,0.4,0.0")
+            self.assertIn("--prompt-mode", argv)
+            self.assertEqual(argv[argv.index("--prompt-mode") + 1], "auto")
             self.assertTrue(Path(exec_res["outputs"]["video"]["path"]).is_file())
 
         # Optional hero_mask input wiring

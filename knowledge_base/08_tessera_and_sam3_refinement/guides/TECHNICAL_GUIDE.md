@@ -1,0 +1,28 @@
+# Технический справочник: пресеты, CLI, Studio, Flow и правила
+
+## 1. Пресеты во всех трёх контурах
+
+| Задача | CLI | Studio | Tela Flow |
+|---|---|---|---|
+| Черновик с `Motion_Repair 0.5` *(⚠ траектория камеры!)* | `h3_regenerate_workflow.py --draft-profile turbo_v4_mr05` (или `--draft-motion-repair 0.5` на любом Turbo) | Dropdown `Draft preset` → `Turbo v4 · 100% + Motion_Repair 0.5` (предупреждение `motion_repair_trajectory`) | `h3.draft` → `profile="turbo_v4_mr05"` + слайдер `motion_repair` / шаблон **`previz_v4_mr05_tessera_b4p`** |
+| Stage 2 `B4p` по умолчанию (`σ=0.90→0`, Spark OFF) | `h3_tessera_refine.py --recipe tessera_lms` | MCP / CLI | `h3.tessera_refine` (`recipe="tessera_lms"`) |
+| Stage 2 спокойный fallback `B4o` (`σ=0.75→0`) | `--recipe tessera_lms --knots 0.75,0.50,0.25,0.0` | — | `h3.tessera_refine` → `knots="0.75,0.50,0.25,0.0"` |
+| Stage 2 `HQ 5-step` (`B4m`, Spark OFF) | `--recipe tessera_lms_hq5` | — | `h3.tessera_refine` (`recipe="tessera_lms_hq5"`) |
+| Защита от дубликатов на общих планах (`001_robbie_dream`) | `--prompt-mode tile_safe` | — | `h3.tessera_refine` → `prompt_mode="tile_safe"` / шаблон **`tessera_b4p_tile_safe`** |
+| `SAM3` плавающая маска (рефайн / замена / удаление) | `tools/h3_sam3_crop_stitch.py run ...` | — | Пак **`sam3_refine`** → нода **`h3.sam3_refine`** / шаблон **`sam3_floating_refine`** |
+
+## 2. Ключевые флаги `h3_sam3_crop_stitch.py`
+
+- **Трекинг:** `track --input <mp4> --text "woman face" --out-masks <npz> --preview <jpg> --score-threshold 0.30 --anchor-frame 0`
+- **Запуск / сшивка:** `run --input <mp4> (--masks <npz> | --union-masks <a> --union-masks <b> | --text "...") --mode {refine_face|refine_object|replace|remove} --prompt-file <txt> --output <mp4> --min-segment-frames 3 --max-gap 12 --spark off`
+- **Масштаб:** `crop_size` кратно 32 px. Если `crop_w < src_box_w` или `crop_h < src_box_h`, инструмент выводит `[!] DOWNSCALE ...` — для крупных объектов (роботы, авто) поднимайте `--crop-size` минимум до размера исходного бокса.
+- **Маски и Python:** используется встроенный Python ComfyUI (`M:\ComfyUI-Easy-Install_9_work_1\ComfyUI-Easy-Install\python_embeded\python.exe`), `M:\Models\sam3\sam3.pt`, `comfyui-easy-sam3` (без запуска сервера ComfyUI).
+
+## 3. Проблема `tile_safe` и предупреждения в `h3_tessera_refine.py`
+
+При `prompt_mode="scene"`, `knots[0] >= 0.85`, наличии полнокадровых `<Picture N>` и `tile_count > 1` `h3_tessera_refine.py` и Tela Flow автоматически выводят предупреждение `HIGH DUPLICATION RISK (001_robbie_dream lesson)`. Переключение в **`--prompt-mode tile_safe`** оборачивает описание стиля/фона в жёсткое правило:
+> `<Video 1>` is the sole source of shapes, positions, object count, and movement in every frame. `<Picture 1..N>` are palette, texture, lighting, and brushwork samples only. Do not reproduce the full scene or insert any characters or objects absent from `<Video 1>`.
+
+## 4. Гигиена `ref_02_sofia_portrait.png`
+
+Узкий вертикальный плакат `736×2048` с текстом `SEI / E KIT` и жемчужными клипсами противоречит описанию «real adult Italian woman, gold hoop earrings». Всегда используйте чистый портрет/крупный кроп без постороннего текста.

@@ -60,10 +60,18 @@ PDD_LORAS = (
     ("minimax_h3_fl2va_pdd_acc_8step_tela_overlay.safetensors", "fold"),
     ("minimax_h3_fl2va_pdd_acc_8step_tela.safetensors", "branch"),
 )
-StudioDraft = Literal["turbo_8step_dynamic_cfg", "turbo_8step", "turbo_v4"]
+StudioDraft = Literal["turbo_8step_dynamic_cfg", "turbo_8step", "turbo_v4", "turbo_v4_mr05"]
 DYNAMIC_PROFILE: StudioDraft = "turbo_8step_dynamic_cfg"
 DEFAULT_DRAFT_PROFILE = DYNAMIC_PROFILE
 TURBO_8_PROFILES = (DYNAMIC_PROFILE, "turbo_8step")
+TURBO_V4_PROFILES = ("turbo_v4", "turbo_v4_mr05")
+MOTION_REPAIR_LORA = "loras/H3/MiniMax-H3-General-Motion-Continuity-Repair/Motion_Repair.safetensors"
+MOTION_REPAIR_DEFAULT_STRENGTH = 0.5
+MOTION_REPAIR_WARNING = (
+    "WARNING: Motion_Repair is ON — it improves sharpness/stability (lap_var +47%), "
+    "but slightly alters camera trajectory vs the uploaded video reference. "
+    "Confirm with the user whether Motion_Repair should stay ON or be turned OFF."
+)
 DRAFT_CFG_DLL = "h3_draft_cfg.dll"
 X2_FILENAME = "MiniMax-H3-X2-Detail-v1.safetensors"
 X2_FAST_NODE = "custom_nodes/ComfyUI-MiniMaxH3_LatentUpscaler/vae_decode.py"
@@ -81,7 +89,7 @@ REF_MAX_SHORT_EDGE = 2048
 REFINE_SPARK = True
 DEFAULT_DRAFT_DISTANCE_ATTENTION = False
 DRAFT_PROFILES = (*get_args(StudioDraft), "base_25", "pdd_8step")
-STUDIO_DRAFT_STRENGTH = {DYNAMIC_PROFILE: 0.8, "turbo_8step": 0.8, "turbo_v4": 1.0}
+STUDIO_DRAFT_STRENGTH = {DYNAMIC_PROFILE: 0.8, "turbo_8step": 0.8, "turbo_v4": 1.0, "turbo_v4_mr05": 1.0}
 TURBO_8STEP_LORA = "loras/H3/Minimax-h3-Turbo/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".jfif", ".webp", ".bmp", ".tif", ".tiff"}
 IC_ROOT = ROOT / "work/regenerate/ic"
@@ -177,6 +185,64 @@ class DraftSettings:
     loras: tuple[tuple[Path, str], ...]
     native_steps: int | None = None
     spark: bool = DRAFT_SPARK
+    extra_loras: tuple[tuple[Path, float, str], ...] = ()
+
+
+def resolve_motion_repair_strength(profile: str, raw: float | None = None) -> float:
+    if raw is None:
+        return MOTION_REPAIR_DEFAULT_STRENGTH if profile == "turbo_v4_mr05" else 0.0
+    val = float(raw)
+    if not math.isfinite(val) or val < 0.0 or val > 2.0:
+        raise ValueError(f"--draft-motion-repair must be between 0.0 and 2.0 (got {raw!r})")
+    return val
+
+
+def format_preflight_summary(
+    *,
+    stage: str,
+    size: str,
+    frames: int | None = None,
+    seed: int | str | None = None,
+    draft_profile: str | None = None,
+    lora_summary: str | None = None,
+    motion_repair: float = 0.0,
+    sigma_refiner: bool | None = None,
+    distance_attention: str | bool | None = None,
+    spark: str | None = None,
+    ref_tokens: str = "full",
+    ref_sizes: str | None = None,
+    stage2_summary: str | None = None,
+    warnings: list[str] | tuple[str, ...] = (),
+) -> str:
+    """Format a concise, readable pre-flight summary of active enhancers and parameters."""
+    lines = [
+        f"========== PRE-FLIGHT ENHANCERS ({stage}) ==========",
+        f"  Target: {size}" + (f" | {frames}f" if frames is not None else "") + (f" | seed={seed}" if seed is not None else ""),
+    ]
+    if draft_profile:
+        lines.append(f"  Draft profile: {draft_profile}")
+    if lora_summary:
+        lines.append(f"  LoRAs: {lora_summary}")
+    lines.append(f"  Motion_Repair: {'ON (' + f'{motion_repair:g}' + ':branch)' if motion_repair > 0 else 'OFF'}")
+    if sigma_refiner is not None:
+        lines.append(f"  Draft Sigma Refiner: {'ON (+1 final step)' if sigma_refiner else 'OFF'}")
+    if distance_attention is not None:
+        da_txt = ("OFF" if not distance_attention else (str(distance_attention) if isinstance(distance_attention, str) else "ON"))
+        lines.append(f"  Distance Attention: {da_txt}")
+    if spark is not None:
+        lines.append(f"  Spark: {spark}")
+    lines.append(f"  CodecOPSD (--ref-tokens): {ref_tokens}")
+    if ref_sizes:
+        lines.append(f"  Refs: {ref_sizes}")
+    if stage2_summary:
+        lines.append(f"  Stage 2: {stage2_summary}")
+    all_warnings = list(warnings)
+    if motion_repair > 0 and not any("Motion_Repair" in w for w in all_warnings):
+        all_warnings.insert(0, MOTION_REPAIR_WARNING)
+    for w in all_warnings:
+        lines.append(f"  [!] {w}")
+    lines.append("====================================================")
+    return "\n".join(lines)
 
 
 def spark_mode(enabled: bool) -> str:
@@ -457,15 +523,20 @@ def draft_cfg(profile: str) -> dict:
 
 
 def draft_settings(profile: str, sigma_refiner: bool, models: Path, lora_dir: Path, *,
-                   total_steps: int | None = None) -> DraftSettings:
+                   total_steps: int | None = None, motion_repair: float | None = None) -> DraftSettings:
     if total_steps is not None:
         if profile not in TURBO_8_PROFILES:
             raise ValueError("The draft step override is supported for turbo_8step.")
         if total_steps <= int(sigma_refiner):
             raise ValueError("The draft needs at least one base Euler step.")
-    if profile == "turbo_v4":
+    mr = resolve_motion_repair_strength(profile, motion_repair)
+    extra_loras: tuple[tuple[Path, float, str], ...] = (
+        ((models / MOTION_REPAIR_LORA, mr, "branch"),) if mr > 0.0 else ()
+    )
+    if profile in TURBO_V4_PROFILES:
         sigmas = DRAFT_REFINED_SIGMAS if sigma_refiner else DRAFT_SIGMAS
-        return DraftSettings(sigmas, tuple((lora_dir / name, mode) for name, mode in DRAFT_LORAS))
+        return DraftSettings(sigmas, tuple((lora_dir / name, mode) for name, mode in DRAFT_LORAS),
+                             extra_loras=extra_loras)
     if profile in TURBO_8_PROFILES:
         steps = 8 if total_steps is None else total_steps - int(sigma_refiner)
         loras = ((models / TURBO_8STEP_LORA, "branch"),)
@@ -485,8 +556,8 @@ def draft_settings(profile: str, sigma_refiner: bool, models: Path, lora_dir: Pa
         fraction = DRAFT_REFINED_SIGMAS[-2] / DRAFT_SIGMAS[-2]
         sigmas = (*sigmas[:-1], sigmas[-2] * fraction, sigmas[-1])
     if profile == "pdd_8step":
-        return DraftSettings(sigmas, loras, native_steps=steps)
-    return DraftSettings(sigmas, loras)
+        return DraftSettings(sigmas, loras, native_steps=steps, extra_loras=extra_loras)
+    return DraftSettings(sigmas, loras, extra_loras=extra_loras)
 
 
 def draft_distance_profile(args: argparse.Namespace, settings: DraftSettings) -> str | None:
@@ -513,10 +584,12 @@ def run(args: argparse.Namespace) -> None:
     start = getattr(args, "start_sigma", START_SIGMA)
     sigmas = IC_GRID[-IC_STEPS[ic]-1:] if ic else refine_sigmas(start, steps=args.refine_steps)
     lora_dir = args.draft_lora_dir or args.models / "loras"
+    mr_strength = resolve_motion_repair_strength(args.draft_profile, getattr(args, "draft_motion_repair", None))
     settings = draft_settings(args.draft_profile, args.draft_sigma_refiner, args.models, lora_dir,
-                              total_steps=args.draft_steps)
+                              total_steps=args.draft_steps, motion_repair=mr_strength)
     distance = draft_distance_profile(args, settings)
     active_loras = () if float(args.draft_lora_strength) == 0.0 else settings.loras
+    active_extra_loras = settings.extra_loras
     ref_default = normalize_ref_size(getattr(args, "ref_image_size", DEFAULT_REF_IMAGE_SIZE))
     raw_ref_sizes = list(getattr(args, "ref_size", None) or [])
     if raw_ref_sizes and len(raw_ref_sizes) != len(args.ref):
@@ -528,7 +601,7 @@ def run(args: argparse.Namespace) -> None:
     )
     anchors = tail_inputs(args.tail_first, args.tail_last)
     required = [args.prompt_file, *args.ref, *(path for _, path in anchors),
-                *models.values(), *(p for p, _ in active_loras),
+                *models.values(), *(p for p, _ in active_loras), *(p for p, _, _ in active_extra_loras),
                 *(args.bin / name for name in ("h3.dll", "tela.exe", "ffmpeg.exe", "ffprobe.exe"))]
     windowed = bool(args.prompt_by_window or args.draft_window_frames)
     library = draft_library(args.draft_profile, bool(distance), windowed)
@@ -641,14 +714,16 @@ def run(args: argparse.Namespace) -> None:
         vae_encode = DRAFT_VAE_ENCODE if refs else None
         if vae_encode:
             options.append(f"quant=vae-video-enc={vae_encode}")
-        if active_loras:
+        if active_loras or active_extra_loras:
             options.extend(f"lora={path}:{args.draft_lora_strength if mode == 'branch' else 1:g}:{mode}"
                            for path, mode in active_loras)
+            options.extend(f"lora={path}:{strength:g}:{mode}"
+                           for path, strength, mode in active_extra_loras)
         else:
             options.append("lora=none")
         if settings.native_steps is not None:
             options.append(f"steps={settings.native_steps}")
-        elif args.draft_profile != "turbo_v4" or args.draft_sigma_refiner:
+        elif args.draft_profile not in TURBO_V4_PROFILES or args.draft_sigma_refiner:
             options.append("knots=" + ",".join(map(str, settings.sigmas)))
         options.append(f"spark={spark_mode(settings.spark)}")
         if window[0]:
@@ -662,6 +737,28 @@ def run(args: argparse.Namespace) -> None:
             draft_cmd.extend(("--turbo-8-profile", args.draft_profile))
         if distance:
             draft_cmd.extend(("--distance-attention", distance))
+        lora_parts = [f"{p.name}:{args.draft_lora_strength if mode == 'branch' else 1:g}:{mode}" for p, mode in active_loras]
+        lora_parts.extend(f"{p.name}:{strength:g}:{mode}" for p, strength, mode in active_extra_loras)
+        stage2_desc = (
+            "draft-only"
+            if args.draft_only
+            else (f"IC {ic} ({IC_STEPS[ic]} steps, σ={sigmas[0]:g}→0, spark={spark_mode(REFINE_SPARK)})"
+                  if ic else f"Classic ({args.refine_steps} steps, σ={start:g}→0, spark={spark_mode(REFINE_SPARK)})")
+        )
+        print(format_preflight_summary(
+            stage="Open H3 Workflow",
+            size=f"{draft_size}" if args.draft_only else f"{draft_size} -> {target_size}",
+            frames=args.frames,
+            seed=args.seed,
+            draft_profile=f"{args.draft_profile} (library={library}, dyn_cfg={draft_cfg(args.draft_profile)['draft_cfg_schedule'] or 'off'})",
+            lora_summary=", ".join(lora_parts) or "none",
+            motion_repair=mr_strength,
+            sigma_refiner=bool(args.draft_sigma_refiner),
+            distance_attention=distance or False,
+            spark=f"draft={spark_mode(settings.spark)}, refine={spark_mode(REFINE_SPARK)}",
+            ref_sizes=f"count={len(refs)}, default={ref_default}, per_ref={ref_sizes}, vae_enc={vae_encode or 'n/a'}",
+            stage2_summary=stage2_desc,
+        ), flush=True)
         if vae_encode:
             print(f"[open-h3] Reference VAE encoder={vae_encode}", flush=True)
         print(f"[open-h3] Draft profile={args.draft_profile} library={library} "
@@ -698,6 +795,7 @@ def run(args: argparse.Namespace) -> None:
                             "frames": args.frames,
                             "seed": normalize_seed_str(args.seed),
                             "lora_strength": args.draft_lora_strength if args.draft_lora_strength is not None else STUDIO_DRAFT_STRENGTH.get(args.draft_profile, 1.0),
+                            "motion_repair": mr_strength,
                             "sigma_refiner": bool(args.draft_sigma_refiner),
                             "distance_attention": bool(distance),
                             "ref_image_size": ref_default,
@@ -784,6 +882,7 @@ def run(args: argparse.Namespace) -> None:
             "draft_library": library,
             **draft_cfg(args.draft_profile),
             "draft_lora_strength": args.draft_lora_strength,
+            "draft_motion_repair": mr_strength,
             "draft_sigma_refiner": args.draft_sigma_refiner,
             "draft_steps": len(settings.sigmas) - 1,
             "draft_sigmas": settings.sigmas,
@@ -811,7 +910,7 @@ def run(args: argparse.Namespace) -> None:
             "ref_image_size": ref_default,
             "references": [],
             "models": {key: str(path) for key, path in models.items()},
-            "draft_loras": [str(path) for path, _ in active_loras],
+            "draft_loras": [*(str(path) for path, _ in active_loras), *(str(path) for path, _, _ in active_extra_loras)],
         }
         draft_wh = (int(width), int(height))
         refine_wh = tuple(map(int, target_size.split("x")))
@@ -912,6 +1011,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--draft-lora-dir", type=path)
     parser.add_argument("--draft-lora-strength", type=float,
                         help="Override the draft preset strength (Turbo v4 1.0, Turbo 8step 0.8)")
+    parser.add_argument("--draft-motion-repair", type=float, default=None,
+                        help="Strength of Motion_Repair.safetensors:branch (default 0.5 for turbo_v4_mr05, 0.0 otherwise). "
+                             "WARNING: slightly alters camera trajectory vs uploaded video reference.")
     parser.add_argument("--bin", type=path, default=ROOT / "bin")
     parser.add_argument("--ref", type=str, action="append", default=[])
     add_ref_size_options(parser)
@@ -957,6 +1059,10 @@ def parse_args() -> argparse.Namespace:
         parser.error("Draft Distance Attention requires a Turbo draft profile.")
     if args.draft_lora_strength is None:
         args.draft_lora_strength = STUDIO_DRAFT_STRENGTH.get(args.draft_profile, 1.0)
+    try:
+        args.draft_motion_repair = resolve_motion_repair_strength(args.draft_profile, args.draft_motion_repair)
+    except ValueError as exc:
+        parser.error(str(exc))
     if not math.isfinite(args.draft_lora_strength):
         parser.error("--draft-lora-strength must be finite")
     if not 5 <= args.frames <= MAX_FRAMES or not 0 <= args.seed < 2**63 or args.device < 0:

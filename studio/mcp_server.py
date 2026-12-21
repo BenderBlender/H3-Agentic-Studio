@@ -597,7 +597,7 @@ MCP_TOOL_SCHEMAS: list[dict[str, Any]] = [
                 },
                 "draft_profile": {"type": "string", "enum": list(get_args(StudioDraft)),
                                   "default": DEFAULT_DRAFT_PROFILE,
-                                  "description": "Draft #10 (default) uses Dynamic CFG, #09 uses fixed CFG 1. Both use Turbo 8step at 80%. Use #09 for Prompt Relay. Turbo v4 at 100% remains available. Spark is off for drafts and on for Regenerate 2K."},
+                                  "description": "Draft #10 (default) uses Dynamic CFG, #09 uses fixed CFG 1 (both Turbo 8step 80%). Turbo v4 (100%) and turbo_v4_mr05 (Turbo v4 100% + Motion_Repair 0.5:branch) are also available. WARNING: Motion_Repair slightly alters camera trajectory vs uploaded video ref — always warn the user, ask ON/OFF, and show a pre-flight summary of active enhancers before running. Spark is off for drafts and on for legacy Regenerate 2K (off for Tessera B4p)."},
                 "draft_sigma_refiner": {
                     "type": "boolean",
                     "default": DEFAULT_DRAFT_SIGMA_REFINER,

@@ -1252,8 +1252,10 @@
               <option value="turbo_8step_dynamic_cfg" selected data-i18n-key="№ 10 · Turbo 8step 80% · Dynamic CFG (default)">№ 10 · Turbo 8step 80% · Dynamic CFG (default)</option>
               <option value="turbo_8step" data-i18n-key="№ 09 · Turbo 8step 80% · CFG 1">№ 09 · Turbo 8step 80% · CFG 1</option>
               <option value="turbo_v4">Turbo v4 · 100%</option>
+              <option value="turbo_v4_mr05">Turbo v4 · 100% + Motion_Repair 0.5 (⚠ camera shift)</option>
             </select>
           </label>
+          <div class="field-hint" data-mr-warn style="color:#f59e0b">⚠ Motion_Repair 0.5 improves sharpness (+47% lap_var) but slightly shifts camera trajectory vs uploaded video ref — ask/confirm before enabling.</div>
           <div class="field-hint hidden" data-relay-cfg data-i18n-key="Prompt Relay uses fixed CFG. Choose № 09 or Turbo v4.">Prompt Relay uses fixed CFG. Choose № 09 or Turbo v4.</div>
           <div class="field-hint" data-i18n-key="Spark is off for drafts and on for Regenerate 2K.">Spark is off for drafts and on for Regenerate 2K.</div>
           <div class="field-hint" data-i18n-key="Draft image references use FP16 encoding.">Draft image references use FP16 encoding.</div>
@@ -1688,8 +1690,10 @@
               <option value="turbo_8step_dynamic_cfg" selected data-i18n-key="№ 10 · Turbo 8step 80% · Dynamic CFG (default)">№ 10 · Turbo 8step 80% · Dynamic CFG (default)</option>
               <option value="turbo_8step" data-i18n-key="№ 09 · Turbo 8step 80% · CFG 1">№ 09 · Turbo 8step 80% · CFG 1</option>
               <option value="turbo_v4">Turbo v4 · 100%</option>
+              <option value="turbo_v4_mr05">Turbo v4 · 100% + Motion_Repair 0.5 (⚠ camera shift)</option>
             </select>
           </label>
+          <div class="field-hint" data-mr-warn style="color:#f59e0b">⚠ Motion_Repair 0.5 improves sharpness (+47% lap_var) but slightly shifts camera trajectory vs uploaded video ref — ask/confirm before enabling.</div>
           <div class="field-hint hidden" data-relay-cfg data-i18n-key="Prompt Relay uses fixed CFG. Choose № 09 or Turbo v4.">Prompt Relay uses fixed CFG. Choose № 09 or Turbo v4.</div>
           <div class="field-hint" data-i18n-key="Spark is off for drafts and on for Regenerate 2K.">Spark is off for drafts and on for Regenerate 2K.</div>
           <div class="field-hint" data-i18n-key="Draft image references use FP16 encoding.">Draft image references use FP16 encoding.</div>
@@ -4344,7 +4348,7 @@ function updateStepSummaries() {
     setCardSummary('pv-1', 'Open H3 Regenerate 2K · ' + mode);
     setCardSummary('pv-3', `${REGENERATE_OUTPUT_SIZE[state.video.regenerateAspect]} · ${state.video.seconds}s`);
     const profile = effectiveDraftProfile();
-    const draftSteps = (profile === 'turbo_v4' ? 6 : 8) + Number(state.video.draftSigmaRefiner);
+    const draftSteps = ((profile === 'turbo_v4' || profile === 'turbo_v4_mr05') ? 6 : 8) + Number(state.video.draftSigmaRefiner);
     const draftCfg = profile === 'turbo_8step_dynamic_cfg' ? 'Dynamic CFG' : 'CFG 1';
     setCardSummary('pv-4', 'Euler ' + draftSteps + ' + ' + steps + ' · ' + draftCfg);
   }

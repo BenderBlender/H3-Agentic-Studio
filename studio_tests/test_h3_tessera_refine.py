@@ -10,6 +10,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -365,9 +366,12 @@ class TesseraIOAndEndToEndTests(unittest.TestCase):
         draft_sf = tmp_root / "draft.safetensors"
         save_np_safetensors({"video": np.zeros((1, 24, t_lat, 576 // 16, 1344 // 16), dtype=np.float32)}, str(draft_sf))
 
+        if overrides.get("with_tessera_bin"):
+            (bins / "tela_tessera.exe").write_bytes(b"stub-tessera")
         out_mp4 = overrides.pop("output", out_dir / "refined.mp4")
         seen_cmds: list[list[str]] = []
         seen_envs: list[dict[str, str]] = []
+        seen_guides: dict[str, np.ndarray] = {}
 
         def fake_probe(path: Path, _ffprobe: Path):
             name = path.name.lower()
@@ -385,12 +389,23 @@ class TesseraIOAndEndToEndTests(unittest.TestCase):
                 seen_envs.append(dict(env))
             if Path(s_cmd[0]).name.startswith("tela"):
                 out_p = Path(s_cmd[s_cmd.index("-o") + 1])
+                if env and env.get("TELA_TESSERA_GUIDE"):
+                    gp = Path(env["TELA_TESSERA_GUIDE"])
+                    from safetensors.numpy import load_file as _lf
+                    gdata = _lf(str(gp))["guide"]
+                    assert gdata.ndim == 5 and gdata.shape[0] == 1 and gdata.shape[1] == 24
+                    seen_guides[gp.name] = np.asarray(gdata, dtype=np.float32).copy()
                 if "--decode=off" in s_cmd:
                     c_idx = s_cmd.index("--canvas")
                     loaded = tess.load_latent_video(Path(s_cmd[c_idx + 1]))
                     sz_w, sz_h = map(int, s_cmd[s_cmd.index("--size") + 1].split("x"))
                     assert loaded.shape == (24, t_lat, sz_h // 16, sz_w // 16)
                     tess.save_latent_video(out_p, loaded + 0.05)
+                elif env and env.get("TELA_SKIP_DECODE") == "1":
+                    save_lat = Path(env["TELA_SAVE_LATENT"])
+                    c_idx = s_cmd.index("--canvas")
+                    loaded = tess.load_latent_video(Path(s_cmd[c_idx + 1]))
+                    tess.save_latent_video(save_lat, loaded + 0.05)
                 else:
                     out_p.write_bytes(b"decoded-mp4")
             elif Path(s_cmd[0]).name == "ffmpeg.exe":
@@ -448,7 +463,13 @@ class TesseraIOAndEndToEndTests(unittest.TestCase):
             window_blend="auto",
             decode_mode=overrides.get("decode_mode", "single"),
             flat_skip=overrides.get("flat_skip", 0.0),
+            prompt_mode=overrides.get("prompt_mode", "auto"),
             no_enhance_prompt=False,
+            inband_guide=overrides.get("inband_guide", False),
+            guide_release=overrides.get("guide_release", 0.8),
+            motion_adapt=overrides.get("motion_adapt", False),
+            motion_release_floor=overrides.get("motion_release_floor", 0.0),
+            full_qwen=overrides.get("full_qwen", False),
             save_latent=overrides.get("save_latent"),
             save_plan=overrides.get("save_plan"),
             plan_only=overrides.get("plan_only", False),
@@ -463,6 +484,8 @@ class TesseraIOAndEndToEndTests(unittest.TestCase):
             patch.object(tess.subprocess, "run", side_effect=fake_run),
         ):
             res = tess.refine(ns)
+        self._last_seen_envs = seen_envs
+        self._last_seen_guides = seen_guides
         return res, seen_cmds, (seen_envs[-1] if seen_envs else {})
 
     def test_end_to_end_lms_split_thermal_flat_skip_and_plan_only(self):
@@ -493,6 +516,12 @@ class TesseraIOAndEndToEndTests(unittest.TestCase):
             self.assertEqual(dec[dec.index("--knots") + 1], "0.000001,0.0")
             self.assertEqual(dec[dec.index("--lora") + 1], "none")
             self.assertEqual(dec[dec.index("--spark") + 1], "off")
+            self.assertEqual(dec[dec.index("--crf") + 1], "0")
+            self.assertEqual(dec[dec.index("--pix-fmt") + 1], "yuv444p")
+            self.assertEqual(res["prompt_mode"], "scene")
+            self.assertIn("cybernetic ostrich", res["prompt_text"])
+            self.assertEqual(sample0[sample0.index("--knots") + 1], "0.9,0.65,0.35,0.0")
+            self.assertTrue(len(res.get("tile_overlap_probes", [])) >= 1)
 
         # 2. tessera_split + TELA_STUDIO_DUTY_FILE thermal selection
         with _temp_dir() as tmp:
@@ -571,6 +600,109 @@ class TesseraIOAndEndToEndTests(unittest.TestCase):
             self.assertFalse(out_dr.exists())
             self.assertGreaterEqual(len(res_dr["planned_commands"]), 12)
 
+    def test_prompt_modes_and_diagnostics(self):
+        self.assertEqual(tess.resolve_prompt_mode("auto", "tessera_lms"), "scene")
+        self.assertEqual(tess.resolve_prompt_mode("auto", "tessera_lms_hq5"), "scene")
+        self.assertEqual(tess.RECIPES["tessera_lms_hq5"]["knots"], (0.75, 0.55, 0.35, 0.18, 0.06, 0.0))
+        self.assertEqual(tess.resolve_prompt_mode("auto", "tessera_split"), "tessera_minimal")
+        self.assertEqual(tess.resolve_prompt_mode("tessera_minimal", "tessera_lms"), "tessera_minimal")
+        self.assertEqual(tess.resolve_prompt_mode("auto", "regen_std_nosharp"), "scene")
+        self.assertEqual(tess.resolve_prompt_mode("auto", "tessera_lms", no_enhance_prompt=True), "scene")
+        with self.assertRaises(ValueError):
+            tess.resolve_prompt_mode("bogus", "tessera_lms")
+
+        p0 = tess.build_tessera_minimal_prompt(0, use_video_guide=True)
+        self.assertIn("<Video 1>", p0)
+        self.assertNotIn("<Picture", p0)
+        p1 = tess.build_tessera_minimal_prompt(1, use_video_guide=True)
+        self.assertIn("<Picture 1>", p1)
+        p4 = tess.build_tessera_minimal_prompt(4, use_video_guide=True)
+        self.assertIn("<Picture 1> through <Picture 4>", p4)
+        p_novid = tess.build_tessera_minimal_prompt(4, use_video_guide=False)
+        self.assertNotIn("<Video 1>", p_novid)
+        self.assertIn("<Picture 1> through <Picture 4>", p_novid)
+        p_bare = tess.build_tessera_minimal_prompt(0, use_video_guide=False)
+        self.assertNotIn("<Video 1>", p_bare)
+        self.assertNotIn("<Picture", p_bare)
+
+        # Diagnostic probes
+        const = np.full((24, 4, 8, 8), 1.5, dtype=np.float32)
+        self.assertAlmostEqual(tess.latent_hf_energy(const), 0.0, places=6)
+        checker = np.zeros((24, 4, 8, 8), dtype=np.float32)
+        checker[:, :, ::2, ::2] = 1.0
+        self.assertGreater(tess.latent_hf_energy(checker), 0.1)
+        self.assertAlmostEqual(tess.safe_corr(checker, checker), 1.0, places=5)
+        self.assertAlmostEqual(tess.safe_corr(checker, -checker), -1.0, places=5)
+        self.assertEqual(tess.safe_corr(const, checker), 0.0)
+
+        t0 = {"index": 0, "x": 0, "y": 0, "mx0": 0, "mx1": 10, "my0": 0, "my1": 8}
+        t1 = {"index": 1, "x": 6, "y": 0, "mx0": 0, "mx1": 10, "my0": 0, "my1": 8}
+        a = np.zeros((24, 2, 8, 10), dtype=np.float32)
+        b = np.full((24, 2, 8, 10), 0.25, dtype=np.float32)
+        ov = tess.measure_overlap_diffs([(t0, a), (t1, b)])
+        self.assertEqual(len(ov), 1)
+        self.assertEqual(ov[0]["cells"], 32)
+        self.assertAlmostEqual(ov[0]["l1_mean"], 0.25, places=5)
+
+    def test_inband_guide_and_tessera_binary_plumbing(self):
+        # 1. Pure helpers
+        arr = np.random.default_rng(5).normal(0, 0.5, (24, 4, 8, 8)).astype(np.float32)
+        self.assertTrue(np.array_equal(tess.noise_guide_latent(arr, 0.0, 99), arr))
+        n1 = tess.noise_guide_latent(arr, 0.8, 99)
+        n2 = tess.noise_guide_latent(arr, 0.8, 99)
+        self.assertTrue(np.array_equal(n1, n2))
+        self.assertFalse(np.allclose(n1, arr))
+        self.assertAlmostEqual(tess.compute_motion_adapt_release(0.8, [0.1, 0.1], 0, 3, 0.0), 0.8, places=6)
+        self.assertAlmostEqual(tess.compute_motion_adapt_release(0.8, [1.5, 1.5], 0, 3, 0.0), 0.0, places=6)
+        self.assertAlmostEqual(tess.compute_motion_adapt_release(0.8, [0.7, 0.7], 0, 3, 0.2), 0.5, places=6)
+
+        with _temp_dir() as tmp:
+            root = Path(tmp)
+            gf = root / "guide.safetensors"
+            tess.save_guide_latent(gf, arr)
+            from safetensors.numpy import load_file as _lf
+            loaded = _lf(str(gf))
+            self.assertIn("guide", loaded)
+            self.assertEqual(loaded["guide"].shape, (1, 24, 4, 8, 8))
+
+        # 2. Mocked end-to-end tessera_split with tela_tessera.exe
+        with _temp_dir() as tmp:
+            root = Path(tmp)
+            res, cmds, dec_env = self._run_mocked_refine(
+                root,
+                with_tessera_bin=True,
+                recipe="tessera_split",
+                inband_guide=True,
+                guide_release=0.8,
+                full_qwen=True,
+            )
+            self.assertTrue(res["inband_guide"])
+            self.assertTrue(res["full_qwen"])
+            self.assertTrue(res["skip_decode_env"])
+            self.assertTrue(res["decode_only"])
+            self.assertEqual(res["effective_chunk_guide_release"], [0.8])
+            tess_cmds = [c for c in cmds if Path(c[0]).name == "tela_tessera.exe"]
+            # 6 tiles * (head + tail) + 1 decode_only = 13
+            self.assertEqual(len(tess_cmds), 13)
+            for c in tess_cmds:
+                self.assertNotIn("--decode=off", c)
+            tile_envs = [e for c, e in zip(cmds, self._last_seen_envs) if Path(c[0]).name == "tela_tessera.exe"][:-1]
+            self.assertEqual(len(tile_envs), 12)
+            for e in tile_envs:
+                self.assertEqual(e.get("TELA_SKIP_DECODE"), "1")
+                self.assertEqual(e.get("TELA_FULL_QWEN"), "1")
+                self.assertTrue(e.get("TELA_SAVE_LATENT"))
+                self.assertTrue(e.get("TELA_TESSERA_GUIDE"))
+                self.assertNotIn("TELA_DECODE_ONLY", e)
+            # Head guide is clean; tail guide is noised differently
+            g_head = self._last_seen_guides["tile_c0_i1_head_guide.safetensors"]
+            g_tail = self._last_seen_guides["tile_c0_i1_tail_guide.safetensors"]
+            self.assertFalse(np.allclose(g_head, g_tail))
+            # Final decode has TELA_DECODE_ONLY=1 and no tile env leaks
+            self.assertEqual(dec_env.get("TELA_DECODE_ONLY"), "1")
+            for k in ("TELA_SKIP_DECODE", "TELA_SAVE_LATENT", "TELA_TESSERA_GUIDE", "TELA_FULL_QWEN"):
+                self.assertNotIn(k, dec_env)
+
     def test_failure_paths(self):
         with _temp_dir() as tmp:
             root = Path(tmp)
@@ -619,6 +751,31 @@ class TesseraIOAndEndToEndTests(unittest.TestCase):
             ):
                 with self.assertRaises(ValueError):
                     tess.load_mask_gray(bad_mask, bins / "ffprobe.exe", bins / "ffmpeg.exe")
+
+    def test_tessera_lms_presets_default_spark_off(self):
+        for recipe in ("tessera_lms", "tessera_lms_hq5"):
+            auto_cfg = tess.resolve_recipe_config(SimpleNamespace(
+                recipe=recipe, model=None, sampler=None, knots=None, shift=None,
+                lora=[], video_ref_crop="auto", spark="auto",
+                hero_knots="", hero_lora=[], hero_sampler="",
+            ))
+            self.assertFalse(auto_cfg["spark"], f"{recipe} should default to spark=False")
+            on_cfg = tess.resolve_recipe_config(SimpleNamespace(
+                recipe=recipe, model=None, sampler=None, knots=None, shift=None,
+                lora=[], video_ref_crop="auto", spark="on",
+                hero_knots="", hero_lora=[], hero_sampler="",
+            ))
+            self.assertTrue(on_cfg["spark"], f"{recipe} explicit --spark on override failed")
+
+    def test_tile_safe_prompt_mode(self):
+        self.assertEqual(tess.resolve_prompt_mode("tile_safe", "tessera_lms"), "tile_safe")
+        txt = tess.build_tile_safe_prompt("Blue sky and turquoise sea.", 1, use_video_guide=True)
+        self.assertIn("<Video 1>", txt)
+        self.assertIn("palette, texture, lighting, and brushwork sample", txt)
+        self.assertIn("No added subjects, no duplicated objects", txt)
+        self.assertIn("Blue sky and turquoise sea.", txt)
+        txt_novid = tess.build_tile_safe_prompt("Summer seascape.", 1, use_video_guide=False)
+        self.assertNotIn("<Video 1>", txt_novid)
 
 
 if __name__ == "__main__":

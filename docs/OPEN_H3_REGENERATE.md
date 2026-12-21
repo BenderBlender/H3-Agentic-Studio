@@ -28,7 +28,7 @@ $vae = 'M:\Models\vae\H3\04_MiniMax-H3-X2-Detail-v1\MiniMax-H3-X2-Detail-v1.safe
 
 ## Studio
 
-**Spark is off for drafts and on for Regenerate 2K.** Studio Basic, Pro, MCP and the Tela workflow use dense attention for every draft, including `--draft-only`. Standard, IC and tiled refinement keep Spark enabled. The general Spark selector belongs to single-pass rendering. Studio's separate Turbo v4 draft preset also selects dense attention.
+**Spark is off for drafts and for Tessera 2D Tiles (`tessera_lms`, `tessera_lms_hq5`), and stays on for legacy Regenerate 2K (`open_h3_regenerate.py` IC/standard/tiled).** Studio Basic, Pro, MCP and the Tela workflow use dense attention for every draft, including `--draft-only`, and `tools/h3_tessera_refine.py` defaults to `--spark off` for `tessera_lms` (`B4p`, `0.90,0.65,0.35,0.0`; calmer `0.75,0.50,0.25,0.0` `B4o` selectable via `--knots`) and `tessera_lms_hq5` (`B4m`). The general Spark selector belongs to single-pass rendering. Studio's separate Turbo v4 draft preset also selects dense attention.
 
 The owner selected this policy after reviewing vehicle motion in [drafts 05 and 06](../Monociclo_Compare/Turbo8_080_NoDistance/Compare_05_06_Spark.mp4). The second pass keeps CFG 1. The Studio plan, output metadata and `workflow.json` record `draft_spark` and `refine_spark` separately. For a draft-only run the second value describes the planned refinement.
 
@@ -52,6 +52,7 @@ Use `--draft-distance-attention` to enable preset B or `--no-draft-distance-atte
 | #10 (default) | `turbo_8step_dynamic_cfg` | Turbo 8step 80% | 8 | Dynamic |
 | #09 | `turbo_8step` | Turbo 8step 80% | 8 | 1 |
 | Turbo v4 | `turbo_v4` | Turbo v4 100% | 6 | 1 |
+| Turbo v4 + Motion_Repair 0.5 *(⚠ camera shift!)* | `turbo_v4_mr05` | Turbo v4 100% + `Motion_Repair:0.5:branch` | 6 | 1 |
 
 **Draft Sigma Refiner** and **Distance Attention** are independent: Draft Sigma Refiner defaults to on (off automatically for `pdd_8step`), while Distance Attention defaults to off. Sigma Refiner adds one Euler evaluation. The default #10 schedule uses base CFG 1.1 with `0.9 1.1 3.0 0.0` (low, high, start σ, end σ). Across the eight steps the effective CFG rises from 1.033333 to 1.057895. The draft process sets the schedule only for #10. Check `draft_library`, `draft_dynamic_cfg`, `draft_cfg_base`, `draft_cfg_schedule` and `refine_dynamic_cfg` in the manifest. Prompt Relay and explicit draft windows default to #09. Selecting #10 explicitly requires a single draft window.
 
@@ -75,7 +76,7 @@ Select an IC profile in either video menu. The corresponding CLI option works in
 |---|---|---|---|
 | IC up3 | `--ic-sampler up3` | `open_h3_regenerate_ic_up3` | Upscaled latent, sigma 0.834942 |
 | IC up3 with the full Qwen context | `--ic-sampler up3_full` | `open_h3_regenerate_ic_up3_full` | Upscaled latent, sigma 0.834942 |
-| **IC up4 no-sharp (default, B2)** | `--ic-sampler up4_nosharp` | `open_h3_regenerate_ic_up4_nosharp` | Upscaled latent, sigma 0.923077, no Sharp LoRA |
+| IC up4 no-sharp (`B2`, previous Stage 2 default) | `--ic-sampler up4_nosharp` | `open_h3_regenerate_ic_up4_nosharp` | Upscaled latent, sigma 0.923077, no Sharp LoRA |
 | IC up4 (with Sharp) | `--ic-sampler up4` | `open_h3_regenerate_ic_up4` | Upscaled latent, sigma 0.923077 |
 | IC hf8 | `--ic-sampler hf8` | `open_h3_regenerate_ic_hf8` | Pure noise, sigma 1 |
 
@@ -133,7 +134,8 @@ Use `--draft-only` to inspect motion before starting the second pass. It saves t
 
 For IC replays pass `--ic-sampler` from `ic_sampler` in `workflow.json`. For standard replays explicitly pass both `--refine-steps` and `--start-sigma` from the saved manifest. For older bundles count the intervals in the saved `sigmas` list.
 
-- `tools/open_h3_regenerate.py` CLI and **Tela Flow** (`h3.regenerate_ic` default `up4_nosharp` (`B2`)) remain the default Open H3 Regenerate 2K path.
+- **Current Stage 2 2K default (`B4p`, `σ=0.90→0`, `Spark OFF`):** `tools/h3_tessera_refine.py` / **Tela Flow** `h3.tessera_refine` (`--recipe tessera_lms`, `knots=0.90,0.65,0.35,0.0`, `spark=off`, `dc_match=frame`, `frame_match=dc_transient`, `video_ref_crop=per_tile`, `:max` refs; use `--prompt-mode tile_safe` on wide shots with empty sky/water tiles to prevent `<Picture N>` cloning seen in `001_robbie_dream`, and `--knots 0.75,0.50,0.25,0.0` `B4o` as calmer fallback).
+- `tools/open_h3_regenerate.py` CLI and **Tela Flow** `h3.regenerate_ic` (`up4_nosharp` (`B2`), previous Stage 2 default, `Spark ON`) remain explicitly selectable for single-pass IC Regenerate 2K.
 
 ## Tessera 2D Tiled Refinement
 
@@ -141,8 +143,9 @@ For native 2D spatial tiling on high-resolution renders (2K/4K) without ComfyUI,
 
 - **Engine & design:** Drives `bin/tela.exe` (`tela_thermal.exe` when `TELA_STUDIO_DUTY_FILE` is set, `0.5.20` ABI v5) with `--decode=off -o tile.safetensors`. Because `tela.exe` forbids combining `latent --canvas` with `--mask`, tiles run in Tessera's **overlap-blend** mode: adjacent tiles expand across partitions by `--seam-overlap` (default `64 px`), run full-window sampling with even 32 px grid placement + per-tile draft video crops, match per-frame spatial DC (`--dc-match frame`), crossfade seams linearly in latent space via weighted accumulation (`tile_weight`), apply clip-wide transient exposure anchoring (`--frame-match dc_transient`), and decode once at `--knots 0.000001,0.0` (or via 2-strip `--decode-mode tiled`).
 - **Built-in recipes (`--recipe`):**
-  - `tessera_lms` *(default)*: `Ref2VA` + `TaoMate-H3` (`1.0:branch`) + `LMS v1.0 r64` (`0.85:branch`), `euler`, `knots=0.55,0.35,0.16,0.0`, `per_tile` video guide crop.
-  - `tessera_split`: `Ref2VA` head (`er_sde`, `LMS 0.75`, `1.0->0.7`) handing off via exact noise-compensated canvas at `sigma=0.7` to `euler` tail (`LMS 1.0`, `0.7->0.4->0.0`). Multi-step `er_sde` automatically uses `--window-blend pin` when windowed.
+  - `tessera_lms` *(Stage 2 default, `B4p`)*: `Ref2VA` + `TaoMate-H3` (`1.0:branch`) + `LMS v1.0 r64` (`0.85:branch`), `euler`, `knots=0.90,0.65,0.35,0.0`, **`spark=off`**, `dc_match=frame`, `frame_match=dc_transient`, `per_tile` video guide crop (`tile_safe` prompt mode recommended for wide shots with empty sky/water tiles).
+  - `tessera_lms_hq5` *(`HQ 5-step`, `B4m`)*: same stack with 5 Euler steps (`knots=0.75,0.55,0.35,0.18,0.06,0.0`), **`spark=off`**, for minimal inter-window seam error (`seam_l1_mean=0.0091`). Pair with a focused Stage 2 prompt (identity/logo anchors, no Stage 1 timecodes or film-grain cues).
+  - `tessera_split`: `Ref2VA` head (`er_sde`, `LMS 0.75`, `1.0->0.7`) handing off via exact noise-compensated canvas at `sigma=0.7` to `euler` tail (`LMS 1.0`, `0.7->0.4->0.0`), `prompt_mode=tessera_minimal` by default. Multi-step `er_sde` automatically uses `--window-blend pin` when windowed. Also supports optional standalone `tela_tessera.exe` (`--inband-guide`, `guide_release`, `motion_adapt`, `full_qwen`, `TELA_DECODE_ONLY=1`).
   - `regen_std_nosharp`: `FL2VA` + `open_h3_regenerate_2k_lora`, 5 steps from `0.48`.
   - `turbo8_nosharp`: `FL2VA` + `turbo_8step` (`0.8`), 5 steps from `0.48`.
 - **Optional controls:** `--canvas` skips the BF16 3D upscaler when a pre-upscaled `.safetensors` latent is supplied; `--hero-rect` / `--hero-mask` isolates a priority hero window (with automatic hole punching and rim crossfade); `--plan-only` and `--dry-run` inspect geometry, coverage invariants, and motion/cut oracles without running GPU inference.

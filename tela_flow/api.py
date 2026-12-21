@@ -106,6 +106,12 @@ class ImportGraphReq(BaseModel):
     title: str = ""
 
 
+class Sam3MaskPreviewReq(BaseModel):
+    session_id: str
+    graph: dict[str, Any]
+    node_id: str
+
+
 def create_flow_runtime(services: StudioServices | None = None) -> tuple[APIRouter, dict[str, Any]]:
     registry = FlowRegistry()
     store = FlowStore()
@@ -684,6 +690,207 @@ def create_flow_runtime(services: StudioServices | None = None) -> tuple[APIRout
     def api_rebuild_index() -> dict[str, Any]:
         counts = store.rebuild_from_sessions(get_sessions_root())
         return {"ok": True, **counts}
+
+    @router.post("/sam3/preview-mask")
+    def api_sam3_preview_mask(req: Sam3MaskPreviewReq) -> dict[str, Any]:
+        import subprocess
+        import sys
+        from .pack_helpers import BIN_DIR, ROOT as FLOW_ROOT
+        from .packs.sam3_refine.pack import _resolve_sam3_python
+
+        try:
+            sdir = resolve_session_dir(req.session_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        node_raw = (req.graph.get("nodes") or {}).get(req.node_id)
+        if not isinstance(node_raw, dict) or node_raw.get("type") != "h3.sam3_refine":
+            raise HTTPException(status_code=400, detail=f"Узел {req.node_id!r} не является h3.sam3_refine")
+
+        plan = compile_graph(
+            req.graph,
+            registry,
+            targets=[req.node_id],
+            session_dir=sdir,
+            store=store,
+            runtime_ctx=_runtime_ctx(True),
+            fast_preview=True,
+        )
+        pnode = (plan.get("nodes") or {}).get(req.node_id)
+        if pnode:
+            eff = dict(pnode.get("effective") or {})
+        else:
+            # Allow previewing the working mask even before the prompt port is connected
+            from .packs.sam3_refine.pack import _compile_sam3
+            raw_params = dict(node_raw.get("params") or {})
+            c_res = _compile_sam3(raw_params, {"video": {"pending": True}}, {"session_dir": str(sdir), "runtime": _runtime_ctx(True)})
+            eff = dict(c_res.get("effective") or raw_params)
+
+        # Resolve upstream connected video input path from cached outputs, compile preview, or raw node params
+        video_path_str = ""
+        raw_vid_ref = (node_raw.get("inputs") or {}).get("video")
+        if isinstance(raw_vid_ref, str) and "." in raw_vid_ref:
+            src_nid, src_port = raw_vid_ref.split(".", 1)
+            src_plan = (plan.get("nodes") or {}).get(src_nid) or {}
+            src_out = (src_plan.get("cached_outputs") or {}).get(src_port) or (
+                ((src_plan.get("compiled") or {}).get("outputs_preview") or {}).get(src_port)
+            )
+            if isinstance(src_out, dict):
+                video_path_str = str(src_out.get("path") or src_out.get("abs_path") or "")
+            if not video_path_str:
+                src_raw = (req.graph.get("nodes") or {}).get(src_nid) or {}
+                video_path_str = str((src_raw.get("params") or {}).get("file") or "")
+        if not video_path_str:
+            raise HTTPException(status_code=400, detail="Подключите готовое исходное видео ко входу video ноды SAM3 Refine.")
+
+        in_mp4 = Path(video_path_str)
+        if not in_mp4.is_file() and (sdir / video_path_str).is_file():
+            in_mp4 = sdir / video_path_str
+        if not is_authorized_media_path(in_mp4, sdir):
+            raise HTTPException(status_code=403, detail=f"Видео вне разрешённых каталогов медиа: {in_mp4}")
+        if not in_mp4.is_file():
+            raise HTTPException(status_code=404, detail=f"Исходное видео не найдено: {in_mp4}")
+
+        explicit_masks = str(eff.get("masks_npz") or "").strip()
+        if explicit_masks:
+            mp = Path(explicit_masks)
+            if not mp.is_file() and (sdir / explicit_masks).is_file():
+                mp = sdir / explicit_masks
+            if not is_authorized_media_path(mp, sdir):
+                raise HTTPException(status_code=403, detail=f"Файл масок вне разрешённых каталогов: {mp}")
+            if not mp.is_file():
+                raise HTTPException(status_code=404, detail=f"Файл масок .npz не найден: {mp}")
+            masks_arg = ["--masks", str(mp)]
+            cached_masks_path = str(mp)
+        else:
+            track_text = str(eff.get("track_text") or "").strip()
+            if not track_text:
+                raise HTTPException(status_code=400, detail="Укажите track_text (напр. 'woman face') или путь к masks_npz.")
+            prev_dir_tmp = sdir / "artifacts" / f"{req.node_id}_sam3_preview"
+            prev_dir_tmp.mkdir(parents=True, exist_ok=True)
+            # Reuse cached masks.npz when tracking text, video & threshold match
+            import hashlib
+            tkey = hashlib.sha256(
+                f"{in_mp4.resolve()}|{in_mp4.stat().st_size}|{track_text}|{eff.get('score_threshold', 0.30)}".encode("utf-8")
+            ).hexdigest()[:12]
+            cached_npz = prev_dir_tmp / f"masks_{tkey}.npz"
+            cached_masks_path = str(cached_npz)
+            if cached_npz.is_file():
+                masks_arg = ["--masks", str(cached_npz)]
+            else:
+                masks_arg = ["--text", track_text, "--work-dir", str(prev_dir_tmp)]
+                # Pre-run track directly into cached_npz so subsequent tweaks are instant CPU-only
+                py = _resolve_sam3_python()
+                script = FLOW_ROOT / "tools" / "h3_sam3_crop_stitch.py"
+                env = dict(os.environ)
+                env["TEMP"] = str(get_cache_root() / "temp")
+                env["TMP"] = str(get_cache_root() / "temp")
+                env["TMPDIR"] = str(get_cache_root() / "temp")
+                env["TELA_CACHE"] = str(get_cache_root())
+                env["COMFYUI_MODELS"] = "off"
+                tcmd = [
+                    str(py), "-B", "-u", str(script), "track",
+                    "--input", str(in_mp4),
+                    "--text", track_text,
+                    "--out-masks", str(cached_npz),
+                    "--score-threshold", str(eff.get("score_threshold", 0.30)),
+                    "--bin", str(BIN_DIR),
+                ]
+                tr = subprocess.run(tcmd, cwd=str(FLOW_ROOT), env=env, capture_output=True, text=True, timeout=600)
+                if tr.returncode != 0 or not cached_npz.is_file():
+                    raise HTTPException(
+                        status_code=500,
+                        detail=f"Ошибка трекинга SAM3 при превью: {(tr.stderr or tr.stdout)[-600:]}",
+                    )
+                masks_arg = ["--masks", str(cached_npz)]
+
+        prev_dir = (sdir / "artifacts" / f"{req.node_id}_sam3_preview").resolve()
+        sdir_res = sdir.resolve()
+        if not prev_dir.is_relative_to(sdir_res):
+            raise HTTPException(status_code=403, detail="Недопустимый каталог превью")
+        prev_dir.mkdir(parents=True, exist_ok=True)
+        stamp = f"{time.strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:6]}"
+        out_jpg = prev_dir / f"mask_{stamp}.jpg"
+        out_mp4 = prev_dir / f"mask_{stamp}.mp4"
+        dummy_out = prev_dir / f"mask_{stamp}_target.mp4"
+        dummy_prompt = prev_dir / "preview_prompt.txt"
+        if not dummy_prompt.is_file():
+            dummy_prompt.write_text("preview\n", encoding="utf-8")
+
+        py_exe = _resolve_sam3_python()
+        if not py_exe.is_file():
+            py_exe = Path(sys.executable)
+        script = FLOW_ROOT / "tools" / "h3_sam3_crop_stitch.py"
+        cmd = [
+            str(py_exe), "-B", "-u", str(script), "run",
+            "--input", str(in_mp4),
+            *masks_arg,
+            "--mode", str(eff.get("mode") or "refine_face"),
+            "--prompt-file", str(dummy_prompt),
+            "--output", str(dummy_out),
+            "--work-dir", str(prev_dir),
+            "--crop-size", str(eff.get("crop_size") or "512x512"),
+            "--pad-factor", str(eff.get("pad_factor") or 0.0),
+            "--grow-px", str(eff.get("grow_px") if eff.get("grow_px") is not None else -1),
+            "--feather-px", str(eff.get("feather_px") if eff.get("feather_px") is not None else -1),
+            "--stitch-grow-px", str(eff.get("stitch_grow_px") if eff.get("stitch_grow_px") is not None else -1),
+            "--stitch-feather-px", str(eff.get("stitch_feather_px") if eff.get("stitch_feather_px") is not None else -1),
+            "--mask-close-px", str(eff.get("mask_close_px") if eff.get("mask_close_px") is not None else 5),
+            "--mask-smooth-frames", str(eff.get("mask_smooth_frames") if eff.get("mask_smooth_frames") is not None else 3),
+            "--diff-diffusion", str(eff.get("diff_diffusion") or "auto"),
+            "--lora-preset", str(eff.get("lora_preset") or "taomate_lms"),
+            "--min-segment-frames", str(eff.get("min_segment_frames") if eff.get("min_segment_frames") is not None else 3),
+            "--preview-only",
+            "--preview-jpg", str(out_jpg),
+            "--preview-mp4", str(out_mp4),
+            "--bin", str(BIN_DIR),
+        ]
+        env = dict(os.environ)
+        tmp_cache = get_cache_root() / "temp"
+        tmp_cache.mkdir(parents=True, exist_ok=True)
+        env["TEMP"] = str(tmp_cache)
+        env["TMP"] = str(tmp_cache)
+        env["TMPDIR"] = str(tmp_cache)
+        env["TELA_CACHE"] = str(get_cache_root())
+        env["COMFYUI_MODELS"] = "off"
+
+        proc = subprocess.run(cmd, cwd=str(FLOW_ROOT), env=env, capture_output=True, text=True, timeout=300)
+        if proc.returncode != 0 or not out_jpg.is_file() or not out_mp4.is_file():
+            raise HTTPException(
+                status_code=500,
+                detail=f"Не удалось построить превью маски: {(proc.stderr or proc.stdout)[-800:]}",
+            )
+        rep_path = out_jpg.with_suffix(".report.json")
+        rep_data = json.loads(rep_path.read_text(encoding="utf-8")) if rep_path.is_file() else {}
+        rel_jpg = out_jpg.relative_to(sdir_res).as_posix()
+        rel_mp4 = out_mp4.relative_to(sdir_res).as_posix()
+        return {
+            "ok": True,
+            "node_id": req.node_id,
+            "preview_jpg": str(out_jpg),
+            "preview_mp4": str(out_mp4),
+            "preview_jpg_url": f"/sessions/{req.session_id}/{rel_jpg}",
+            "preview_mp4_url": f"/sessions/{req.session_id}/{rel_mp4}",
+            "cached_masks_npz": cached_masks_path,
+            "warnings": rep_data.get("warnings") or [],
+            "filled_gap_frames": rep_data.get("filled_gap_frames") or [],
+            "clipped_frames": (rep_data.get("mask_preview") or {}).get("clipped_frames") or [],
+            "preview_size": (rep_data.get("mask_preview") or {}).get("preview_size") or "",
+            "segments": [
+                {
+                    "index": s.get("index"),
+                    "start_frame": s.get("start_frame"),
+                    "end_frame": s.get("end_frame"),
+                    "src_box_w": s.get("src_box_w"),
+                    "src_box_h": s.get("src_box_h"),
+                    "crop_w": s.get("crop_w"),
+                    "crop_h": s.get("crop_h"),
+                }
+                for s in (rep_data.get("segments") or [])
+            ],
+        }
 
     runtime_refs = {
         "registry": registry,

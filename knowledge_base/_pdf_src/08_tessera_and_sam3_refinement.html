@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Скилл 08 · Tessera B4p, Motion_Repair 0.5, tile_safe и SAM3</title>
+<style>
+  @page { size: A4; margin: 10mm 11mm 11mm 11mm; }
+  * { box-sizing: border-box; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; background: #fff; font-size: 8.6pt; line-height: 1.36; margin: 0; }
+  .hero { background: linear-gradient(135deg, #0f172a 0%, #0f766e 100%); color: #f8fafc; padding: 12px 15px; border-radius: 9px; margin-bottom: 8px; }
+  .hero .kicker { font-size: 7.5pt; letter-spacing: 1.2px; text-transform: uppercase; color: #99f6e4; font-weight: 700; margin-bottom: 2px; }
+  .hero h1 { margin: 0 0 3px 0; font-size: 13.8pt; font-weight: 700; }
+  .hero p { margin: 0; color: #e2e8f0; font-size: 8.5pt; }
+  code { font-family: 'Consolas', monospace; font-size: 7.8pt; background: #f1f5f9; padding: 1px 3px; border-radius: 3px; overflow-wrap: anywhere; }
+  .hero code { background: rgba(255,255,255,0.18); color: #fff; }
+  h2 { font-size: 10.2pt; color: #0f4c5c; border-bottom: 2px solid #cbd5e1; padding-bottom: 2px; margin: 8px 0 4px 0; page-break-after: avoid; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-bottom: 6px; }
+  .card { border: 1px solid #cbd5e1; border-radius: 7px; padding: 6px 9px; background: #f8fafc; break-inside: avoid; }
+  .card.warn { border-color: #f59e0b; background: #fffbeb; }
+  .card h3 { margin: 0 0 3px 0; font-size: 8.9pt; color: #0f172a; }
+  ul { margin: 2px 0 3px 0; padding-left: 15px; }
+  li { margin-bottom: 1.5px; }
+  table { width: 100%; border-collapse: collapse; margin: 5px 0 6px 0; font-size: 7.8pt; break-inside: avoid; }
+  th, td { border: 1px solid #cbd5e1; padding: 3.5px 5px; text-align: left; vertical-align: top; }
+  th { background: #e2e8f0; font-weight: 700; }
+  figure { margin: 4px 0; break-inside: avoid; }
+  figure img { width: 100%; border: 1px solid #cbd5e1; border-radius: 5px; display: block; }
+  figcaption { font-size: 7.4pt; color: #475569; margin-top: 2px; }
+  .page-break { break-before: page; margin-top: 0; }
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <div class="kicker">Knowledge Base · Skill #08 · v1.0 · 2026-12-20</div>
+  <h1>Tessera <code>B4p</code>, <code>Motion_Repair 0.5</code>, <code>tile_safe</code> и <code>SAM3</code></h1>
+  <p>Проверенный стек максимального качества 2K в Tela 0.5.20 / Studio / Tela Flow: Stage 1, тайлы, защита от дубликатов (<code>001_robbie_dream</code>) и локальный монтаж плавающими масками.</p>
+</div>
+
+<div class="grid2">
+  <div class="card warn">
+    <h3>Обязательно перед ЛЮБЫМ запуском</h3>
+    <ul>
+      <li>Выводите читаемую <strong>pre-flight сводку улучшайзеров</strong> (профиль, LoRA, <code>Motion_Repair</code>, Sigma Refiner, Distance Attn, Spark, CodecOPSD, размеры рефов, Stage 2 <code>σ</code>/<code>prompt_mode</code>, <code>SAM3</code>).</li>
+      <li>При <strong><code>Motion_Repair</code></strong> (<code>turbo_v4_mr05</code>) <strong>предупреждайте и спрашивайте ON/OFF</strong>: даёт <code>+47% lap_var</code>, но <em>слегка сдвигает траекторию камеры</em> относительно видео-рефа!</li>
+      <li>Запрещены тихие сокращения кадров, разрешения, шагов и рефов.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>Актуальные пресеты (CLI · Studio · Flow)</h3>
+    <ul>
+      <li><strong>Stage 1:</strong> <code>turbo_v4_mr05</code> (<code>Turbo v4 + MR 0.5:branch</code>) — шаблон <code>previz_v4_mr05_tessera_b4p</code>.</li>
+      <li><strong>Stage 2 (по умолч.):</strong> <code>Tessera B4p</code> (<code>tessera_lms</code>, <code>0.90→0</code>, <strong>Spark OFF</strong>); спокойный fallback <code>B4o</code> (<code>0.75</code>), <code>HQ 5-step</code> <code>B4m</code> (Spark OFF).</li>
+      <li><strong>Пост-обработка:</strong> <code>h3_sam3_crop_stitch.py</code> / Flow-пак <code>sam3_refine</code> (<code>h3.sam3_refine</code>).</li>
+    </ul>
+  </div>
+</div>
+
+<h2>1. Ключевые результаты Stage 1 &amp; Stage 2 (<code>002_riviera_chase_15s</code>, <code>2688×1152</code>, <code>360f</code>)</h2>
+<table>
+  <thead><tr><th>Прогон</th><th>Конфигурация</th><th>Время</th><th><code>lap_var</code></th><th><code>face_lap</code> / шов</th><th>Вывод</th></tr></thead>
+  <tbody>
+    <tr><td><code>B4c</code> → <code>B4l</code></td><td>3ш., full, <code>σ=0.75</code>, Spark ON → <strong>OFF</strong></td><td>34.1m → 31.3m</td><td>123.5 → <strong>128.8</strong></td><td>447.3 → 461.2</td><td>Spark OFF резче и чище</td></tr>
+    <tr><td><code>B4i</code> → <code>B4m</code></td><td>5ш., foc, <code>σ=0.75</code>, Spark ON → <strong>OFF</strong></td><td>52.5m → 45.7m</td><td>126.7 → <strong>128.8</strong></td><td><code>ws=0.0104</code> → <strong>0.0091</strong></td><td>Пресет <code>HQ 5-step</code></td></tr>
+    <tr><td><code>B4o</code> → <strong><code>B4p</code></strong></td><td>3ш., foc, Spark OFF, <code>σ=0.75</code> → <strong><code>0.90</code></strong></td><td>35.0m → 40.4m</td><td>127.7 → <strong>134.6</strong></td><td>460.6 → <strong>520.1</strong> (+13%)</td><td><strong>Новый дефолт Stage 2</strong></td></tr>
+    <tr><td>Cycle A vs <strong>B</strong></td><td><code>clean_v4</code> vs <strong><code>v4_mr05</code></strong> + <code>B4p</code></td><td>71.7m vs <strong>57.8m</strong></td><td>182.7 → <strong>269.5</strong> (+47%)</td><td><code>f345</code> чистая дорога</td><td>MR 0.5 не даёт шевроны!</td></tr>
+    <tr><td><code>X2 Detail VAE</code></td><td>Mode 1 (<code>256/64</code>, CPU out) на <code>D0</code></td><td>118.6s</td><td>177.7 (vs 34.5 bic.)</td><td>Лицо/<code>Ä</code> не чинит</td><td>Быстрый апскейл краёв</td></tr>
+  </tbody>
+</table>
+
+<div class="grid2">
+  <figure><img src="../08_tessera_and_sam3_refinement/examples/01_tessera_b4p_vs_b4o_b4l_b4m_sofia.jpg" alt="Tessera B4p vs B4o/B4l/B4m"><figcaption>Сравнение лица Софии: B4p (σ=0.90, Spark OFF) даёт +13% резкости лица к B4o (0.75).</figcaption></figure>
+  <figure><img src="../08_tessera_and_sam3_refinement/examples/03_clean_v4_vs_mr05_2k_details.jpg" alt="Clean v4 vs MR05"><figcaption>Полный цикл A/B: Turbo v4 + Motion_Repair 0.5 (+47% lap_var, f345 без шеврона).</figcaption></figure>
+</div>
+
+<h2 class="page-break">2. Урок <code>001_robbie_dream</code> — защита <code>--prompt-mode tile_safe</code></h2>
+<div class="card">
+  <strong>Причина лишних котов и мини-персонажей в <code>C_2K.mp4</code>:</strong> исходный <code>C_draft.mp4</code> чистый (1 девочка, 1 робот, 1 кот). При запуске <code>Tessera B4p</code> (<code>σ=0.90</code>) каждый из 6 тайлов получил <em>кроп</em> <code>&lt;Video 1&gt;</code> (522×444), но <em>полнокадровый</em> <code>&lt;Picture 1&gt;</code> (1672×941) + сюжетный промпт <code>C.txt</code>. Пустые тайлы неба/воды скопировали «недостающих» героев (+4 кота, мини-Робби, мини-робот). <strong>Фикс (<code>C_bg_2K.mp4</code> → режим <code>tile_safe</code>):</strong> 0 дубликатов на всех кадрах при той же резкости (<code>edge_var 166.97 → 161.44</code>).
+</div>
+<figure><img src="../08_tessera_and_sam3_refinement/examples/08_robbie_dream_cat_duplication_fix.jpg" alt="Cat duplication fix"><figcaption>Слева направо: C_draft (чистый), C_2K (scene prompt → лишние коты и мини-герои), C_bg_2K (tile_safe → 0 дубликатов).</figcaption></figure>
+
+<h2>3. <code>SAM3</code> Floating-Mask Crop-and-Stitch — проверенные правила</h2>
+<table>
+  <thead><tr><th>Кейс</th><th>Настройки</th><th>Кадры</th><th>Главный вывод</th></tr></thead>
+  <tbody>
+    <tr><td>София / Бендер раздельно</td><td><code>512×512</code> (<code>4.2×</code>) / <code>640×640</code> (<code>5.8×</code>), <code>σ=0.75</code></td><td>165 / 250</td><td>Фотореалистичная детализация, ноль швов</td></tr>
+    <tr><td>Мех Kärcher</td><td><code>1152→768</code>, <code>σ=0.60</code>, <code>thr=0.18</code></td><td>254/360</td><td><strong>Не сжимать</strong> крупные объекты (<code>crop ≥ src_box</code>!)</td></tr>
+    <tr><td>София + Бендер (union)</td><td><code>2296×1148→1280×640</code>, <code>σ=0.75</code></td><td>326/360</td><td><strong>Провал:</strong> потеря лупы + перетекание металла на лицо</td></tr>
+    <tr><td>Удаление Бендера (v1 → <strong>v2</strong>)</td><td>нег. промпт (<code>0.95</code>) → <strong>поз. промпт + <code>σ=1.0</code></strong></td><td>250/360</td><td>Без слов <code>no/cap/driver/robot</code> — 100% пустой салон</td></tr>
+    <tr><td>Флаг в левой руке Бендера</td><td><code>f18..f85</code>, <code>768×768</code>, <code>σ=0.95</code>, <code>dd=auto</code></td><td>67/67</td><td><strong>10/10 VFX с первой попытки</strong>, лицо нетронуто</td></tr>
+    <tr><td>Ferrari 250 GT (v1 vs <strong>v2</strong>)</td><td><code>0.95, dd=auto</code> vs <strong><code>1.0, dd=off, no-color</code></strong></td><td>298/360</td><td><code>0.95</code> держит форму везде, но выцветает; <code>1.0/off</code> держит алый цвет на дорожных планах</td></tr>
+  </tbody>
+</table>
+
+<div class="grid2">
+  <figure><img src="../08_tessera_and_sam3_refinement/examples/09_sam3_union_vs_separate.jpg" alt="Union vs separate"><figcaption>Объединённый кроп проигрывает раздельным (даунскейл + смешение идентичности).</figcaption></figure>
+  <figure><img src="../08_tessera_and_sam3_refinement/examples/10_sam3_remove_bender_v1_vs_v2.jpg" alt="Remove Bender v1 vs v2"><figcaption>Удаление Бендера: v1 (отрицания → кепка) vs v2 (чисто позитивный промпт + σ=1.0).</figcaption></figure>
+</div>
+<div class="grid2">
+  <figure><img src="../08_tessera_and_sam3_refinement/examples/11_sam3_bender_flag.jpg" alt="Bender flag"><figcaption>Красно-золотой клетчатый флаг в левой руке Бендера (v1: f18..f85, без швов).</figcaption></figure>
+  <figure><img src="../08_tessera_and_sam3_refinement/examples/12_sam3_car_ferrari_v1_vs_v2.jpg" alt="Ferrari v1 vs v2"><figcaption>Ferrari 250 GT (ранние пробы): v1 (выцветание от diff_diffusion) vs v2 (алый, но обрыв в прыжке).</figcaption></figure>
+</div>
+
+<h2 class="page-break">4. Апгрейд <code>SAM3 v3–v4</code>: ремонт масок, <code>MASK_CLIPPED_BY_BOX</code> и превью</h2>
+<div class="card">
+  <strong>Системные фиксы в <code>h3_sam3_crop_stitch.py</code> и Flow-паке <code>sam3_refine</code>:</strong>
+  <ul>
+    <li><strong><code>fill_segment_mask_gaps</code> + <code>MORPH_CLOSE</code> + EMA цвета:</strong> чинит провалы маски (<code>f59</code>, <code>f353</code>, <code>f316..f319</code>) без вспышек (<code>skipped_empty_in_seg: []</code>).</li>
+    <li><strong>Масштаб 1:1 и раздельные радиусы:</strong> <code>--stitch-grow-px</code> / <code>--stitch-feather-px</code> (жёсткая маска <code>feather=0, dd=off</code> внутри <code>tela.exe</code> + мягкая вклейка снаружи).</li>
+    <li><strong>Защита <code>MASK_CLIPPED_BY_BOX</code> и <code>AR 21:9</code>:</strong> стоп до GPU при выходе маски за <code>src_box</code> (поймала обрезку <code>1886 px</code> на <code>2688×1152</code> при узком <code>1152×704</code>).</li>
+    <li><strong>Превью рабочей маски (CLI <code>--preview-only</code> &amp; Flow <code>👁 Превью маски</code>):</strong> сохраняет <code>*_mask_preview.mp4/.jpg</code> (<code>~45 с</code> на <code>360f</code>) с рамкой кропа и красной подсветкой обрезки; выбор <code>--lora-preset</code> (<code>taomate_lms</code>, <code>ref2v_turbo8</code>, <code>ref2v_pdd8</code>, <code>base</code>).</li>
+  </ul>
+</div>
+
+<table>
+  <thead><tr><th style="width:22%;white-space:nowrap;">Итоговый прогон</th><th style="width:41%;">Стек и ключевые настройки</th><th style="width:9%;">Сшито</th><th>Итог (проверено покадрово)</th></tr></thead>
+  <tbody>
+    <tr><td style="white-space:nowrap;"><strong><code>remove_bender_v3</code></strong></td><td><code>bender_masks_wide.npz</code> + авторемонт (17 к.), <code>768×768, pad=2.0, σ=1.0, dd=auto</code></td><td><strong>267/267</strong></td><td><strong>10/10:</strong> вспышки <code>f59</code> и <code>f353</code> исчезли полностью</td></tr>
+    <tr><td style="white-space:nowrap;"><strong><code>bender_flag_v4</code></strong></td><td><code>bender_flag_masks_v3.npz</code> (рука <code>f88–92</code> + обе руки на руле), <code>ref2v_turbo8</code>, <code>dd=off</code></td><td><strong>193/193</strong></td><td><strong>9.5/10:</strong> флаг до <code>f98–f100</code> и ровно <strong>2 руки</strong> на <code>f124–f205</code></td></tr>
+    <tr><td style="white-space:nowrap;"><strong><code>car_ferrari_v4</code></strong></td><td>Новый <strong><code>s0 21:9 1344×576</code></strong> (<code>0/116</code> clip, <code>ref2v_turbo8</code>) + чистые <code>s1</code> и задний <code>s2</code></td><td><strong>302/302</strong></td><td><strong>9.5/10:</strong> ноль кусков Cadillac на <code>f75–f90</code>, полёт и задний вид</td></tr>
+  </tbody>
+</table>
+
+<figure><img src="../08_tessera_and_sam3_refinement/examples/13_sam3_v3_remove_bender_fixed.jpg" alt="remove_bender v2 vs v3"><figcaption><strong>remove_bender v2 → v3:</strong> обе вспышки Бендера (f59 и f353) полностью устранены авторемонтом маски.</figcaption></figure>
+<div class="grid2 page-break" style="margin-top:0;">
+  <figure><img src="../08_tessera_and_sam3_refinement/examples/16_sam3_v4_ferrari_21_9_noguillotine.jpg" alt="Ferrari v3 vs v4"><figcaption><strong>Ferrari v3 (1886 px) → v4 (21:9 2688 px):</strong> полностью устранена гильотинная обрезка носа и плавников Cadillac (f75–f90).</figcaption></figure>
+  <figure><img src="../08_tessera_and_sam3_refinement/examples/17_sam3_v4_flag_2arm_neverdrop.jpg" alt="Flag v3 vs v4"><figcaption><strong>Флаг v3 → v4:</strong> флаг больше не бросается на f88–f96, на въезде и прыжке f128–f160 ровно 2 руки вместо 3.</figcaption></figure>
+</div>
+<figure><img src="../08_tessera_and_sam3_refinement/examples/14_sam3_v3_flag_ref2v_turbo8.jpg" alt="bender_flag v2 vs v3"><figcaption><strong>Исторический шаг v2 (TaoMate-H3 → голая палка с f35) → v3 (ref2v_turbo8 + проверенный реф).</strong></figcaption></figure>
+<figure><img src="../08_tessera_and_sam3_refinement/examples/15_sam3_v3_ferrari_jump_and_rear.jpg" alt="Ferrari v3 jump and rear"><figcaption><strong>Исторический шаг Ferrari v3 + задний вид seg 2 (ref2v_turbo8):</strong> прыжок f145..f195 и вид сзади f295..f359.</figcaption></figure>
+
+<h2 class="page-break">5. <code>SAM3 v5</code>: 5-LoRA бенчмарк Ferrari и сквозной трекинг <code>bender_flag_v5</code></h2>
+<div class="card">
+  <strong>Обязательное правило сквозного трекинга:</strong> никогда не обрезайте маску на первом выходе объекта из кадра. Объект ведётся по всей длине видео (<code>0..N-1</code>), при возврате сохраняется тот же вид и пропорции маски; при перекрытии объектом переднего плана вычитается маска перекрытия <em>без</em> <code>fill_segment_mask_gaps</code> поверх неё (<code>bender_flag_v5</code>: <code>f0..f102</code>, <code>f116..f219</code>, <code>f298..f359</code> минус мех).
+</div>
+
+<table>
+  <thead><tr><th>Пресет (<code>car_ferrari_v5</code>, без видео-рефа)</th><th style="white-space:nowrap;">Шаги / <code>shift</code></th><th style="white-space:nowrap;">Время</th><th style="white-space:nowrap;"><code>lap_avg</code></th><th><code>f206–f219</code> / <code>f304</code></th><th>Вердикт</th></tr></thead>
+  <tbody>
+    <tr><td style="white-space:nowrap;"><code>taomate_lms</code></td><td style="white-space:nowrap;">5 / <code>6/6</code></td><td style="white-space:nowrap;">589.6 s</td><td style="white-space:nowrap;">678.5*</td><td><strong>Стирает в пыли и <code>f304</code></strong></td><td>Не использовать для <code>replace</code></td></tr>
+    <tr><td style="white-space:nowrap;"><strong><code>ref2v_turbo_v4</code></strong></td><td style="white-space:nowrap;"><strong>6+1 / <code>12/3</code></strong></td><td style="white-space:nowrap;"><strong>779.7 s</strong></td><td style="white-space:nowrap;"><strong>408.5</strong></td><td><strong>Цельный, 0 ореолов</strong></td><td><strong>#1 Лучший (скорость + резкость + чистота)</strong></td></tr>
+    <tr><td style="white-space:nowrap;"><code>ref2v_turbo8</code></td><td style="white-space:nowrap;">8 / <code>6/6</code></td><td style="white-space:nowrap;">866.6 s</td><td style="white-space:nowrap;">251.8</td><td>Цельный, мягче <code>f24</code></td><td>#3 Рабочий вариант (размытие крыла)</td></tr>
+    <tr><td style="white-space:nowrap;"><code>ref2v_pdd8</code></td><td style="white-space:nowrap;">8 / <code>6/6</code></td><td style="white-space:nowrap;">1790.0 s</td><td style="white-space:nowrap;">338.3</td><td>Жёлтый блик <code>f137</code> / <code>f210</code></td><td>#4 Артефакты и 2.3× медленнее</td></tr>
+    <tr><td style="white-space:nowrap;"><code>base_25</code> (без LoRA)</td><td style="white-space:nowrap;">25 / <code>6/6</code></td><td style="white-space:nowrap;">1874.8 s</td><td style="white-space:nowrap;">376.6</td><td>Цельный (лёгкий ореол <code>f210</code>)</td><td>#2 Эталон киношности (2.4× медленнее)</td></tr>
+  </tbody>
+</table>
+<p style="font-size:7.3pt;color:#475569;margin:1px 0 4px 0;">*<code>lap_avg=678.5</code> у <code>taomate_lms</code> завышен зерном/пылью на стёртой машине. Маска <code>car_masks_v2.npz</code> включает эллипс тени под колёсами и запас слева + суженную вклейку (<code>st_g=12, st_f=14</code>); видео-референс не понадобился после ухода с <code>taomate_lms</code>.</p>
+
+<figure><img src="../08_tessera_and_sam3_refinement/examples/18_sam3_v5_5lora_ferrari_matrix.jpg" alt="5-LoRA Ferrari v5 matrix"><figcaption><strong>Матрица 5 LoRA (Ferrari v5, seed=202650, единые кропы):</strong> слева направо — taomate_lms (стирает f210!), turbo_v4 (лидер), turbo8, pdd8 (блик f137), base_25.</figcaption></figure>
+<figure><img src="../08_tessera_and_sam3_refinement/examples/19_sam3_v5_flag_full_length_occ.jpg" alt="bender_flag_v5 full length"><figcaption><strong>bender_flag_v5 (f0..f359):</strong> флаг не пропадает на посадке (f205–f210), проходит позади меха (f318) и возвращается на f303 и f340–f355.</figcaption></figure>
+
+<h2 class="page-break">6. Политика LoRA (дефолт + эскалация) и причина тёплого ореола</h2>
+<div class="grid2" style="margin-top:0;">
+  <div class="card">
+    <strong>Выбор LoRA и веса (CLI &amp; Tela Flow <code>h3.sam3_refine</code>):</strong>
+    <ul>
+      <li><strong>По умолчанию: <code>taomate_lms</code></strong> (быстрый старт).</li>
+      <li><strong>Эскалация при проблемах:</strong> <code>base_25</code> или <code>ref2v_turbo_v4</code> → <code>ref2v_turbo8</code> + проверка маски (<code>👁 Превью маски</code>).</li>
+      <li>Добавлен выбор произвольного файла <code>lora_file</code> (<code>--lora-file</code> / <code>--lora-mode</code>) и веса <code>lora_strength</code> (<code>-1</code> = авто, <code>0</code> = выкл., <code>&gt;0</code> = вес или множитель для <code>taomate_lms</code>).</li>
+    </ul>
+  </div>
+  <div class="card">
+    <strong>Почему появлялся тёплый ореол (<code>base_25 f210/f214</code>, <code>pdd8 f109</code>):</strong>
+    <ul>
+      <li>Дело <strong>не в LoRA</strong> — ореол уже в сыром <code>seg_01_refined.mp4</code> до вклейки!</li>
+      <li>3-этапное раздувание маски: <code>grow=24</code> (квадрат 49×49) → <code>max 16×16×4</code> латента → <code>max 2×2</code> патча DiT (≈ <strong>45–65 px</strong> исходника) при жёстком <code>feather=0, dd=off</code>.</li>
+      <li>Фикс: <code>grow_px=6..8</code> + <code>stitch_grow=0..2, stitch_feather=5..6</code> (на <code>f109</code> 94.6% в <code>grow=24</code>, на <code>f210</code> 99.0% в <code>stitch_alpha &gt; 0.5</code>).</li>
+    </ul>
+  </div>
+</div>
+<figure><img src="../08_tessera_and_sam3_refinement/examples/20_sam3_v5_halo_root_cause.jpg" alt="Halo exact bounds"><figcaption><strong>Диагностика границ ореола (f210):</strong> зелёный — <code>car_masks_v2</code>, жёлтый — <code>grow=24</code>, голубой — <code>16×16×4</code> латентный max-pool; свечение совпадает с раздутой каймой.</figcaption></figure>
+<figure><img src="../08_tessera_and_sam3_refinement/examples/21_sam3_v5_halo_tight_stitch_fix.jpg" alt="Tight stitch fix"><figcaption><strong>CPU-проверка на тех же сырых кропах:</strong> переход с <code>12/14/5</code> на <code>tight(2/6/2)</code> / <code>ultra(0/5/0)</code> снимает ~95% ореола на <code>base_25 f210/f214</code> и 100% на <code>pdd8 f109</code>.</figcaption></figure>
+
+</body>
+</html>

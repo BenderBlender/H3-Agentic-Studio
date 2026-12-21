@@ -78,6 +78,9 @@ def _compile_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str
     raw_strength = params.get("lora_strength")
     is_auto_strength = raw_strength is None or raw_strength == "" or float(raw_strength) < 0
     strength = wf.STUDIO_DRAFT_STRENGTH.get(profile, 1.0) if is_auto_strength else float(raw_strength)
+    raw_mr = params.get("motion_repair")
+    is_auto_mr = raw_mr is None or raw_mr == "" or float(raw_mr) < 0
+    mr_strength = wf.resolve_motion_repair_strength(profile, None if is_auto_mr else float(raw_mr))
 
     raw_steps = params.get("steps")
     steps_override = 0 if (raw_steps is None or raw_steps == "") else int(raw_steps)
@@ -174,8 +177,21 @@ def _compile_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str
         if is_auto_strength
         else ("LoRA: 0.0 (выкл.)" if strength == 0.0 else f"LoRA: {strength:g}")
     )
+    warns: list[str] = []
+    if mr_strength > 0.0:
+        warns.append(
+            f"Motion_Repair={mr_strength:g}:branch — повышает резкость (+47% lap_var), "
+            "но слегка меняет траекторию камеры относительно загруженного видео-референса. "
+            "Убедитесь, что пользователь согласен с этим компромиссом."
+        )
     features = [
         make_feature("profile", profile_label, "on"),
+        make_feature(
+            "motion_repair",
+            f"Motion_Repair: {mr_strength:g} (⚠ траектория)" if mr_strength > 0.0 else "Motion_Repair: OFF",
+            "on" if mr_strength > 0.0 else "off",
+            reason=wf.MOTION_REPAIR_WARNING if mr_strength > 0.0 else "Опциональная LoRA ремонта движения (0.5 по умолч. для turbo_v4_mr05)",
+        ),
         make_feature("steps", steps_label, "on" if steps_override > 0 else "auto"),
         make_feature(
             "spark",
@@ -234,6 +250,7 @@ def _compile_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str
         "seed": seed_str,
         "steps": steps_override,
         "lora_strength": strength,
+        "motion_repair": mr_strength,
         "sigma_refiner": sigma_refiner,
         "distance_attention": distance_attn,
         "prompt_by_window": prompt_by_window,
@@ -266,8 +283,10 @@ def _compile_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str
                 base_models,
                 v_models / "loras",
                 total_steps=steps_override or None,
+                motion_repair=mr_strength,
             )
             models.extend(str(p) for p, _ in ds.loras)
+            models.extend(str(p) for p, _, _ in ds.extra_loras)
         except ValueError:
             pass
     wf_script = ROOT / "tools" / "h3_regenerate_workflow.py"
@@ -293,6 +312,7 @@ def _compile_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str
             "video": {"pending": True, "size": draft_size},
         },
         "features": features,
+        "warnings": warns,
         "errors": errs,
     }
 
@@ -346,6 +366,7 @@ def _execute_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -> 
         eff["profile"],
         "--draft-lora-strength",
         f"{eff['lora_strength']:g}",
+        *(["--draft-motion-repair", f"{float(eff.get('motion_repair') or 0.0):g}"] if float(eff.get("motion_repair") or 0.0) > 0.0 else []),
         "--prompt-file",
         str(prompt_path),
         "--aspect",
@@ -451,6 +472,7 @@ PACK = PackManifest(
                         {"value": "turbo_8step_dynamic_cfg", "label": "#10 Turbo 8step Dynamic CFG (по умолч.)"},
                         {"value": "turbo_8step", "label": "#09 Turbo 8step (CFG 1)"},
                         {"value": "turbo_v4", "label": "Turbo v4"},
+                        {"value": "turbo_v4_mr05", "label": "Turbo v4 + Motion_Repair 0.5 (⚠ траектория камеры)"},
                         {"value": "pdd_8step", "label": "PDD-Acc 8step"},
                         {"value": "base_25", "label": "Base 25 step"},
                     ),
@@ -499,6 +521,17 @@ PACK = PackManifest(
                     step=0.05,
                     section="advanced",
                     help="-1 берёт силу из профиля (0.8 для #09/#10, 1.0 для Turbo v4), 0 выключает LoRA.",
+                ),
+                WidgetSpec(
+                    "motion_repair",
+                    "slider",
+                    "Motion_Repair LoRA (-1 = авто)",
+                    default=-1.0,
+                    min=-1.0,
+                    max=1.5,
+                    step=0.05,
+                    section="advanced",
+                    help="-1: авто (0.5 для turbo_v4_mr05, 0.0 для остальных). ⚠ ВНИМАНИЕ: Motion_Repair повышает резкость (+47% lap_var), но слегка меняет траекторию камеры относительно загруженного видео-референса — всегда уточняйте у пользователя!",
                 ),
                 WidgetSpec(
                     "ref_image_size",

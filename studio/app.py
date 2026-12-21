@@ -5001,6 +5001,7 @@ def _compile_regenerate_plan(
     roots = [Path(value) for key in ("extra_models_dir", "models_dir") if (value := str(cfg.get(key) or "").strip())]
     turbo8 = req.draft_profile in regenerate.TURBO_8_PROFILES
     profile = req.draft_profile
+    mr_strength = regenerate.resolve_motion_repair_strength(profile)
     if relay and profile == regenerate.DYNAMIC_PROFILE:
         require(False, "draft_dynamic_cfg", "Prompt Relay requires a fixed CFG. Select draft #09.")
         profile = "turbo_8step"
@@ -5008,11 +5009,21 @@ def _compile_regenerate_plan(
     strength = regenerate.STUDIO_DRAFT_STRENGTH[req.draft_profile]
     models = next((root for root in roots if all(path.is_file() for path in
                   regenerate.recipe_paths(root, ic).values())
-                  and (not turbo8 or (root / regenerate.TURBO_8STEP_LORA).is_file())), None)
+                  and (not turbo8 or (root / regenerate.TURBO_8STEP_LORA).is_file())
+                  and (mr_strength <= 0.0 or (root / regenerate.MOTION_REPAIR_LORA).is_file())), None)
     loras = next((root / "loras" for root in roots if all((root / "loras" / file).is_file()
                   for file, _ in regenerate.DRAFT_LORAS)), None)
     require(models is not None, "regenerate_models", "The configured model folders are missing Open H3 Regenerate weights.")
     require(turbo8 or loras is not None, "regenerate_turbo", "The configured model folders are missing the Turbo v4 FL2VA EMA adapter or overlay.")
+    if mr_strength > 0.0:
+        _add_conflict(
+            conflicts,
+            cid="motion_repair_trajectory",
+            layer="Open H3 Regenerate",
+            severity="warn",
+            hard=False,
+            message=regenerate.MOTION_REPAIR_WARNING,
+        )
     runtime = regenerate.workflow_python()
     require(runtime.is_file(), "regenerate_python", "Set TELA_REGENERATE_PYTHON to the CUDA PyTorch runtime.")
     require(all((BIN_DIR / name).is_file() for name in ("tela.exe", "h3.dll", "ffmpeg.exe", "ffprobe.exe")),
@@ -5037,6 +5048,7 @@ def _compile_regenerate_plan(
     cmd = [str(runtime), "-B", "-u", str(ROOT_DIR / "tools" / "h3_regenerate_workflow.py"),
            "--models", str(models or "<models>"),
            "--draft-profile", req.draft_profile, "--draft-lora-strength", str(strength),
+           *(["--draft-motion-repair", f"{mr_strength:g}"] if mr_strength > 0.0 else []),
            *([] if turbo8 else ["--draft-lora-dir", str(loras or "<draft_loras>")]),
            "--bin", str(BIN_DIR), "--prompt-file", prompt_path.removeprefix("@"), "--output", out_path,
            "--aspect", aspect, "--frames", str(frames), "--seed", str(seed), "--device", str(device),
@@ -5054,8 +5066,10 @@ def _compile_regenerate_plan(
         cmd.append("--spatial-tiles")
     for end, value in tail:
         cmd.extend((f"--tail-{end}", value))
+    has_warn = any(c.get("severity") == "warn" for c in conflicts)
+    has_err = any(c.get("hard") or c.get("severity") == "error" for c in conflicts)
     return {
-        "ok": not conflicts, "has_errors": bool(conflicts), "has_hard_errors": bool(conflicts), "has_warnings": False,
+        "ok": not has_err, "has_errors": has_err, "has_hard_errors": has_err, "has_warnings": has_warn,
         "conflicts": conflicts, "cmd": cmd, "cmd_display": _format_cmd_display(cmd), "vram_plan": {},
         "effective": {
             "video_pipeline": req.video_pipeline, "workflow_version": regenerate.WORKFLOW_VERSION,
@@ -5065,6 +5079,7 @@ def _compile_regenerate_plan(
             "start_sigma": regenerate.IC_GRID[-refine_steps-1] if ic else req.regenerate_start_sigma,
             "refine_checkpoint": Path(regenerate.MODEL_FILES["curve_base" if ic else "checkpoint"]).name,
             "draft_profile": req.draft_profile, "draft_lora_strength": strength,
+            "draft_motion_repair": mr_strength,
             "draft_library": library, **regenerate.draft_cfg(req.draft_profile),
             "draft_vae_encode": regenerate.DRAFT_VAE_ENCODE if refs else None,
             "refine_vae_encode": regenerate.REFINE_VAE_ENCODE if (refs or tail) else None,

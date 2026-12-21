@@ -46,6 +46,7 @@ from h3_regenerate_workflow import (  # noqa: E402
     TURBO_8STEP_LORA,
     WINDOW_FRAMES,
     add_ref_size_options,
+    format_preflight_summary,
     ic_prompt,
     normalize_ref_size,
     publish_video,
@@ -81,9 +82,20 @@ RECIPES: dict[str, dict[str, Any]] = {
     "tessera_lms": {
         "model": "ref2va",
         "sampler": "euler",
-        "knots": (0.55, 0.35, 0.16, 0.0),
+        "knots": (0.90, 0.65, 0.35, 0.0),
         "shift": "6/6",
         "default_video_ref_crop": "per_tile",
+        "default_spark": False,
+        "loras": ((TAOMATE_LORA, 1.0, "branch"), (LMS_LORA, 0.85, "branch")),
+        "fine_below_sigma": 0.0,
+    },
+    "tessera_lms_hq5": {
+        "model": "ref2va",
+        "sampler": "euler",
+        "knots": (0.75, 0.55, 0.35, 0.18, 0.06, 0.0),
+        "shift": "6/6",
+        "default_video_ref_crop": "per_tile",
+        "default_spark": False,
         "loras": ((TAOMATE_LORA, 1.0, "branch"), (LMS_LORA, 0.85, "branch")),
         "fine_below_sigma": 0.0,
     },
@@ -266,6 +278,45 @@ def save_latent_video(path: Path, array: np.ndarray) -> None:
     if not np.isfinite(arr).all():
         raise ValueError(f"Refusing to write non-finite latent to {path}")
     save_np_safetensors({"video": np.ascontiguousarray(arr, dtype=np.float32)}, str(path))
+
+
+def save_guide_latent(path: Path, array: np.ndarray) -> None:
+    """Validate [24, T, H, W] float32 latent and write 5D `'guide'` for `tela_tessera.exe`."""
+    arr = np.asarray(array, dtype=np.float32)
+    if arr.ndim != 4 or arr.shape[0] != 24:
+        raise ValueError(f"Cannot save guide latent with shape {tuple(arr.shape)}; expected [24, T, H, W]")
+    if not np.isfinite(arr).all():
+        raise ValueError(f"Refusing to write non-finite guide latent to {path}")
+    save_np_safetensors({"guide": np.ascontiguousarray(arr[None], dtype=np.float32)}, str(path))
+
+
+def noise_guide_latent(guide: np.ndarray, amount: float, seed: int) -> np.ndarray:
+    """Full-band per-frame conditioning noise matching ComfyUI-Tessera `guide_release`."""
+    arr = np.ascontiguousarray(guide, dtype=np.float32)
+    if amount <= 0.0:
+        return arr
+    a = float(min(1.0, max(0.0, amount)))
+    rng = np.random.default_rng(int(seed) ^ 0x6B1D)
+    z_std = float(arr.std())
+    noise = rng.standard_normal(arr.shape, dtype=np.float32) * np.float32(z_std)
+    return np.ascontiguousarray(arr * np.float32(1.0 - a) + noise * np.float32(a), dtype=np.float32)
+
+
+def compute_motion_adapt_release(
+    guide_release: float, motions: list[float], s_l: int, e_l: int, floor: float = 0.0,
+) -> float:
+    """Scale `guide_release` down linearly across motion displacement [0.2, 1.2] cells/lat."""
+    g_lo, g_hi = 0.2, 1.2
+    seg = motions[max(0, s_l - 1):max(0, e_l - 1)]
+    m = (sum(seg) / len(seg)) if seg else 0.0
+    eff_floor = min(max(0.0, float(floor)), float(guide_release))
+    sc = min(1.0, max(0.0, (g_hi - m) / (g_hi - g_lo)))
+    return float(eff_floor + (guide_release - eff_floor) * sc)
+
+
+def is_tessera_binary(tla: Path) -> bool:
+    """Return True when targeting standalone `tela_tessera.exe` (0.5.18 env-gated hooks)."""
+    return tla.name.lower().startswith("tela_tessera")
 
 
 # ---------------------------------------------------------------------------
@@ -1386,15 +1437,39 @@ def plan_temporal_chunks(
 # Engine Resolution, Command Building & Execution
 # ---------------------------------------------------------------------------
 
-def resolve_tela_binary(bin_dir: Path, use_thermal: bool | None = None) -> Path:
-    """Resolve `bin/tela_thermal.exe` (when Studio duty file active) or `bin/tela.exe`."""
+def resolve_tela_binary(bin_dir: Path, use_thermal: bool | None = None, *, inband_guide: bool = False) -> Path:
+    """Resolve `tela_tessera.exe`, `bin/tela_thermal.exe`, or `bin/tela.exe`."""
+    if inband_guide:
+        cand = bin_dir / "tela_tessera.exe"
+        if cand.is_file():
+            return cand
+        fallback = ROOT / "work" / "regenerate" / "tessera" / "bin" / "tela_tessera.exe"
+        if fallback.is_file():
+            return fallback
+        return cand
     if use_thermal is None:
         use_thermal = bool((os.getenv("TELA_STUDIO_DUTY_FILE") or "").strip())
     if use_thermal:
         therm = bin_dir / "tela_thermal.exe"
         if therm.is_file():
             return therm
+    local_tess = bin_dir / "tela_tessera.exe"
+    if not (bin_dir / "tela.exe").is_file() and local_tess.is_file():
+        return local_tess
     return bin_dir / "tela.exe"
+
+
+def _resolve_ffmpeg_tools(bin_dir: Path) -> tuple[Path, Path]:
+    ffmpeg, ffprobe = bin_dir / "ffmpeg.exe", bin_dir / "ffprobe.exe"
+    if not ffmpeg.is_file():
+        alt = ROOT / "bin" / "ffmpeg.exe"
+        if alt.is_file():
+            ffmpeg = alt
+    if not ffprobe.is_file():
+        alt = ROOT / "bin" / "ffprobe.exe"
+        if alt.is_file():
+            ffprobe = alt
+    return ffmpeg, ffprobe
 
 
 def parse_lora_spec(raw: str) -> tuple[str, float, str]:
@@ -1446,7 +1521,8 @@ def resolve_recipe_config(args: argparse.Namespace) -> dict[str, Any]:
     fine_below = float(base.get("fine_below_sigma", 0.0))
 
     spark_choice = str(getattr(args, "spark", "auto") or "auto").strip().lower()
-    spark_on = REFINE_SPARK if spark_choice == "auto" else (spark_choice == "on")
+    default_spark = bool(base.get("default_spark", REFINE_SPARK))
+    spark_on = default_spark if spark_choice == "auto" else (spark_choice == "on")
 
     hero_knots = parse_knots_csv(args.hero_knots) if getattr(args, "hero_knots", "") else None
     raw_h_loras = list(getattr(args, "hero_lora", None) or [])
@@ -1599,6 +1675,7 @@ def build_tela_tile_cmd(
     prompt_file: Path,
     output_path: Path,
     decode_off: bool = True,
+    include_metadata: bool = True,
     extra_video_args: list[str] | None = None,
 ) -> list[str]:
     """Build a complete `tela.exe render` invocation for tile sampling or decode."""
@@ -1638,8 +1715,9 @@ def build_tela_tile_cmd(
         "--seed", str(seed),
         "--prompt", "@" + str(prompt_file),
         "--preview", "off",
-        "--metadata", "none",
     ])
+    if include_metadata:
+        cmd.extend(["--metadata", "none"])
     if decode_off:
         cmd.append("--decode=off")
     if extra_video_args:
@@ -1688,6 +1766,169 @@ def _upscale_latent(latent_4d: np.ndarray, target_w: int, target_h: int, upscale
     return np.ascontiguousarray(up, dtype=np.float32)
 
 
+def resolve_prompt_mode(raw_mode: str | None, recipe: str, *, no_enhance_prompt: bool = False) -> str:
+    """Resolve effective prompt mode (`tessera_minimal`, `scene`, or `tile_safe`)."""
+    if no_enhance_prompt:
+        return "scene"
+    mode = str(raw_mode or "auto").strip().lower()
+    if mode == "auto":
+        return "tessera_minimal" if recipe == "tessera_split" else "scene"
+    if mode not in ("tessera_minimal", "scene", "tile_safe"):
+        raise ValueError(f"Unsupported --prompt-mode: {raw_mode!r}")
+    return mode
+
+
+def build_tile_safe_prompt(scene_text: str, ref_count: int, *, use_video_guide: bool) -> str:
+    """Wrap a scene style/palette prompt so empty tiles do not clone subjects from full-frame <Picture N>."""
+    if use_video_guide:
+        pic_clause = (
+            "Use <Picture 1> solely as a palette, texture, lighting, and brushwork sample. "
+            if ref_count == 1
+            else (
+                f"Use <Picture 1> through <Picture {ref_count}> solely as palette, texture, lighting, and brushwork samples. "
+                if ref_count > 1
+                else ""
+            )
+        )
+        head = (
+            "Enhance <Video 1> into a high-quality version of the same moving partial view. "
+            "The sole source of shapes, positions, object count, and movement in every frame is the cropped footage <Video 1>. "
+            "Preserve every visible silhouette and every empty space exactly. "
+            "Keep the camera motion, proportions, timing, and framing unchanged throughout. "
+            "This view is only one small section of a larger frame. "
+            + pic_clause
+            + "Do not reproduce the full scene or insert any characters or objects into this crop that are absent from <Video 1>."
+        )
+    else:
+        head = (
+            "Enhance the input frames as a moving partial view of a larger scene. "
+            "Preserve every visible silhouette, object count, empty space, and framing exactly. "
+            "No added subjects, no duplicated objects, no new motion or text."
+        )
+    body = scene_text.strip()
+    if not body:
+        return head
+    return (
+        head
+        + "\n\nStyle/texture guidance: "
+        + body
+        + "\n\nPreserve only what already appears in this crop from first frame to last. "
+        "No added subjects, no duplicated objects, no new motion or text."
+    )
+
+
+def build_tessera_minimal_prompt(ref_count: int, *, use_video_guide: bool) -> str:
+    """Build neutral Tessera enhancement prompt matching `tessera_upscaler.json` (#8/#446)."""
+    if use_video_guide:
+        defs = [
+            "subject_definitions:",
+            "<Video 1>: the reference video. Its picture, motion, framing, timing and content are the target video's content.",
+        ]
+        if ref_count == 1:
+            defs.append(
+                "<Picture 1> is an optional identity and material reference; "
+                "use it only where that subject or environment already appears in <Video 1>."
+            )
+        elif ref_count > 1:
+            defs.append(
+                f"<Picture 1> through <Picture {ref_count}> are optional identity and material references; "
+                "use each only where that subject or environment already appears in <Video 1>."
+            )
+        extra = " Do not add objects or characters absent from <Video 1>." if ref_count > 0 else ""
+        return (
+            "\n".join(defs)
+            + "\n\nretention_analysis:\n"
+            + "<Video 1>: fully_preserved - <Video 1> is reproduced one to one as the target video. "
+            + "Every frame matches the source.\n\n"
+            + "Enhance this video with sharp, crisp details while preserving a natural photorealistic appearance."
+            + extra
+        )
+    if ref_count == 1:
+        prefix = (
+            "<Picture 1> is an optional identity and material reference; "
+            "use it only where that subject or environment already appears in the frames.\n\n"
+        )
+        extra = " Do not add objects or characters absent from the input frames."
+    elif ref_count > 1:
+        prefix = (
+            f"<Picture 1> through <Picture {ref_count}> are optional identity and material references; "
+            "use each only where that subject or environment already appears in the frames.\n\n"
+        )
+        extra = " Do not add objects or characters absent from the input frames."
+    else:
+        prefix = ""
+        extra = ""
+    return (
+        prefix
+        + "Enhance this video with sharp, crisp details while preserving a natural photorealistic appearance."
+        + extra
+    )
+
+
+def latent_hf_energy(arr: np.ndarray) -> float:
+    """Measure per-tile latent Laplacian HF energy matching ComfyUI-Tessera's `hf` probe."""
+    a = np.asarray(arr, dtype=np.float32)
+    if a.ndim != 4 or a.shape[-2] < 3 or a.shape[-1] < 3:
+        return 0.0
+    m = a.mean(axis=0)
+    lap = m[:, 1:-1, 1:-1] * 4.0 - m[:, :-2, 1:-1] - m[:, 2:, 1:-1] - m[:, 1:-1, :-2] - m[:, 1:-1, 2:]
+    return float(np.mean(lap * lap))
+
+
+def safe_corr(a: np.ndarray, b: np.ndarray, max_samples: int = 262_144) -> float:
+    """Compute bounded Pearson correlation on flattened arrays without GPU memory."""
+    af = np.asarray(a, dtype=np.float32).ravel()
+    bf = np.asarray(b, dtype=np.float32).ravel()
+    n = min(af.size, bf.size)
+    if n < 2:
+        return 0.0
+    if n > max_samples:
+        step = max(1, n // max_samples)
+        af = af[:n:step]
+        bf = bf[:n:step]
+    else:
+        af = af[:n]
+        bf = bf[:n]
+    ac = af - float(af.mean())
+    bc = bf - float(bf.mean())
+    denom = float(np.linalg.norm(ac) * np.linalg.norm(bc))
+    if denom < 1e-12:
+        return 0.0
+    return float(np.dot(ac, bc) / denom)
+
+
+def measure_overlap_diffs(entries: list[tuple[dict[str, Any], np.ndarray]]) -> list[dict[str, Any]]:
+    """Measure pre-blend L1 divergence across every overlapping pair of owned tile slices."""
+    results: list[dict[str, Any]] = []
+    rects: list[tuple[dict[str, Any], tuple[int, int, int, int], np.ndarray]] = []
+    for tile, owned in entries:
+        ax0 = int(tile["x"] + tile["mx0"])
+        ay0 = int(tile["y"] + tile["my0"])
+        ax1 = int(tile["x"] + tile["mx1"])
+        ay1 = int(tile["y"] + tile["my1"])
+        rects.append((tile, (ax0, ay0, ax1, ay1), np.asarray(owned, dtype=np.float32)))
+    for i in range(len(rects)):
+        ti, (ax0, ay0, ax1, ay1), ai = rects[i]
+        for j in range(i + 1, len(rects)):
+            tj, (bx0, by0, bx1, by1), bj = rects[j]
+            ox0, oy0 = max(ax0, bx0), max(ay0, by0)
+            ox1, oy1 = min(ax1, bx1), min(ay1, by1)
+            if ox0 >= ox1 or oy0 >= oy1:
+                continue
+            sa = ai[:, :, oy0 - ay0:oy1 - ay0, ox0 - ax0:ox1 - ax0]
+            sb = bj[:, :, oy0 - by0:oy1 - by0, ox0 - bx0:ox1 - bx0]
+            diff = np.abs(sa - sb)
+            results.append({
+                "tile_a": int(ti["index"]),
+                "tile_b": int(tj["index"]),
+                "rect_cells": [ox0, oy0, ox1, oy1],
+                "cells": int((ox1 - ox0) * (oy1 - oy0)),
+                "l1_mean": round(float(diff.mean()), 5),
+                "l1_max": round(float(diff.max()), 5),
+            })
+    return results
+
+
 def _decode_merged_latent(
     *,
     decode_mode: str,
@@ -1702,24 +1943,36 @@ def _decode_merged_latent(
     target_w: int,
     target_h: int,
     total_frames: int,
+    lossless_intermediate: bool,
     env: dict[str, str],
+    use_decode_only: bool = False,
 ) -> Path:
     """Decode assembled `[24, T, H, W]` latent using single pass or 2-strip cosine blend."""
     out_mp4 = work / "decoded.mp4"
     win_args = resolve_window_args(
         total_frames, args.window_frames, args.window_overlap, "average", "euler",
     )
+    dec_env = dict(env)
+    for k in ("TELA_SKIP_DECODE", "TELA_SAVE_LATENT", "TELA_TESSERA_GUIDE", "TELA_FULL_QWEN"):
+        dec_env.pop(k, None)
+    if use_decode_only:
+        dec_env["TELA_DECODE_ONLY"] = "1"
+    else:
+        dec_env.pop("TELA_DECODE_ONLY", None)
     if decode_mode == "single":
         merged_sf = work / "merged_decode.safetensors"
         save_latent_video(merged_sf, merged)
+        extra_args = ["--crf", "0", "--pix-fmt", "yuv444p"] if lossless_intermediate else None
         cmd = build_tela_tile_cmd(
             tla=tla, models=args.models, paths=paths, device=args.device,
             loras=(), canvas_path=merged_sf, width_px=target_w, height_px=target_h,
             frames=total_frames, window_args=win_args, sampler="euler", knots=DECODE_SIGMAS,
             shift="6/6", spark_on=False, audio_path=silence_wav, ref_args=[], seed=args.seed,
             prompt_file=prompt_file, output_path=out_mp4, decode_off=False,
+            include_metadata=not is_tessera_binary(tla),
+            extra_video_args=extra_args,
         )
-        command(*cmd, env=env)
+        command(*cmd, env=dec_env)
         return out_mp4
 
     horizontal = merged.shape[-1] >= merged.shape[-2]
@@ -1742,9 +1995,10 @@ def _decode_merged_latent(
             frames=total_frames, window_args=win_args, sampler="euler", knots=DECODE_SIGMAS,
             shift="6/6", spark_on=False, audio_path=silence_wav, ref_args=[], seed=args.seed,
             prompt_file=prompt_file, output_path=strip_mp4, decode_off=False,
+            include_metadata=not is_tessera_binary(tla),
             extra_video_args=["--crf", "0", "--pix-fmt", "yuv444p"],
         )
-        command(*cmd, env=env)
+        command(*cmd, env=dec_env)
         strip_mp4s.append(strip_mp4)
         strip_shapes.append((sh_px, sw_px, 3))
 
@@ -1821,6 +2075,28 @@ def _select_active_tiles(
     return active, skipped
 
 
+def _build_pass_env(
+    base_env: dict[str, str],
+    *,
+    skip_decode_env: bool,
+    save_latent: Path | None,
+    guide_path: Path | None,
+    full_qwen: bool,
+) -> dict[str, str]:
+    out = dict(base_env)
+    for k in ("TELA_SKIP_DECODE", "TELA_SAVE_LATENT", "TELA_TESSERA_GUIDE", "TELA_FULL_QWEN", "TELA_DECODE_ONLY"):
+        out.pop(k, None)
+    if skip_decode_env:
+        out["TELA_SKIP_DECODE"] = "1"
+    if save_latent is not None:
+        out["TELA_SAVE_LATENT"] = str(save_latent)
+    if guide_path is not None:
+        out["TELA_TESSERA_GUIDE"] = str(guide_path)
+    if full_qwen:
+        out["TELA_FULL_QWEN"] = "1"
+    return out
+
+
 def _run_tile_pass(
     *,
     tile: dict[str, Any],
@@ -1832,6 +2108,8 @@ def _run_tile_pass(
     cfg: dict[str, Any],
     device: int,
     plate_sub: np.ndarray,
+    guide_head_sub: np.ndarray | None,
+    guide_tail_sub: np.ndarray | None,
     global_noise_sub: np.ndarray | None,
     seed: int,
     frames: int,
@@ -1844,8 +2122,11 @@ def _run_tile_pass(
     work: Path,
     tag: str,
     env: dict[str, str],
+    skip_decode_env: bool,
+    full_qwen: bool,
     dry_run: bool,
     planned_cmds: list[list[str]],
+    planned_envs: list[dict[str, str]],
     warnings: list[str],
 ) -> np.ndarray | None:
     """Execute (or record for dry-run) head (+ optional tail) sampling on a single tile slice."""
@@ -1867,26 +2148,48 @@ def _run_tile_pass(
     canvas_in, _ = compute_tile_canvas(plate_sub, global_noise_sub, seed, head_knots[0], warnings=warnings)
     head_canvas = work / f"tile_{tag}_head_canvas.safetensors"
     head_out = work / f"tile_{tag}_head_out.safetensors"
+    head_cli_out = (work / f"tile_{tag}_head_skip.mp4") if skip_decode_env else head_out
+    head_guide = (work / f"tile_{tag}_head_guide.safetensors") if guide_head_sub is not None else None
     head_win = resolve_window_args(frames, window_frames, window_overlap, window_blend, head_sampler)
     head_cmd = build_tela_tile_cmd(
         tla=tla, models=models, paths=paths, device=device, loras=head_loras,
         canvas_path=head_canvas, width_px=tw_px, height_px=th_px, frames=frames,
         window_args=head_win, sampler=head_sampler, knots=head_knots, shift=cfg["shift"],
         spark_on=cfg["spark"], audio_path=audio_path, ref_args=ref_args, seed=seed,
-        prompt_file=prompt_file, output_path=head_out, decode_off=True,
+        prompt_file=prompt_file, output_path=head_cli_out, decode_off=not skip_decode_env,
+        include_metadata=not skip_decode_env,
     )
+    head_env = _build_pass_env(
+        env,
+        skip_decode_env=skip_decode_env,
+        save_latent=head_out if skip_decode_env else None,
+        guide_path=head_guide,
+        full_qwen=full_qwen,
+    )
+    head_env_meta = {k: head_env[k] for k in sorted(head_env) if k.startswith("TELA_") and k not in ("TELA_CACHE", "TELA_OVERWRITE")}
 
     msg = f"[tessera] tile {tile_pos}/{tile_total} idx={tile['index']} rect={int(tile['x']) * CELL},{int(tile['y']) * CELL},{tw_px}x{th_px}"
     if is_hero:
         msg += " [hero]"
     print(msg, flush=True)
     planned_cmds.append(head_cmd)
+    planned_envs.append(head_env_meta)
 
     x_head: np.ndarray | None = None
     if not dry_run:
         save_latent_video(head_canvas, canvas_in)
-        command(*head_cmd, env=env)
+        if guide_head_sub is not None and head_guide is not None:
+            save_guide_latent(head_guide, guide_head_sub)
+        command(*head_cmd, env=head_env)
         x_head = load_latent_video(head_out)
+        c_gn = safe_corr(x_head, global_noise_sub) if global_noise_sub is not None else float("nan")
+        print(
+            f"[tessera:probe] tile={tag} phase=head sigma={head_knots[0]:g}->{head_knots[-1]:g} "
+            f"mean={float(x_head.mean()):+.4f} std={float(x_head.std()):.4f} "
+            f"hf={latent_hf_energy(x_head):.4f} corr_plate={safe_corr(x_head, plate_sub):+.4f} "
+            f"corr_gnoise={c_gn:+.4f}",
+            flush=True,
+        )
 
     if tail_knots is None:
         return x_head
@@ -1894,30 +2197,74 @@ def _run_tile_pass(
     tail_seed = seed + 1 if seed >= 0 else seed
     tail_canvas = work / f"tile_{tag}_tail_canvas.safetensors"
     tail_out = work / f"tile_{tag}_tail_out.safetensors"
+    tail_cli_out = (work / f"tile_{tag}_tail_skip.mp4") if skip_decode_env else tail_out
+    if guide_tail_sub is not None:
+        tail_guide: Path | None = work / f"tile_{tag}_tail_guide.safetensors"
+    else:
+        tail_guide = head_guide
     tail_win = resolve_window_args(frames, window_frames, window_overlap, window_blend, sampler)
     tail_cmd = build_tela_tile_cmd(
         tla=tla, models=models, paths=paths, device=device, loras=loras,
         canvas_path=tail_canvas, width_px=tw_px, height_px=th_px, frames=frames,
         window_args=tail_win, sampler=sampler, knots=tail_knots, shift=cfg["shift"],
         spark_on=cfg["spark"], audio_path=audio_path, ref_args=ref_args, seed=tail_seed,
-        prompt_file=prompt_file, output_path=tail_out, decode_off=True,
+        prompt_file=prompt_file, output_path=tail_cli_out, decode_off=not skip_decode_env,
+        include_metadata=not skip_decode_env,
     )
+    tail_env = _build_pass_env(
+        env,
+        skip_decode_env=skip_decode_env,
+        save_latent=tail_out if skip_decode_env else None,
+        guide_path=tail_guide,
+        full_qwen=full_qwen,
+    )
+    tail_env_meta = {k: tail_env[k] for k in sorted(tail_env) if k.startswith("TELA_") and k not in ("TELA_CACHE", "TELA_OVERWRITE")}
     planned_cmds.append(tail_cmd)
+    planned_envs.append(tail_env_meta)
     if dry_run:
         return None
     assert x_head is not None
     handoff = tail_handoff_canvas(x_head, tail_seed, tail_knots[0])
+    print(
+        f"[tessera:probe] tile={tag} phase=handoff sigma_k={tail_knots[0]:g} "
+        f"mean={float(handoff.mean()):+.4f} std={float(handoff.std()):.4f} "
+        f"min={float(handoff.min()):+.3f} max={float(handoff.max()):+.3f}",
+        flush=True,
+    )
     save_latent_video(tail_canvas, handoff)
-    command(*tail_cmd, env=env)
-    return load_latent_video(tail_out)
+    if guide_tail_sub is not None and tail_guide is not None:
+        save_guide_latent(tail_guide, guide_tail_sub)
+    command(*tail_cmd, env=tail_env)
+    x_tail = load_latent_video(tail_out)
+    print(
+        f"[tessera:probe] tile={tag} phase=tail sigma={tail_knots[0]:g}->{tail_knots[-1]:g} "
+        f"mean={float(x_tail.mean()):+.4f} std={float(x_tail.std()):.4f} "
+        f"hf={latent_hf_energy(x_tail):.4f} corr_plate={safe_corr(x_tail, plate_sub):+.4f}",
+        flush=True,
+    )
+    return x_tail
 
 
 def refine(args: argparse.Namespace) -> dict[str, Any]:
     """Plan, dry-run, or execute Tessera 2D tiled latent refinement."""
     cfg = resolve_recipe_config(args)
     paths = resolve_recipe_paths(args.models, cfg)
-    tla = resolve_tela_binary(args.bin)
-    ffmpeg, ffprobe = args.bin / "ffmpeg.exe", args.bin / "ffprobe.exe"
+    inband_guide = bool(getattr(args, "inband_guide", False))
+    full_qwen = bool(getattr(args, "full_qwen", False))
+    guide_release = float(getattr(args, "guide_release", 0.8))
+    motion_adapt = bool(getattr(args, "motion_adapt", False))
+    motion_release_floor = float(getattr(args, "motion_release_floor", 0.0))
+    if not (0.0 <= guide_release <= 1.0):
+        raise ValueError(f"--guide-release must lie in [0, 1], got {guide_release}")
+    if not (0.0 <= motion_release_floor <= 1.0):
+        raise ValueError(f"--motion-release-floor must lie in [0, 1], got {motion_release_floor}")
+    tla = resolve_tela_binary(args.bin, inband_guide=inband_guide)
+    use_tess_env = is_tessera_binary(tla)
+    if inband_guide and not use_tess_env:
+        raise ValueError(f"--inband-guide requires tela_tessera.exe, resolved {tla}")
+    if full_qwen and not use_tess_env:
+        raise ValueError(f"--full-qwen requires tela_tessera.exe, resolved {tla}")
+    ffmpeg, ffprobe = _resolve_ffmpeg_tools(args.bin)
 
     if args.output.suffix.lower() != ".mp4" or args.output.exists():
         raise ValueError(f"Output must be a new .mp4 file: {args.output}")
@@ -2079,6 +2426,7 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     planned_cmds: list[list[str]] = []
+    planned_envs: list[dict[str, str]] = []
     started = time.perf_counter()
 
     with tempfile.TemporaryDirectory(prefix="tessera-h3-", dir=args.output.parent) as tmp_dir:
@@ -2095,11 +2443,58 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
             plan_summary["skipped_flat_tiles"] = skipped_flat
 
         use_video_guide = cfg["video_ref_crop"] != "off"
-        prompt_text = (
-            ic_prompt(prompt_raw)
-            if (use_video_guide and "<Video 1>" not in prompt_raw and not getattr(args, "no_enhance_prompt", False))
-            else prompt_raw
+        prompt_mode = resolve_prompt_mode(
+            getattr(args, "prompt_mode", "auto"),
+            cfg["recipe"],
+            no_enhance_prompt=bool(getattr(args, "no_enhance_prompt", False)),
         )
+        if prompt_mode == "tessera_minimal":
+            prompt_text = build_tessera_minimal_prompt(len(ref_meta), use_video_guide=use_video_guide)
+            if not use_video_guide:
+                warnings.append("prompt_mode=tessera_minimal with video_ref_crop=off omits <Video 1> tag")
+        elif prompt_mode == "tile_safe":
+            prompt_text = build_tile_safe_prompt(prompt_raw, len(ref_meta), use_video_guide=use_video_guide)
+        else:
+            prompt_text = (
+                ic_prompt(prompt_raw)
+                if (use_video_guide and "<Video 1>" not in prompt_raw and not getattr(args, "no_enhance_prompt", False))
+                else prompt_raw
+            )
+            if cfg["knots"][0] >= 0.85 and len(ref_meta) > 0 and len(active_tiles) > 1:
+                warnings.append(
+                    "HIGH DUPLICATION RISK (001_robbie_dream lesson): prompt_mode=scene with σ>=0.85 and full-frame "
+                    "<Picture N> across multiple tiles can clone subjects (e.g., extra cats/mini-characters) into empty sky/water tiles. "
+                    "Use --prompt-mode tile_safe (or a background-only prompt) for wide shots with empty tiles."
+                )
+        if not dry_run:
+            lora_desc = ", ".join(f"{p.name}:{s:g}:{m}" for p, s, m in paths["loras"]) or "none"
+            knot_desc = ",".join(f"{k:g}" for k in cfg["knots"])
+            ref_desc = f"count={len(ref_meta)}, default={getattr(args, 'ref_image_size', DEFAULT_REF_IMAGE_SIZE)}, video_ref_crop={cfg['video_ref_crop']}"
+            print(format_preflight_summary(
+                stage=f"Tessera {cfg['recipe']}",
+                size=f"{draft_w}x{draft_h} -> {target_w}x{target_h} ({plan['cols']}x{plan['rows']}={len(active_tiles)} tiles)",
+                frames=count,
+                seed=args.seed,
+                lora_summary=lora_desc,
+                motion_repair=0.0,
+                spark=spark_mode(cfg["spark"]),
+                ref_sizes=ref_desc,
+                stage2_summary=f"sampler={cfg['sampler']}, knots={knot_desc}, shift={cfg['shift']}, prompt_mode={prompt_mode}, dc_match={args.dc_match}, frame_match={args.frame_match}",
+                warnings=warnings,
+            ), flush=True)
+        plan_summary["prompt_mode"] = prompt_mode
+        plan_summary["prompt_text"] = prompt_text
+        plan_summary["dc_match"] = args.dc_match
+        plan_summary["frame_match"] = args.frame_match
+        plan_summary["seed_mode"] = args.seed_mode
+        plan_summary["inband_guide"] = inband_guide
+        plan_summary["guide_release"] = guide_release if inband_guide else 0.0
+        plan_summary["motion_adapt"] = motion_adapt if inband_guide else False
+        plan_summary["motion_release_floor"] = motion_release_floor if inband_guide else 0.0
+        plan_summary["full_qwen"] = full_qwen
+        plan_summary["skip_decode_env"] = use_tess_env
+        plan_summary["decode_only"] = use_tess_env
+        plan_summary["lossless_intermediate"] = bool(count != total_frames)
         prompt_file = work / "prompt.txt"
         prompt_file.write_bytes(prompt_text.encode("utf-8"))
         silence_wav = work / "silence.wav"
@@ -2128,6 +2523,7 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
 
         work_latent = None if (dry_run or plate is None) else plate.copy()
         crop_cache: dict[tuple[int, int, int, int, int], Path] = {}
+        chunk_grels: list[float] = []
 
         for ci, ch in enumerate(temporal_chunks):
             s_l, e_l = int(ch["start_lat"]), int(ch["end_lat"])
@@ -2137,6 +2533,20 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
                 ch_silence = work / f"silence_c{ci}.wav"
                 if not dry_run:
                     write_silence(ch_silence, ch_frames)
+
+            grel_eff = 0.0
+            if inband_guide:
+                grel_eff = (
+                    compute_motion_adapt_release(guide_release, motions, s_l, e_l, motion_release_floor)
+                    if motion_adapt else guide_release
+                )
+                chunk_grels.append(round(grel_eff, 4))
+                if grel_eff > 0.0:
+                    LOG.info("[tessera] chunk %d inband guide_release=%.4f (motion_adapt=%s)", ci, grel_eff, motion_adapt)
+            guide_tail_full = (
+                None if (dry_run or not inband_guide or grel_eff <= 0.0 or plate is None)
+                else noise_guide_latent(plate[:, s_l:e_l], grel_eff, args.seed + ci)
+            )
 
             chunk_entries: list[tuple[dict[str, Any], np.ndarray]] = []
             for t_idx, tile in enumerate(active_tiles, 1):
@@ -2169,10 +2579,17 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
 
                 if dry_run:
                     plate_sub = np.zeros((24, e_l - s_l, h_l, w_l), dtype=np.float32)
+                    guide_head_sub = plate_sub if inband_guide else None
+                    guide_tail_sub = plate_sub if (inband_guide and grel_eff > 0.0) else None
                     gnoise_sub = None
                 else:
-                    assert work_latent is not None
+                    assert work_latent is not None and plate is not None
                     plate_sub = work_latent[:, s_l:e_l, y0:y0 + h_l, x0:x0 + w_l]
+                    guide_head_sub = plate[:, s_l:e_l, y0:y0 + h_l, x0:x0 + w_l] if inband_guide else None
+                    guide_tail_sub = (
+                        None if guide_tail_full is None
+                        else guide_tail_full[:, :, y0:y0 + h_l, x0:x0 + w_l]
+                    )
                     gnoise_sub = (
                         None if global_noise is None
                         else global_noise[:, s_l:e_l, y0:y0 + h_l, x0:x0 + w_l]
@@ -2188,6 +2605,8 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
                     cfg=cfg,
                     device=args.device,
                     plate_sub=plate_sub,
+                    guide_head_sub=guide_head_sub,
+                    guide_tail_sub=guide_tail_sub,
                     global_noise_sub=gnoise_sub,
                     seed=tile_seed,
                     frames=ch_frames,
@@ -2200,8 +2619,11 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
                     work=work,
                     tag=f"c{ci}_i{t_idx}",
                     env=env,
+                    skip_decode_env=use_tess_env,
+                    full_qwen=full_qwen,
                     dry_run=dry_run,
                     planned_cmds=planned_cmds,
+                    planned_envs=planned_envs,
                     warnings=warnings,
                 )
                 if out_tile is not None:
@@ -2212,6 +2634,16 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
 
             if not dry_run and work_latent is not None and chunk_entries:
                 ch_plate = work_latent[:, s_l:e_l]
+                overlaps = measure_overlap_diffs(chunk_entries)
+                plan_summary.setdefault("tile_overlap_probes", []).extend(
+                    {"chunk": ci, **ov_rec} for ov_rec in overlaps
+                )
+                for ov_rec in overlaps:
+                    print(
+                        f"[tessera:seam] chunk={ci} tile_a={ov_rec['tile_a']} tile_b={ov_rec['tile_b']} "
+                        f"cells={ov_rec['cells']} l1_mean={ov_rec['l1_mean']:.5f} l1_max={ov_rec['l1_max']:.5f}",
+                        flush=True,
+                    )
                 ch_refined = accumulate_tiles(ch_plate, chunk_entries, int(plan["seam_e"]))
                 ov = int(ch["overlap_prev"])
                 if ov > 0 and ci > 0:
@@ -2219,7 +2651,9 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
                     ch_refined[:, :ov] = ch_plate[:, :ov] * (1.0 - alpha) + ch_refined[:, :ov] * alpha
                 work_latent[:, s_l:e_l] = ch_refined
 
+        plan_summary["effective_chunk_guide_release"] = chunk_grels
         plan_summary["planned_commands"] = [[str(x) for x in c] for c in planned_cmds]
+        plan_summary["planned_envs"] = planned_envs
         if dry_run:
             if getattr(args, "save_plan", None):
                 args.save_plan.parent.mkdir(parents=True, exist_ok=True)
@@ -2249,7 +2683,9 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
             target_w=target_w,
             target_h=target_h,
             total_frames=total_frames,
+            lossless_intermediate=(count != total_frames),
             env=env,
+            use_decode_only=use_tess_env,
         )
         ready = work / "ready.mp4"
         export_video(ffmpeg, ffprobe, decoded, args.input, ready, count, target_w, target_h)
@@ -2315,7 +2751,41 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--window-blend", default="auto")
     parser.add_argument("--decode-mode", choices=("single", "tiled"), default="single")
     parser.add_argument("--flat-skip", type=float, default=0.0)
+    parser.add_argument(
+        "--prompt-mode",
+        choices=("auto", "tessera_minimal", "scene", "tile_safe"),
+        default="auto",
+        help="auto uses neutral Tessera prompt for tessera_split and scene prompt for tessera_lms/FL2VA recipes. "
+             "tile_safe prevents full-frame <Picture N> subject cloning into empty tiles at high sigma.",
+    )
     parser.add_argument("--no-enhance-prompt", action="store_true")
+    parser.add_argument(
+        "--inband-guide",
+        action="store_true",
+        help="Inject upscaled plate latent as in-band Kind::cond AddGuide via tela_tessera.exe.",
+    )
+    parser.add_argument(
+        "--guide-release",
+        type=float,
+        default=0.8,
+        help="Per-frame full-band noise mixed into the in-band guide during the tail pass (0..1).",
+    )
+    parser.add_argument(
+        "--motion-adapt",
+        action="store_true",
+        help="Scale effective --guide-release down on fast-motion chunks (ComfyUI-Tessera oracle).",
+    )
+    parser.add_argument(
+        "--motion-release-floor",
+        type=float,
+        default=0.0,
+        help="Minimum --guide-release floor when --motion-adapt is active (0..1).",
+    )
+    parser.add_argument(
+        "--full-qwen",
+        action="store_true",
+        help="Set TELA_FULL_QWEN=1 on tela_tessera.exe so Qwen3-VL sees all frames.",
+    )
 
     parser.add_argument("--save-latent", type=Path, default=None)
     parser.add_argument("--save-plan", type=Path, default=None)
