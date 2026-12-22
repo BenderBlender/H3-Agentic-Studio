@@ -820,6 +820,70 @@ class Sam3CropStitchTests(unittest.TestCase):
             self.assertEqual(cmd_mt[cmd_mt.index("--video-vae-decode") + 1], str(mt))
             self.assertIn("vae-video-dec=fp16", cmd_mt)
 
+    def test_flat_grey_auto_reverse_small_segments_and_relay_4k1_pad(self):
+        from tools import relay_video as rv
+
+        self.assertEqual(rv.compute_relay_pad_count(360), 1)
+        self.assertEqual(rv.compute_relay_pad_count(361), 0)
+        self.assertEqual(rv.compute_relay_pad_count(357), 0)
+        self.assertEqual(rv.compute_relay_pad_count(362), 3)
+        self.assertEqual(rv.compute_relay_pad_count(1), 0)
+
+        self.assertEqual(scs.resolve_grey_params("grey_mannequin"), (0.45, 0.45, 7.5))
+        self.assertEqual(scs.resolve_grey_params("flat_grey"), (0.52, 0.12, 12.0))
+        self.assertEqual(scs.resolve_grey_params("flat_grey", base_gray=0.6), (0.6, 0.12, 12.0))
+
+        # Entry frame heavily occluded (10x10) vs exit frame unoccluded (80x80) -> auto reverse ON.
+        m = np.zeros((20, 200, 200), dtype=np.uint8)
+        m[0, 10:20, 10:20] = 255
+        for fi in range(1, 10):
+            m[fi, 40:120, 40:120] = 255
+        # Small segment 15..19 (30x30 px at 100x100 work res).
+        m[15:20, 60:90, 60:90] = 255
+        self.assertTrue(scs.should_auto_reverse_shot(m, 0, 9))
+        self.assertFalse(scs.should_auto_reverse_shot(m, 15, 19))
+        small = scs.detect_small_object_segments(m, 100, 100, min_px=25, max_gap=2)
+        self.assertEqual(len(small), 1)
+        self.assertEqual((small[0]["start_frame"], small[0]["end_frame"]), (15, 19))
+
+        # Verify dry-run CLI accepts all new OpenJutsu hybrid flags cleanly.
+        with _make_temp_dir() as tmp:
+            t = Path(tmp)
+            p_out = subprocess.check_output([
+                sys.executable, "-X", "utf8", str(ROOT / "tools" / "h3_sam3_crop_stitch.py"), "run",
+                "--input", str(t / "in.mp4"), "--prompt-file", str(t / "p.txt"), "--output", str(t / "out.mp4"),
+                "--replace-mode", "flat_grey", "--full-frame", "--work-size", "1344x576",
+                "--upscale-composite", "relayvsr_x2", "--reverse-shot-auto",
+                "--lora-preset", "base_25", "--dry-run",
+            ], text=True)
+            info = json.loads(p_out)
+            self.assertEqual(info["replace_mode"], "flat_grey")
+            self.assertEqual(info["grey_params"], [0.52, 0.12, 12.0])
+            self.assertEqual(info["work_size"], "1344x576")
+            self.assertEqual(info["upscale_composite"], "relayvsr_x2")
+            self.assertTrue(info["reverse_shot_auto"])
+            self.assertEqual(info["grow_px"], 10)
+            self.assertEqual(info["feather_px"], 10)
+
+        # Verify full-frame resize+pad helper and native composite keep empty frames bit-identical.
+        with _make_temp_dir() as tmp:
+            t = Path(tmp)
+            frames = np.full((10, 64, 128, 3), 50, dtype=np.uint8)
+            orig_mp4 = t / "orig.mp4"
+            _write_synthetic_video(orig_mp4, frames)
+            masks_nat = np.zeros((10, 64, 128), dtype=np.uint8)
+            masks_nat[:5, 16:48, 32:96] = 255
+            work_mp4 = t / "work.mp4"
+            wm, orig_f, pad_t = scs.prepare_full_frame_working_inputs(orig_mp4, masks_nat, 64, 32, work_mp4, bin_dir=BIN_DIR)
+            self.assertEqual((orig_f, pad_t, wm.shape), (10, 12, (22, 32, 64)))
+            self.assertEqual(scs.probe_video(work_mp4, BIN_DIR / "ffprobe.exe")["frames"], 22)
+            gen_mp4 = t / "gen.mp4"
+            _write_synthetic_video(gen_mp4, np.full((10, 32, 64, 3), [200, 20, 20], dtype=np.uint8))
+            comp_mp4 = t / "comp.mp4"
+            rep = scs.composite_upscaled_onto_native(orig_mp4, gen_mp4, masks_nat, comp_mp4, grow_px=2, feather_px=2, bin_dir=BIN_DIR)
+            self.assertEqual((rep["composited_frames"], rep["restored_orig_frames"]), (5, 5))
+            self.assertEqual(scs.probe_video(comp_mp4, BIN_DIR / "ffprobe.exe")["frames"], 10)
+
 
 if __name__ == "__main__":
     unittest.main()

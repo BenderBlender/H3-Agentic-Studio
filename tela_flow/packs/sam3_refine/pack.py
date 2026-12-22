@@ -209,10 +209,15 @@ def _compile_sam3(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str,
     lp_min_padding = max(0.0, min(1.0, float(params.get("lp_min_padding") if params.get("lp_min_padding") is not None else 0.7)))
     lp_end_tightening = max(0.0, min(1.0, float(params.get("lp_end_tightening") if params.get("lp_end_tightening") is not None else 0.0)))
     reverse_shot = bool(params.get("reverse_shot", False))
+    reverse_shot_auto = bool(params.get("reverse_shot_auto", False))
     replace_mode = str(params.get("replace_mode") or "standard").strip().lower()
-    if replace_mode not in ("standard", "grey_mannequin"):
+    if replace_mode not in scs.REPLACE_MODES:
         replace_mode = "standard"
     full_frame = bool(params.get("full_frame", False))
+    work_size = str(params.get("work_size") or "").strip().lower()
+    upscale_composite = str(params.get("upscale_composite") or "off").strip().lower()
+    if upscale_composite not in scs.UPSCALE_COMPOSITE_MODES:
+        upscale_composite = "off"
     detail_contrast = max(-0.8, min(0.8, float(params.get("detail_contrast") if params.get("detail_contrast") is not None else 0.0)))
     detail_contrast_sigma = max(0.5, min(24.0, float(params.get("detail_contrast_sigma") if params.get("detail_contrast_sigma") is not None else 6.0)))
     cfg_val = max(1.0, min(8.0, float(params.get("cfg") if params.get("cfg") is not None else 1.0)))
@@ -259,12 +264,16 @@ def _compile_sam3(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str,
         make_feature("min_seg", f"Мин. сегмент: {min_seg} к.", "on"),
         make_feature("refs", f"Рефов: {len(refs)} (:max)" if refs else "Без фото-рефов", "on" if refs else "off"),
     ]
-    if reverse_shot:
-        features.append(make_feature("reverse", "Reverse Shot", "on"))
+    if reverse_shot or reverse_shot_auto:
+        features.append(make_feature("reverse", "Reverse Shot" if reverse_shot else "Reverse Auto", "on"))
     if replace_mode == "grey_mannequin":
         features.append(make_feature("replace_mode", "OpenJutsu GreyM", "on"))
+    elif replace_mode == "flat_grey":
+        features.append(make_feature("replace_mode", "FlatGrey Silhouette", "on"))
     if full_frame:
-        features.append(make_feature("full_frame", "Full-Frame 1-Pass", "on"))
+        features.append(make_feature("full_frame", f"Full-Frame ({work_size})" if work_size else "Full-Frame 1-Pass", "on"))
+    if upscale_composite != "off":
+        features.append(make_feature("up_comp", f"UpComp: {upscale_composite}", "on"))
     if abs(detail_contrast) > 1e-4:
         features.append(make_feature("dc", f"DetailContrast: {detail_contrast:g}", "on"))
     effective = {
@@ -281,8 +290,11 @@ def _compile_sam3(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str,
         "lp_min_padding": lp_min_padding,
         "lp_end_tightening": lp_end_tightening,
         "reverse_shot": reverse_shot,
+        "reverse_shot_auto": reverse_shot_auto,
         "replace_mode": replace_mode,
         "full_frame": full_frame,
+        "work_size": work_size,
+        "upscale_composite": upscale_composite,
         "detail_contrast": detail_contrast,
         "detail_contrast_sigma": detail_contrast_sigma,
         "cfg": cfg_val,
@@ -402,10 +414,16 @@ def _execute_sam3(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -> d
     ]
     if eff.get("reverse_shot"):
         cmd.append("--reverse-shot")
+    if eff.get("reverse_shot_auto"):
+        cmd.append("--reverse-shot-auto")
     if str(eff.get("replace_mode") or "standard") != "standard":
         cmd.extend(["--replace-mode", str(eff["replace_mode"])])
     if eff.get("full_frame"):
         cmd.append("--full-frame")
+    if str(eff.get("work_size") or "").strip():
+        cmd.extend(["--work-size", str(eff["work_size"]).strip()])
+    if str(eff.get("upscale_composite") or "off") != "off":
+        cmd.extend(["--upscale-composite", str(eff["upscale_composite"])])
     if abs(float(eff.get("detail_contrast") or 0.0)) > 1e-4:
         cmd.extend(["--detail-contrast", f"{float(eff['detail_contrast']):g}", "--detail-contrast-sigma", f"{float(eff.get('detail_contrast_sigma') or 6.0):g}"])
     if float(eff.get("cfg") or 1.0) > 1.0:
@@ -744,6 +762,7 @@ PACK = PackManifest(
                 WidgetSpec("lp_min_padding", "slider", "LP мин. запас padding", default=0.7, min=0.0, max=1.0, step=0.05, section="advanced"),
                 WidgetSpec("lp_end_tightening", "slider", "LP сжатие на концах", default=0.0, min=0.0, max=1.0, step=0.05, section="advanced"),
                 WidgetSpec("reverse_shot", "bool", "Обратный ход (Reverse Shot)", default=False, section="advanced"),
+                WidgetSpec("reverse_shot_auto", "bool", "Авто-Reverse при перекрытии входа", default=False, section="advanced"),
                 WidgetSpec(
                     "replace_mode",
                     "select",
@@ -751,11 +770,27 @@ PACK = PackManifest(
                     default="standard",
                     options=(
                         {"value": "standard", "label": "Стандартный (без манекена)"},
-                        {"value": "grey_mannequin", "label": "OpenJutsu Grey Mannequin (серый силуэт)"},
+                        {"value": "grey_mannequin", "label": "OpenJutsu Grey Mannequin (персонажи)"},
+                        {"value": "flat_grey", "label": "Flat Grey Silhouette (авто/хром без засветки)"},
                     ),
                     section="advanced",
                 ),
                 WidgetSpec("full_frame", "bool", "Единый полнокадровый проход (15s без нарезки)", default=False, section="advanced"),
+                WidgetSpec("work_size", "text", "Рабочий размер Full-Frame (напр. 1344x576)", default="", section="advanced"),
+                WidgetSpec(
+                    "upscale_composite",
+                    "select",
+                    "Апскейл + композит на нативный фон",
+                    default="off",
+                    options=(
+                        {"value": "off", "label": "Выкл. (RAW выход)"},
+                        {"value": "lanczos", "label": "Lanczos ×2 + композит"},
+                        {"value": "relayvsr_x2", "label": "RelayVSR ×2 + композит (рекомендуем)"},
+                        {"value": "seedvr2_3b", "label": "SeedVR2 3B ×2 + композит"},
+                        {"value": "seedvr2_7b_sharp", "label": "SeedVR2 7B Sharp ×2 + композит"},
+                    ),
+                    section="advanced",
+                ),
                 WidgetSpec("detail_contrast", "slider", "ImageDetailContrast (-0.2 = VHS)", default=0.0, min=-0.5, max=0.5, step=0.05, section="advanced"),
                 WidgetSpec("detail_contrast_sigma", "slider", "Сигма DetailContrast", default=6.0, min=1.0, max=16.0, step=0.5, section="advanced"),
                 WidgetSpec("cfg", "slider", "CFG (1.0 = без негатива)", default=1.0, min=1.0, max=6.0, step=0.1, section="advanced"),

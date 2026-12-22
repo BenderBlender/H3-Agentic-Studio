@@ -204,5 +204,30 @@
 <figure><img src="../08_tessera_and_sam3_refinement/examples/26_sam3_v6_full_tv4_vs_base25.jpg" alt="Full v6 turbo_v4 vs base_25"><figcaption><strong>Итоговое сравнение <code>v5</code> vs <code>v6</code> (<code>ref2v_turbo_v4</code> и <code>base_25</code>, <code>2688×1152</code>):</strong> <code>yb&gt;25 = 0</code> на <code>f210/f214/f304/f359</code>, ноль ореолов и выбеливания, чёткий задний план.</figcaption></figure>
 <figure><img src="../08_tessera_and_sam3_refinement/examples/27_sam3_v6_seamfix_f115_116.jpg" alt="Causal continuation seamfix f115 to f116"><figcaption><strong>Фикс стыка <code>s0 → s1</code> (<code>f115→f116</code>, в плеере <code>16 fps</code>: <code>77→78</code>):</strong> 9-кадровое причинное продолжение (<code>mask=0</code>) снизило <code>car_mad</code> с <code>50.52 → 26.83</code> (<code>turbo_v4</code>) и <code>44.36 → 26.73</code> (<code>base_25</code>, vs <code>BASE=25.58</code>); ореол <code>f170</code> упал <code>527 → 2</code> и <code>80 → 15</code>. Встроено флагом <code>--causal-overlap-frames 9</code> вместе с <code>components</code>, <code>combined</code>, <code>crop_upscale_mp</code>, <code>resize_method</code> и CPU-нодами Flow <code>h3.frame_range_mask</code>, <code>h3.mask_token_preview</code>, <code>h3.subject_uncrop</code> (32 ноды).</figcaption></figure>
 
+<h2 class="page-break">5. Гибридный <code>OpenJutsu 15s + FlatGrey + RelayVSR ×2 / SeedVR2-7B-Sharp</code> (<code>2026-12-22</code>)</h2>
+<div class="card">
+  <strong>Прорыв для замены авто и сложных объектов (<code>bin/tela.exe v0.5.26</code>, ветка <code>exp/openjutsu-car-mask-15s</code>):</strong>
+  <ul>
+    <li><strong>Единый проход <code>1344×576×362f</code> (<code>base_25</code>, <code>10r+10o</code>, <code>dd_soft=0.55</code>, <code>detail_contrast=0</code>):</strong> <code>39.7 мин</code>, <code>vae=39.6s</code> (<code>H3-VAE-MT FP16</code>), <code>checkpoint_tail_bytes=0</code>, шов <code>f115→f116 car_mad = 22.96</code> (<code>1344</code>) / <code>24.40</code> (<code>2688</code>) — плавнее оригинала (<code>25.58</code>).</li>
+    <li><strong><code>flat_grey</code> (<code>0.52 / 0.12 / 12.0</code>) + зум-кроп + <code>--reverse-shot-auto</code> на мелких планах (<code>s2</code>, <code>&lt;160 px</code>):</strong> полностью убирает бело-голубую полосу хрома с багажника и призрак Cadillac на <code>f315</code>; <code>car_lap_s2: 535.7 → 1514.8 (×2.83)</code>.</li>
+    <li><strong>Авто-паддинг <code>4k+1</code> в <code>tools/relay_video.py</code>:</strong> чинит срез <code>360f → 357f</code> (подтверждено живым <code>360→361→360f</code> на <code>SeedVR2-7B-Sharp</code>). В Tela Flow добавлен шаблон <code>object_swap_openjutsu_hybrid_15s</code> (<code>13</code> паков / <code>34</code> ноды / <code>32</code> шаблона).</li>
+  </ul>
+</div>
+<table style="font-size:7.3pt;">
+  <thead><tr><th>Вариант на нативных <code>2688×1152</code></th><th>Время апск.</th><th><code>car_lap_s01</code></th><th><code>car_lap_s2</code></th><th><code>bg_lap_all</code></th><th><code>f115→116</code></th><th><code>mean_dyb</code></th></tr></thead>
+  <tbody>
+    <tr><td><code>Lanczos COMP + new_s2</code></td><td>CPU</td><td>73.0</td><td><strong>1514.8</strong></td><td>216.3</td><td><strong>22.80</strong></td><td>1.83–3.49</td></tr>
+    <tr><td><code>RelayVSR ×2 RAW</code></td><td><strong>103.9 s</strong></td><td>190.5</td><td>535.7</td><td>156.7</td><td>24.39</td><td>2.72–6.14</td></tr>
+    <tr><td><strong><code>FINAL_BEST</code> (<code>RelayVSR ×2 COMP + new_s2</code>)</strong></td><td><strong>103.9 s</strong></td><td><strong>190.5 (×2.61)</strong></td><td><strong>1514.8 (×2.83)</strong></td><td><strong>220.1 (98.3%)</strong></td><td><strong>24.40</strong></td><td><strong>1.30–3.14</strong></td></tr>
+    <tr><td><code>SeedVR2-7B-Sharp ×2 COMP + new_s2</code></td><td>657.0 s</td><td><strong>233.7 (+25%)</strong></td><td><strong>1514.8</strong></td><td><strong>210.9*</strong></td><td>26.93</td><td><strong>2.26*</strong></td></tr>
+  </tbody>
+</table>
+<p style="font-size:7pt;color:#475569;margin:1px 0 4px 0;">*Метрика <code>SeedVR2-7B-Sharp</code> измерена по <code>s0+s1</code> (<code>ORIG bg_lap_s01 = 212.7</code>, <code>RelayVSR COMP bg_lap_s01 = 206.1</code>, <code>mean_dyb = 2.59</code>). Все тесты сохраняют <code>empty_gap f232..f289 = 0.0000</code> и единый тон <code>Lab a = 153.2 / 149.5</code>.</p>
+<div class="grid2">
+  <figure><img src="../08_tessera_and_sam3_refinement/examples/28_openjutsu_car_s2_flatgrey_rev.jpg" alt="s2 flat_grey reverse comparison"><figcaption><strong><code>s2</code> 4-way сравнение:</strong> <code>NEW_s2_flatgrey_rev</code> убрал полосу на багажнике, призрак на <code>f315</code> и исправил затылок Бендера.</figcaption></figure>
+  <figure><img src="../08_tessera_and_sam3_refinement/examples/30_openjutsu_car_relay_vs_seedvr2_7b.jpg" alt="RelayVSR vs SeedVR2-7B-Sharp"><figcaption><strong><code>RelayVSR ×2</code> vs <code>unsharp(0.35)</code> vs <code>SeedVR2-7B-Sharp</code>:</strong> <code>RelayVSR</code> — лучший быстрый дефолт (104 s); <code>SeedVR2-7B</code> (+25% резкости хрома) — hero opt-in (657 s).</figcaption></figure>
+</div>
+<figure><img src="../08_tessera_and_sam3_refinement/examples/29_openjutsu_car_final_best_relayvsr.jpg" alt="FINAL_BEST zoom QA"><figcaption><strong>Итоговый <code>FINAL_BEST</code> (<code>RelayVSR ×2 COMP + f232..289 ORIG + NEW_s2_flatgrey_rev</code>):</strong> чёткие спицы/решётка, нативные <code>2688×1152</code> доски рампы и клешня робота, ноль шва <code>f115→f116</code>.</figcaption></figure>
+
 </body>
 </html>

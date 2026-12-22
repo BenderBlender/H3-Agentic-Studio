@@ -110,3 +110,24 @@ status: active
     5. **Ракурс-специфичный промпт без конфликтующего фото-рефа:** на дальнем плане сзади (`f290..f359`) убирайте переднее фото машины и ставьте **`ref2v_turbo8` + промпт «вид сзади»** (задние круглые фонари, выхлоп, спина/кепка водителя — чинит разворот на `f340..f359` и даже убирает артефакт глаз на затылке исходника!).
     6. *Примечание по производительности:* `1344×576×124f` + 2 `:max` рефа вытолкнули `7/50` блоков DiT в стриминг (`dit=1791.6 s`), тогда как `896×896` с 1 рефом (`flag_v4`) отработал за `dit=50.3 s` (`s0`) / `203.2 s` (`s1`).
 - **Подробности прогонов:** [`guides/EXPERIMENTS_LOG.md`](guides/EXPERIMENTS_LOG.md) и [`guides/TECHNICAL_GUIDE.md`](guides/TECHNICAL_GUIDE.md).
+
+## 6. Гибридный пайплайн замены авто/объектов (`OpenJutsu 15s + FlatGrey + RelayVSR ×2 / SeedVR2-7B-Sharp`, `2026-12-22`)
+
+Проверено на `car_ferrari` (`002_riviera_chase_15s`, `v4_mr05_B4p_s090_2688.mp4`, `2688×1152×360f`, `bin/tela.exe v0.5.26`, `checkpoint_tail_bytes=0`, `TELA_VRAM_BUDGET=18gb`, `TELA_GPU_LIMIT=80`, `H3-VAE-MT FP16`):
+
+1. **Единый проход 15s (`--full-frame --work-size 1344x576 --replace-mode grey_mannequin|flat_grey --lora-preset base_25 --cfg 1.0 --spark off --detail-contrast 0.0`):**
+   - `2381.9 s` (`39.7 мин`), `DiT=1933.5 s`, **`vae=39.6 s`**, `peak_vram=19.54 GiB`, `resident=28/50`.
+   - **Полностью убирает шов `f115→f116`:** `car_mad = 22.96` (`1344`) / **`24.40`** (`2688`, даже плавнее `ORIG=25.58` против `26.42/26.50` у `v6 seamfix`).
+   - **Крупные планы `f24` (`+11.6%`) и `f109` (`+16.4%`) резче `v6_base_25`**, естественные отражения, пыль (`f210`), прыжок (`f137/f170`) и взмах Бендера (`f077`).
+2. **Апскейл + мягкий композит на нативный фон (`--upscale-composite relayvsr_x2|seedvr2_7b_sharp` + авто-паддинг `4k+1` в `tools/relay_video.py`):**
+   - **`RelayVSR ×2` (быстрый дефолт):** **`103.9 s`** (`9.07 GiB`, `DiT=4.38 s`, `streamed=0/30`), `car_lap_s01 = 73.0 → 190.5` (**`×2.61`** к Lanczos), лучший стык `f115→f116 = 24.18`, а композит `8r+12o` вернул **`98.3%` нативной резкости фона** (`220.1` vs `223.8`; чистый `RAW` был `156.7`) и побитовый `empty_gap = 0.0000` на `f232..f289`.
+   - **`SeedVR2-7B-Sharp ×2` (hero opt-in, `color-fix=lab`):** `657.0 s` (`10.9 мин`, `resident=36/36`, `cuda_graph=ON`, `19.18 GiB`, **`360→361→360f`** — подтвердил авто-паддинг `4k+1`!), `car_lap_s01 = 233.7` (**`+25.2%`** к `RelayVSR`), ниже `mean_dyb` (`2.26` vs `2.59`), чуть выше `f115→f116 = 26.93` из-за 9 временных чанков.
+   - *Опция CPU:* `RelayVSR ×2 + unsharp(0.35)` внутри маски даёт `car_lap_s01 = 303.2` (на практике комфортнее `0.15–0.20`).
+3. **Мелкие дальние сегменты (`median_bbox_w < 160 px` в рабочем разрешении, напр. `s2 f290..f359`) — `--replace-mode flat_grey` + зум-кроп + `--reverse-shot-auto`:**
+   - В полном кадре `1344×576` дальняя машина (~`100 px`) теряет детали, а обычный `grey_mannequin` пропускает широкую полосу хрома/бампера Cadillac в багажник Ferrari.
+   - **`flat_grey` (`base_gray=0.52, luma_scale=0.12, blur_sigma=12.0`) + зум `550×344 → 1024×640` + `reverse_shot` (`f359→f290`) + `base_25`** (`665.4 s`, `DiT=204.4 s`, `vae=8.4 s`, `peak_vram=19.63 GiB`): **`car_lap_s2 = 535.7 → 1514.8` (`×2.83`)**, **0** бело-голубой полосы, чистый проезд за поршнем на `f315` (без призрака Cadillac из `v6`), точное совпадение алого тона (`Lab a = 153.2 / 149.5`) и исправленный затылок Бендера.
+4. **Интеграция в код и Tela Flow (`exp/openjutsu-car-mask-15s`):**
+   - `tools/relay_video.py`: `compute_relay_pad_count()` (`4k+1` авто-паддинг + обрезка к исходному числу кадров, `--no-pad-4k1`).
+   - `tools/h3_sam3_crop_stitch.py`: `--replace-mode flat_grey` (`--grey-base/--grey-luma-scale/--grey-blur-sigma`), `--work-size WxH` (авто-ресайз + паддинг `5+17k` + детектор `SMALL_OBJECT_SEGMENT`), `--upscale-composite {off,lanczos,relayvsr_x2,seedvr2_3b,seedvr2_7b_sharp}`, `--reverse-shot-auto`.
+   - Tela Flow (`h3.sam3_refine`): добавлены виджеты и шаблон **`object_swap_openjutsu_hybrid_15s`** (**`13` паков / `34` ноды / `32` шаблона**).
+   - Архив результатов: `V:\Tela_Output\Sessions\2026-12-15\002_riviera_chase_15s\outputs\openjutsu_car_15s\car_ferrari_FINAL_BEST_relayvsr_news2_2688.mp4` (`examples/28..30_*.jpg`).

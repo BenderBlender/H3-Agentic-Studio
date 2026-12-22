@@ -666,6 +666,231 @@ def compute_causal_overlap_count(
     return 0
 
 
+GREY_REPLACE_PRESETS: dict[str, dict[str, float]] = {
+    "grey_mannequin": {"base_gray": 0.45, "luma_scale": 0.45, "blur_sigma": 7.5},
+    "flat_grey": {"base_gray": 0.52, "luma_scale": 0.12, "blur_sigma": 12.0},
+}
+REPLACE_MODES = ("standard", "grey_mannequin", "flat_grey")
+UPSCALE_COMPOSITE_MODES = ("off", "lanczos", "relayvsr_x2", "seedvr2_3b", "seedvr2_7b_sharp")
+
+
+def resolve_grey_params(
+    replace_mode: str,
+    *,
+    base_gray: float = -1.0,
+    luma_scale: float = -1.0,
+    blur_sigma: float = -1.0,
+) -> tuple[float, float, float]:
+    """Resolve OpenJutsu grey silhouette parameters for `grey_mannequin` or `flat_grey`."""
+    preset = GREY_REPLACE_PRESETS.get(replace_mode, GREY_REPLACE_PRESETS["grey_mannequin"])
+    bg = float(base_gray) if float(base_gray) >= 0.0 else preset["base_gray"]
+    ls = float(luma_scale) if float(luma_scale) >= 0.0 else preset["luma_scale"]
+    bs = float(blur_sigma) if float(blur_sigma) >= 0.0 else preset["blur_sigma"]
+    return bg, ls, bs
+
+
+def should_auto_reverse_shot(
+    masks_u8: np.ndarray,
+    start_frame: int,
+    end_frame: int,
+    *,
+    ratio_thresh: float = 0.30,
+    min_exit_px: int = 256,
+) -> bool:
+    """Return True when entry frame is heavily occluded/tiny vs unoccluded exit frame."""
+    s = max(0, int(start_frame))
+    e = min(masks_u8.shape[0] - 1, int(end_frame))
+    if e <= s:
+        return False
+    first_area = int((masks_u8[s] > 127).sum())
+    last_area = int((masks_u8[e] > 127).sum())
+    return last_area >= int(min_exit_px) and first_area < float(ratio_thresh) * float(last_area)
+
+
+def detect_small_object_segments(
+    masks_u8: np.ndarray,
+    work_w: int,
+    work_h: int,
+    *,
+    min_px: int = 160,
+    max_gap: int = 12,
+) -> list[dict[str, Any]]:
+    """Find contiguous masked intervals whose median bbox width in working-res pixels is `< min_px`."""
+    n, mh, mw = masks_u8.shape
+    sx = float(work_w) / max(1, mw)
+    sy = float(work_h) / max(1, mh)
+    active = [i for i in range(n) if np.any(masks_u8[i] > 127)]
+    if not active:
+        return []
+    groups: list[list[int]] = [[active[0]]]
+    for fi in active[1:]:
+        if fi - groups[-1][-1] <= int(max_gap) + 1:
+            groups[-1].append(fi)
+        else:
+            groups.append([fi])
+    small: list[dict[str, Any]] = []
+    for idx, grp in enumerate(groups):
+        widths: list[float] = []
+        heights: list[float] = []
+        for fi in grp:
+            ys, xs = np.where(masks_u8[fi] > 127)
+            if xs.size == 0:
+                continue
+            widths.append(float(xs.max() - xs.min() + 1) * sx)
+            heights.append(float(ys.max() - ys.min() + 1) * sy)
+        if not widths:
+            continue
+        med_w = float(np.median(widths))
+        med_h = float(np.median(heights))
+        if med_w < float(min_px):
+            s_f, e_f = grp[0], grp[-1]
+            small.append({
+                "index": idx,
+                "start_frame": s_f,
+                "end_frame": e_f,
+                "median_w_work": round(med_w, 1),
+                "median_h_work": round(med_h, 1),
+                "suggest_reverse_shot": should_auto_reverse_shot(masks_u8, s_f, e_f),
+            })
+    return small
+
+
+def prepare_full_frame_working_inputs(
+    orig_mp4: Path,
+    masks_u8: np.ndarray,
+    work_w: int,
+    work_h: int,
+    out_mp4: Path,
+    *,
+    bin_dir: Path = DEFAULT_BIN_DIR,
+) -> tuple[np.ndarray, int, int]:
+    """Downscale/resize full-frame canvas & masks to `work_w x work_h` and pad tail to H3 `5+17k` grid."""
+    import cv2
+
+    info = probe_video(orig_mp4, bin_dir / "ffprobe.exe")
+    orig_f = int(info["frames"])
+    padded_f = h3_padded_frames(orig_f)
+    pad_tail = max(0, padded_f - orig_f)
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    vf_parts = [f"scale={int(work_w)}:{int(work_h)}:flags=lanczos"]
+    if pad_tail > 0:
+        vf_parts.append(f"tpad=stop_mode=clone:stop={pad_tail}")
+    subprocess.run([
+        str(bin_dir / "ffmpeg.exe"), "-y", "-nostdin", "-v", "error",
+        "-i", str(orig_mp4), "-vf", ",".join(vf_parts),
+        "-an", "-c:v", "libx264", "-crf", "12", "-preset", "fast",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4),
+    ], check=True)
+    m_src_n = min(orig_f, masks_u8.shape[0])
+    out_m = np.zeros((padded_f, int(work_h), int(work_w)), dtype=np.uint8)
+    for i in range(m_src_n):
+        if masks_u8[i].shape != (int(work_h), int(work_w)):
+            r = cv2.resize(masks_u8[i], (int(work_w), int(work_h)), interpolation=cv2.INTER_AREA)
+            out_m[i] = np.where(r >= 128, 255, 0).astype(np.uint8)
+        else:
+            out_m[i] = masks_u8[i]
+    if m_src_n > 0:
+        for j in range(pad_tail):
+            out_m[orig_f + j] = out_m[m_src_n - 1]
+    return out_m, orig_f, pad_tail
+
+
+def composite_upscaled_onto_native(
+    orig_mp4: Path,
+    gen_mp4: Path,
+    masks_u8: np.ndarray,
+    output_mp4: Path,
+    *,
+    grow_px: int = 8,
+    feather_px: int = 12,
+    grow_shape: str = "round",
+    feather_mode: str = "outward",
+    crf: int = 13,
+    bin_dir: Path = DEFAULT_BIN_DIR,
+) -> dict[str, Any]:
+    """Soft-composite generated/upscaled frames back onto native `orig_mp4`, keeping empty frames verbatim."""
+    import cv2
+
+    info_o = probe_video(orig_mp4, bin_dir / "ffprobe.exe")
+    info_g = probe_video(gen_mp4, bin_dir / "ffprobe.exe")
+    ow, oh, total_f = int(info_o["width"]), int(info_o["height"]), int(info_o["frames"])
+    gw, gh = int(info_g["width"]), int(info_g["height"])
+    fps_s = info_o["r_frame_rate"]
+    output_mp4.parent.mkdir(parents=True, exist_ok=True)
+
+    dec_o = subprocess.Popen([
+        str(bin_dir / "ffmpeg.exe"), "-nostdin", "-v", "error",
+        "-i", str(orig_mp4), "-f", "rawvideo", "-pix_fmt", "bgr24", "-",
+    ], stdout=subprocess.PIPE)
+    dec_g = subprocess.Popen([
+        str(bin_dir / "ffmpeg.exe"), "-nostdin", "-v", "error",
+        "-i", str(gen_mp4), "-f", "rawvideo", "-pix_fmt", "bgr24", "-",
+    ], stdout=subprocess.PIPE)
+    enc_cmd = [
+        str(bin_dir / "ffmpeg.exe"), "-y", "-nostdin", "-v", "error",
+        "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{ow}x{oh}", "-r", fps_s, "-i", "pipe:0",
+    ]
+    if info_o["has_audio"]:
+        enc_cmd.extend(["-i", str(orig_mp4), "-map", "0:v:0", "-map", "1:a:0", "-c:a", "copy"])
+    else:
+        enc_cmd.extend(["-map", "0:v:0"])
+    enc_cmd.extend([
+        "-c:v", "libx264", "-crf", str(int(crf)), "-preset", "fast",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(output_mp4),
+    ])
+    enc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE)
+    assert dec_o.stdout and dec_g.stdout and enc.stdin
+    fb_o = ow * oh * 3
+    fb_g = gw * gh * 3
+    comp_count = 0
+    restored_count = 0
+    prev_gen: np.ndarray | None = None
+    try:
+        for fi in range(total_f):
+            bo = dec_o.stdout.read(fb_o)
+            if len(bo) != fb_o:
+                break
+            bg = dec_g.stdout.read(fb_g)
+            if len(bg) == fb_g:
+                gen_cur = np.frombuffer(bg, dtype=np.uint8).reshape(gh, gw, 3)
+                prev_gen = gen_cur
+            else:
+                gen_cur = prev_gen
+            orig_bgr = np.frombuffer(bo, dtype=np.uint8).reshape(oh, ow, 3)
+            has_m = fi < masks_u8.shape[0] and bool(np.any(masks_u8[fi] > 127))
+            if has_m and gen_cur is not None:
+                g_res = gen_cur if (gw == ow and gh == oh) else cv2.resize(gen_cur, (ow, oh), interpolation=cv2.INTER_LANCZOS4)
+                m_f = (masks_u8[fi] > 127).astype(np.float32)
+                if m_f.shape != (oh, ow):
+                    m_f = cv2.resize(m_f, (ow, oh), interpolation=cv2.INTER_NEAREST)
+                alpha = build_soft_alpha(
+                    m_f, grow_px=int(grow_px), feather_px=int(feather_px),
+                    rim_clamp_px=0, grow_shape=grow_shape, feather_mode=feather_mode,
+                )[..., None]
+                out = np.clip(np.round(orig_bgr.astype(np.float32) * (1.0 - alpha) + g_res.astype(np.float32) * alpha), 0, 255).astype(np.uint8)
+                enc.stdin.write(out.tobytes())
+                comp_count += 1
+            else:
+                enc.stdin.write(bo)
+                restored_count += 1
+    finally:
+        dec_o.stdout.close()
+        dec_g.stdout.close()
+        enc.stdin.close()
+    if dec_o.wait() or enc.wait():
+        raise RuntimeError("FFmpeg error while compositing upscaled output onto native background")
+    dec_g.wait()
+    return {
+        "mode": "upscale_composite_native",
+        "total_frames": comp_count + restored_count,
+        "composited_frames": comp_count,
+        "restored_orig_frames": restored_count,
+        "grow_px": int(grow_px),
+        "feather_px": int(feather_px),
+        "output": str(output_mp4),
+    }
+
+
 def build_grey_mannequin_video(
     src_mp4: Path,
     masks_u8: np.ndarray,
@@ -2824,6 +3049,9 @@ def _format_sam3_preflight(
     warnings: list[str],
     replace_mode: str = "standard",
     full_frame: bool = False,
+    work_size: str = "",
+    upscale_composite: str = "off",
+    reverse_shot_auto: bool = False,
     detail_contrast: float = 0.0,
     cfg: float = 1.0,
 ) -> str:
@@ -2856,7 +3084,7 @@ def _format_sam3_preflight(
         f"stitch_mask(grow={sg}px, feather={sf}px, crop-scaled) | min_seg={min_segment_frames}f",
         f"  Mask repair: close={mask_close_px}px | smooth={mask_smooth_frames}f | cleanup=({mask_cleanup_method}, s={mask_cleanup_shrink}, a={mask_cleanup_min_area}, mf={mask_cleanup_min_frames}) | color_ema={color_smooth_alpha:g} | fade={fade_frames}f",
         f"  LoRA preset [{lora_preset}]: {lora_desc} | dd={diff_diffusion}(soft={diff_diffusion_softness:g}) | tok32={mask_token_align} | Spark: {spark} | CodecOPSD: full",
-        f"  Replace: mode={replace_mode} | full_frame={str(full_frame).lower()} | cfg={cfg:g} | detail_contrast={detail_contrast:g}",
+        f"  Replace: mode={replace_mode} | full_frame={str(full_frame).lower()} | work_size={work_size or 'native'} | up_comp={upscale_composite} | rev_auto={str(reverse_shot_auto).lower()} | cfg={cfg:g} | detail_contrast={detail_contrast:g}",
         f"  Knots: {','.join(f'{k:g}' for k in knots)} | denoise={denoise:g} | refs={len(refs)} (:max)",
         f"  Active segments ({len(plans)}): "
         + ", ".join(
@@ -2989,10 +3217,19 @@ def main(argv: list[str] | None = None) -> int:
                        help="Phantom end-frame rent weight [0..1] for --crop-planner lp_tracked.")
     p_run.add_argument("--reverse-shot", action="store_true",
                        help="Run tela.exe on temporally reversed segment frames (re-padded at new tail) and reverse back.")
-    p_run.add_argument("--replace-mode", choices=("standard", "grey_mannequin"), default="standard",
-                       help="standard (default) or grey_mannequin (OpenJutsu H3GreyMannequins blurred grey <Video 1> guide).")
+    p_run.add_argument("--reverse-shot-auto", action="store_true",
+                       help="Auto-reverse any segment whose first frame is heavily occluded/tiny vs exit frame (<30%% area).")
+    p_run.add_argument("--replace-mode", choices=REPLACE_MODES, default="standard",
+                       help="standard, grey_mannequin (OpenJutsu actors: 0.45/0.45/7.5), or flat_grey (vehicles/chrome: 0.52/0.12/12.0).")
+    p_run.add_argument("--grey-base", type=float, default=-1.0, help="Override base_gray for grey_mannequin/flat_grey (-1 = mode default).")
+    p_run.add_argument("--grey-luma-scale", type=float, default=-1.0, help="Override luma_scale for grey_mannequin/flat_grey (-1 = mode default).")
+    p_run.add_argument("--grey-blur-sigma", type=float, default=-1.0, help="Override blur_sigma for grey_mannequin/flat_grey (-1 = mode default).")
     p_run.add_argument("--full-frame", action="store_true",
                        help="Run a single full-frame canvas pass (--window-frames 0, RAW output restoring empty-mask frames from source).")
+    p_run.add_argument("--work-size", default="",
+                       help="Optional WxH working resolution for --full-frame (e.g. 1344x576 for 2688x1152 sources; auto-pads to H3 5+17k grid).")
+    p_run.add_argument("--upscale-composite", choices=UPSCALE_COMPOSITE_MODES, default="off",
+                       help="After --full-frame, upscale (RelayVSR/SeedVR2/Lanczos) and soft-composite back onto native input background.")
     p_run.add_argument("--detail-contrast", type=float, default=0.0,
                        help="Optional OpenJutsu ImageDetailContrast post-filter (e.g. -0.2 for soft 1980s VHS match; 0 disables).")
     p_run.add_argument("--detail-contrast-sigma", type=float, default=6.0,
@@ -3165,9 +3402,11 @@ def main(argv: list[str] | None = None) -> int:
     pad_factor = float(args.pad_factor) if args.pad_factor > 0 else float(preset["pad_factor"])
     lp_knots = LORA_PRESETS[args.lora_preset]["default_knots"]
     knots = _parse_knots(args.knots) if args.knots else tuple(lp_knots if lp_knots is not None else preset["knots"])
-    if args.replace_mode == "grey_mannequin":
-        grow_px = int(args.grow_px) if args.grow_px >= 0 else 24
-        feather_px = int(args.feather_px) if args.feather_px >= 0 else 14
+    if args.replace_mode in ("grey_mannequin", "flat_grey"):
+        def_g = 10 if args.replace_mode == "flat_grey" else 24
+        def_f = 10 if args.replace_mode == "flat_grey" else 14
+        grow_px = int(args.grow_px) if args.grow_px >= 0 else def_g
+        feather_px = int(args.feather_px) if args.feather_px >= 0 else def_f
         diff_diffusion_softness = float(args.diff_diffusion_softness) if float(args.diff_diffusion_softness) >= 0.0 else 0.55
     else:
         grow_px = int(args.grow_px) if args.grow_px >= 0 else int(preset["grow_px"])
@@ -3200,8 +3439,12 @@ def main(argv: list[str] | None = None) -> int:
             "lp_min_padding": float(args.lp_min_padding),
             "lp_end_tightening": float(args.lp_end_tightening),
             "reverse_shot": bool(args.reverse_shot),
+            "reverse_shot_auto": bool(args.reverse_shot_auto),
             "replace_mode": args.replace_mode,
+            "grey_params": list(resolve_grey_params(args.replace_mode, base_gray=args.grey_base, luma_scale=args.grey_luma_scale, blur_sigma=args.grey_blur_sigma)) if args.replace_mode != "standard" else [],
             "full_frame": bool(args.full_frame),
+            "work_size": str(args.work_size),
+            "upscale_composite": str(args.upscale_composite),
             "detail_contrast": float(args.detail_contrast),
             "detail_contrast_sigma": float(args.detail_contrast_sigma),
             "cfg": float(args.cfg),
@@ -3363,6 +3606,8 @@ def main(argv: list[str] | None = None) -> int:
         min_segment_frames=int(args.min_segment_frames), refs=args.ref,
         plans=plans, warnings=seg_warns,
         replace_mode=args.replace_mode, full_frame=bool(args.full_frame),
+        work_size=str(args.work_size), upscale_composite=str(args.upscale_composite),
+        reverse_shot_auto=bool(args.reverse_shot_auto),
         detail_contrast=float(args.detail_contrast), cfg=float(args.cfg),
     ), flush=True)
 
@@ -3440,19 +3685,44 @@ def main(argv: list[str] | None = None) -> int:
     causal_ovl_applied: dict[str, int] = {}
     hard_cuts_skipped: list[str] = []
     gm_guide_mp4: Path | None = None
-    if args.replace_mode == "grey_mannequin":
-        gm_guide_mp4 = work_dir / "grey_mannequin_guide.mp4"
-        gm_rep = build_grey_mannequin_video(args.input, masks_u8, gm_guide_mp4, bin_dir=args.bin)
-        print(f"[sam3] Built OpenJutsu grey mannequin <Video 1> guide: {gm_guide_mp4} ({gm_rep['masked_frames']}/{gm_rep['frames']} masked frames)", flush=True)
+    work_input_mp4 = args.input
+    work_masks_u8 = masks_u8
+    work_orig_frames = int(masks_u8.shape[0])
+    work_pad_tail = 0
+    if args.full_frame and str(args.work_size).strip():
+        ww, wh = (int(x) for x in str(args.work_size).lower().split("x"))
+        work_input_mp4 = work_dir / f"full_work_{ww}x{wh}.mp4"
+        work_masks_u8, work_orig_frames, work_pad_tail = prepare_full_frame_working_inputs(
+            args.input, masks_u8, ww, wh, work_input_mp4, bin_dir=args.bin,
+        )
+        print(f"[sam3] Prepared working canvas {ww}x{wh}: {work_orig_frames}f -> {work_orig_frames + work_pad_tail}f (pad={work_pad_tail}f)", flush=True)
+        small_segs = detect_small_object_segments(work_masks_u8[:work_orig_frames], ww, wh, min_px=160)
+        for ss in small_segs:
+            print(
+                f"[sam3] [!] SMALL_OBJECT_SEGMENT s{ss['index']} f{ss['start_frame']}..f{ss['end_frame']} "
+                f"(median bbox {ss['median_w_work']}x{ss['median_h_work']}px @ {ww}x{wh}; "
+                f"recommend zoomed flat_grey pass, reverse_shot={ss['suggest_reverse_shot']})",
+                flush=True,
+            )
+    if args.replace_mode in ("grey_mannequin", "flat_grey"):
+        g_base, g_scale, g_sigma = resolve_grey_params(
+            args.replace_mode, base_gray=args.grey_base, luma_scale=args.grey_luma_scale, blur_sigma=args.grey_blur_sigma,
+        )
+        gm_guide_mp4 = work_dir / f"{args.replace_mode}_guide.mp4"
+        gm_rep = build_grey_mannequin_video(
+            work_input_mp4, work_masks_u8, gm_guide_mp4,
+            blur_sigma=g_sigma, base_gray=g_base, luma_scale=g_scale, bin_dir=args.bin,
+        )
+        print(f"[sam3] Built {args.replace_mode} <Video 1> guide (base={g_base:g}, scale={g_scale:g}, sigma={g_sigma:g}): {gm_guide_mp4} ({gm_rep['masked_frames']}/{gm_rep['frames']} masked frames)", flush=True)
 
     if args.full_frame:
-        src_info = probe_video(args.input, args.bin / "ffprobe.exe")
+        src_info = probe_video(work_input_mp4, args.bin / "ffprobe.exe")
         full_mask_mp4 = work_dir / "full_frame_mask.mp4"
-        write_full_mask_video(masks_u8, full_mask_mp4, fps=fps, bin_dir=args.bin)
+        write_full_mask_video(work_masks_u8, full_mask_mp4, fps=fps, bin_dir=args.bin)
         raw_out = work_dir / f"{args.output.stem}_full_raw.mp4"
         cmd = build_tela_refine_command(
             models=args.models, bin_dir=args.bin,
-            crop_rgb_mp4=args.input, crop_mask_mp4=full_mask_mp4,
+            crop_rgb_mp4=work_input_mp4, crop_mask_mp4=full_mask_mp4,
             prompt_file=args.prompt_file, output_mp4=raw_out,
             crop_w=src_info["width"], crop_h=src_info["height"], frames=src_info["frames"],
             knots=knots, grow_px=grow_px, feather_px=feather_px, denoise=denoise,
@@ -3473,7 +3743,53 @@ def main(argv: list[str] | None = None) -> int:
         subprocess.run(cmd, cwd=str(ROOT), env=env, check=True)
         dc_val = float(args.detail_contrast)
         composed_target = (work_dir / f"{args.output.stem}_composed_pre_dc.mp4") if abs(dc_val) > 1e-4 else args.output
-        stitch_rep = compose_full_frame_raw_output(args.input, raw_out, masks_u8, composed_target, crf=int(args.stitch_crf), bin_dir=args.bin)
+        work_composed = work_dir / f"{args.output.stem}_work_composed.mp4"
+        stitch_rep = compose_full_frame_raw_output(work_input_mp4, raw_out, work_masks_u8, work_composed, crf=14, bin_dir=args.bin)
+        work_trimmed = work_composed
+        if work_pad_tail > 0:
+            work_trimmed = work_dir / f"{args.output.stem}_work_trimmed_{work_orig_frames}f.mp4"
+            orig_info = probe_video(args.input, args.bin / "ffprobe.exe")
+            trim_cmd = [
+                str(args.bin / "ffmpeg.exe"), "-y", "-nostdin", "-v", "error",
+                "-i", str(work_composed),
+            ]
+            if orig_info["has_audio"]:
+                trim_cmd.extend(["-i", str(args.input), "-map", "0:v:0", "-map", "1:a:0", "-c:a", "copy"])
+            else:
+                trim_cmd.extend(["-map", "0:v:0"])
+            trim_cmd.extend([
+                "-frames:v", str(work_orig_frames),
+                "-c:v", "libx264", "-crf", "14", "-preset", "fast", "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart", str(work_trimmed),
+            ])
+            subprocess.run(trim_cmd, check=True)
+        up_mode = str(args.upscale_composite or "off")
+        if up_mode != "off":
+            up_src = work_trimmed
+            if up_mode in ("relayvsr_x2", "seedvr2_3b", "seedvr2_7b_sharp"):
+                model_map = {"relayvsr_x2": "RelayVSR", "seedvr2_3b": "SeedVR2", "seedvr2_7b_sharp": "SeedVR2-7B-Sharp"}
+                up_mp4 = work_dir / f"{args.output.stem}_{up_mode}.mp4"
+                subprocess.run([
+                    sys.executable, "-X", "utf8", str(ROOT / "tools" / "relay_video.py"),
+                    str(work_trimmed), "--scale", "2", "--model", model_map[up_mode],
+                    "--color-fix", "lab", "--budget", "18gb", "--limit", "80",
+                    "-o", str(up_mp4),
+                ], env=env, check=True)
+                up_src = up_mp4
+            comp_g = int(args.stitch_grow_px) if int(args.stitch_grow_px) >= 0 else 8
+            comp_f = int(args.stitch_feather_px) if int(args.stitch_feather_px) >= 0 else 12
+            stitch_rep = composite_upscaled_onto_native(
+                args.input, up_src, masks_u8, composed_target,
+                grow_px=comp_g, feather_px=comp_f,
+                grow_shape=grow_shape, feather_mode=feather_mode,
+                crf=int(args.stitch_crf), bin_dir=args.bin,
+            )
+            stitch_rep["upscale_composite"] = up_mode
+            stitch_rep["work_size"] = str(args.work_size or "native")
+        else:
+            if work_trimmed != composed_target:
+                shutil.copy2(str(work_trimmed), str(composed_target))
+            stitch_rep["output"] = str(composed_target)
         if abs(dc_val) > 1e-4:
             dc_rep = apply_detail_contrast_video(
                 composed_target, args.output, detail_contrast=dc_val,
@@ -3487,8 +3803,11 @@ def main(argv: list[str] | None = None) -> int:
             s_rgb = work_dir / f"seg_{seg.index:02d}_rgb.mp4"
             s_msk = work_dir / f"seg_{seg.index:02d}_mask.mp4"
             s_out = work_dir / f"seg_{seg.index:02d}_refined.mp4"
+            seg_rev = bool(args.reverse_shot) or (
+                bool(args.reverse_shot_auto) and should_auto_reverse_shot(masks_u8, seg.start_frame, seg.end_frame)
+            )
             is_cut = False
-            if (not args.reverse_shot) and prev_seg_done is not None and seg.start_frame == prev_seg_done[0].end_frame + 1:
+            if (not seg_rev) and prev_seg_done is not None and seg.start_frame == prev_seg_done[0].end_frame + 1:
                 is_cut = detect_hard_cut_at(args.input, prev_seg_done[0].end_frame, seg.start_frame)
                 if is_cut:
                     tag_cut = f"s{prev_seg_done[0].index}->s{seg.index}(f{prev_seg_done[0].end_frame}->f{seg.start_frame})"
@@ -3496,7 +3815,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"[sam3] Hard cut detected at {tag_cut}; skipping CTX overlap.", flush=True)
             ctx_n = (
                 0
-                if args.reverse_shot or prev_seg_done is None
+                if seg_rev or prev_seg_done is None
                 else compute_causal_overlap_count(prev_seg_done[0], seg, int(args.causal_overlap_frames), hard_cut=is_cut)
             )
             if ctx_n > 0 and prev_seg_done is not None:
@@ -3540,13 +3859,17 @@ def main(argv: list[str] | None = None) -> int:
                     mask_close_px=0, binarize_mask=False, resize_method=args.crop_resize_method, bin_dir=args.bin,
                 )
                 seg_vrefs = [seg_gm]
-            if args.reverse_shot:
+            if seg_rev:
                 padded_f = h3_padded_frames(seg.frame_count)
                 run_rgb = work_dir / f"seg_{seg.index:02d}_rgb_rev.mp4"
                 run_msk = work_dir / f"seg_{seg.index:02d}_mask_rev.mp4"
                 run_out = work_dir / f"seg_{seg.index:02d}_refined_rev.mp4"
                 reverse_segment_video_and_pad(s_rgb, run_rgb, seg.frame_count, padded_f, is_mask=False, fps=fps, bin_dir=args.bin)
                 reverse_segment_video_and_pad(s_msk, run_msk, seg.frame_count, padded_f, is_mask=True, fps=fps, bin_dir=args.bin)
+                if seg_vrefs:
+                    seg_gm_rev = work_dir / f"seg_{seg.index:02d}_grey_guide_rev.mp4"
+                    reverse_segment_video_and_pad(seg_vrefs[0], seg_gm_rev, seg.frame_count, padded_f, is_mask=False, fps=fps, bin_dir=args.bin)
+                    seg_vrefs = [seg_gm_rev]
             cmd = build_tela_refine_command(
                 models=args.models, bin_dir=args.bin,
                 crop_rgb_mp4=run_rgb, crop_mask_mp4=run_msk,
@@ -3568,10 +3891,10 @@ def main(argv: list[str] | None = None) -> int:
                 cfg=float(args.cfg),
                 prompt_neg=str(args.prompt_neg),
             )
-            tag_s = " [REV]" if args.reverse_shot else (f" [CTX={ctx_n}f]" if ctx_n > 0 else "")
+            tag_s = " [REV]" if seg_rev else (f" [CTX={ctx_n}f]" if ctx_n > 0 else "")
             print(f"[sam3] Refining seg {seg.index}{tag_s} f{seg.start_frame}..f{seg.end_frame} ({total_run_f}f @ {seg.crop_w}x{seg.crop_h})", flush=True)
             subprocess.run(cmd, cwd=str(ROOT), env=env, check=True)
-            if args.reverse_shot:
+            if seg_rev:
                 unreverse_segment_video(run_out, s_out, seg.frame_count, fps=fps, bin_dir=args.bin)
             elif ctx_n > 0:
                 subprocess.run([
@@ -3620,8 +3943,12 @@ def main(argv: list[str] | None = None) -> int:
             "lp_min_padding": float(args.lp_min_padding),
             "lp_end_tightening": float(args.lp_end_tightening),
             "reverse_shot": bool(args.reverse_shot),
+            "reverse_shot_auto": bool(args.reverse_shot_auto),
             "replace_mode": args.replace_mode,
+            "grey_params": list(resolve_grey_params(args.replace_mode, base_gray=args.grey_base, luma_scale=args.grey_luma_scale, blur_sigma=args.grey_blur_sigma)) if args.replace_mode != "standard" else [],
             "full_frame": bool(args.full_frame),
+            "work_size": str(args.work_size),
+            "upscale_composite": str(args.upscale_composite),
             "detail_contrast": float(args.detail_contrast),
             "detail_contrast_sigma": float(args.detail_contrast_sigma),
             "cfg": float(args.cfg),

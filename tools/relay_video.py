@@ -23,6 +23,36 @@ from h3_regenerate_workflow import publish_video  # noqa: E402
 from thermal import ThermalController, temperatures  # noqa: E402
 
 
+def compute_relay_pad_count(frame_count: int) -> int:
+    """Return frames to clone onto the tail so total sits on RelayVSR/SeedVR2's causal 4k+1 grid."""
+    n = int(frame_count)
+    if n <= 1:
+        return 0
+    rem = (n - 1) % 4
+    return 0 if rem == 0 else (4 - rem)
+
+
+def _probe_frame_count(video: Path, ffprobe: Path) -> int:
+    out = subprocess.check_output(
+        [
+            str(ffprobe),
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-count_packets",
+            "-show_entries",
+            "stream=nb_read_packets",
+            "-of",
+            "csv=p=0",
+            str(video),
+        ],
+        text=True,
+    ).strip()
+    val = int(out.splitlines()[0].strip()) if out else 0
+    return val
+
+
 def _maybe_record_and_stamp(source: Path, staged_mp4: Path, target: Path, args: argparse.Namespace) -> None:
     if os.getenv("TELA_FLOW_RECORD", "1") == "0":
         return
@@ -83,6 +113,7 @@ def main():
     parser.add_argument("--detail", type=float, default=1)
     parser.add_argument("--limit", type=int, default=80)
     parser.add_argument("--budget", default="18gb")
+    parser.add_argument("--no-pad-4k1", action="store_true", help="Disable auto tail-clone padding to causal 4k+1 grid.")
     args = parser.parse_args()
     source = args.input.resolve()
     target = (args.output or (Path(os.getenv("TELA_OUTPUT_DIR", r"V:\Tela_Output")) / args.model /
@@ -145,13 +176,47 @@ def main():
                 env.update(ctrl.connect(0, cache) or {})
             output = work / "enhanced.mp4"
             final_staged = work / "final.mp4"
+            ffmpeg_bin = ROOT / "bin/ffmpeg.exe"
+            ffprobe_bin = ROOT / "bin/ffprobe.exe"
+            orig_frames = 0 if args.no_pad_4k1 else _probe_frame_count(source, ffprobe_bin)
+            pad_tail = 0 if args.no_pad_4k1 else compute_relay_pad_count(orig_frames)
+            upscale_input = source
+            if pad_tail > 0:
+                padded_input = work / "padded_4k1.mp4"
+                subprocess.run(
+                    [
+                        str(ffmpeg_bin),
+                        "-nostdin",
+                        "-v",
+                        "error",
+                        "-y",
+                        "-i",
+                        str(source),
+                        "-vf",
+                        f"tpad=stop_mode=clone:stop={pad_tail}",
+                        "-an",
+                        "-c:v",
+                        "libx264",
+                        "-crf",
+                        "10",
+                        "-preset",
+                        "fast",
+                        "-pix_fmt",
+                        "yuv420p",
+                        str(padded_input),
+                    ],
+                    env=env,
+                    check=True,
+                )
+                upscale_input = padded_input
+                print(f"[relay] Padded {orig_frames}f -> {orig_frames + pad_tail}f (4k+1 grid); will trim back to {orig_frames}f", flush=True)
             command = [
                 ROOT / "bin/tela.exe",
                 "render",
                 "--models",
                 models,
                 "-i",
-                source,
+                upscale_input,
                 "--upscaler",
                 spec,
                 "--vram-budget",
@@ -166,35 +231,28 @@ def main():
                 output,
             ]
             subprocess.run(command, env=env, cwd=ROOT, check=True)
-            # Use the original audio track even when a decoder exports silent video.
-            subprocess.run(
-                [
-                    ROOT / "bin/ffmpeg.exe",
-                    "-nostdin",
-                    "-v",
-                    "error",
-                    "-y",
-                    "-i",
-                    output,
-                    "-i",
-                    source,
-                    "-map",
-                    "0:v:0",
-                    "-map",
-                    "1:a:0?",
-                    "-c:v",
-                    "copy",
-                    "-c:a",
-                    "aac",
-                    "-b:a",
-                    "192k",
-                    "-movflags",
-                    "+faststart",
-                    final_staged,
-                ],
-                env=env,
-                check=True,
-            )
+            # Use the original audio track even when a decoder exports silent video, and trim any 4k+1 pad back cleanly.
+            mux_cmd = [
+                ffmpeg_bin,
+                "-nostdin",
+                "-v",
+                "error",
+                "-y",
+                "-i",
+                output,
+                "-i",
+                source,
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0?",
+            ]
+            if pad_tail > 0 and orig_frames > 0:
+                mux_cmd.extend(["-frames:v", str(orig_frames), "-c:v", "libx264", "-crf", "15", "-preset", "fast", "-pix_fmt", "yuv420p"])
+            else:
+                mux_cmd.extend(["-c:v", "copy"])
+            mux_cmd.extend(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", final_staged])
+            subprocess.run(mux_cmd, env=env, check=True)
             _maybe_record_and_stamp(source, final_staged, target, args)
             publish_video(final_staged, target)
             print(target)

@@ -1241,7 +1241,11 @@ class TelaFlowCoreTests(unittest.TestCase):
         self.assertEqual(unc["errors"], [])
 
         tpls = list_templates(reg)
-        self.assertEqual(len(tpls), 31)
+        self.assertEqual(len(tpls), 32)
+        obj_tpl = next(t for t in tpls if t["id"] == "object_swap_openjutsu_hybrid_15s")
+        self.assertEqual(obj_tpl["graph"]["nodes"]["sam3"]["params"]["replace_mode"], "flat_grey")
+        self.assertEqual(obj_tpl["graph"]["nodes"]["sam3"]["params"]["work_size"], "1344x576")
+        self.assertEqual(obj_tpl["graph"]["nodes"]["sam3"]["params"]["upscale_composite"], "relayvsr_x2")
         self.assertEqual(tpls[0]["id"], "open_h3_ic_up4_nosharp")
         self.assertEqual(tpls[0]["graph"]["nodes"]["ic_up4_nosharp"]["params"]["sampler"], "up4_nosharp")
         for tpl in tpls:
