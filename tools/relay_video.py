@@ -78,10 +78,11 @@ def main():
     parser.add_argument("--scale", choices=[2, 4], type=int, required=True)
     parser.add_argument("-o", "--output", type=Path)
     parser.add_argument("--cache", type=Path, default=Path(os.getenv("TELA_CACHE", r"V:\Tela_Cache")))
-    parser.add_argument("--model", choices=["RelayVSR", "SeedVR2"], default="RelayVSR")
+    parser.add_argument("--model", choices=["RelayVSR", "SeedVR2", "SeedVR2-7B-Sharp"], default="RelayVSR")
+    parser.add_argument("--color-fix", choices=["lab", "wavelet", "adain", "off"], default="lab")
     parser.add_argument("--detail", type=float, default=1)
-    parser.add_argument("--limit", type=int, default=75)
-    parser.add_argument("--budget", default="15872mb")
+    parser.add_argument("--limit", type=int, default=80)
+    parser.add_argument("--budget", default="18gb")
     args = parser.parse_args()
     source = args.input.resolve()
     target = (args.output or (Path(os.getenv("TELA_OUTPUT_DIR", r"V:\Tela_Output")) / args.model /
@@ -95,13 +96,18 @@ def main():
     cfg_path = ROOT / "studio_config.json"
     config = json.loads(cfg_path.read_text(encoding="utf-8-sig")) if cfg_path.is_file() else {}
     models = Path(os.getenv("TELA_MODELS") or config.get("models_dir") or r"V:\Tela_Models")
-    if args.model == "SeedVR2":
+    if args.model in ("SeedVR2", "SeedVR2-7B-Sharp"):
         if args.scale != 2 or args.detail != 1:
             parser.error("SeedVR2 preset uses --scale 2 without a detail adjustment.")
         folder = Path(r"M:\Models\SEEDVR2")
-        patch = models / "diffusion_models" / "seedvr2_3b_int8_convrot.safetensors"
-        vae = folder / "ema_vae_fp16.safetensors"
-        spec = f"{patch}:x2:vae={vae}:quant=int8:batch=25:overlap=2"
+        if args.model == "SeedVR2-7B-Sharp":
+            patch = models / "diffusion_models" / "seedvr2_ema_7b_sharp_fp16.safetensors"
+            spec = f"seedvr2-7b-sharp:x2:color-fix={args.color_fix}"
+        else:
+            patch = models / "diffusion_models" / "seedvr2_3b_int8_convrot.safetensors"
+            spec = f"seedvr2-3b:x2:quant=int8:color-fix={args.color_fix}:batch=25:overlap=2"
+        vae_local = models / "vae" / "seedvr2_ema_vae_fp16.safetensors"
+        vae = vae_local if vae_local.is_file() else (folder / "ema_vae_fp16.safetensors")
     else:
         key = f"relayvsr_x{args.scale}" + ("_lightx2v" if args.scale == 2 else "")
         patch = models / "diffusion_models" / (key + "_int8_convrot.safetensors")

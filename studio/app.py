@@ -7434,6 +7434,34 @@ class VideoGenReq(BaseModel):
         return self
 
 
+class SwapSuiteReq(BaseModel):
+    system: str = "openjutsu_grey_mannequin"
+    guide_video: str
+    role_image: str = ""
+    extra_ref_images: list[str] = []
+    prompt: str = ""
+    prompt_neg: str = "blurry, deformed, duplicate head, original dark jacket, human face, harsh seam, floating halo"
+    masks_npz: str = ""
+    track_text: str = ""
+    full_frame: bool | None = None
+    detail_contrast: float | None = None
+    vae_decode: str = "auto"
+    seed: int = 202622
+    out_name: str = ""
+
+
+class WearActTryonReq(BaseModel):
+    input_video: str
+    garment_image: str
+    prompt: str = ""
+    width: int = 0
+    height: int = 0
+    save_compare: bool = True
+    keep_audio: bool = True
+    seed: int = 202622
+    out_name: str = ""
+
+
 class SwapGenReq(BaseModel):
     swap_engine: str = "ref2va"  # ref2va | viggle_swap | viggle_edit
     checkpoint: str = "auto"
@@ -10596,6 +10624,153 @@ def api_gen_swap(req: SwapGenReq) -> dict[str, Any]:
         record_session_prompt("swap", req.custom_prompt)
     doc = run_tela_doctor(cfg["models_dir"])
     return _enqueue_render_batch("swap", req, cfg, doc, source="webui")
+
+
+def _load_char_swap_tools():
+    tools_dir = str(Path(__file__).resolve().parents[1] / "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import char_swap_runner as _csr
+    import wearact_tryon as _wt
+    return _csr, _wt
+
+
+@app.get("/api/swap/systems")
+def api_swap_systems() -> dict[str, Any]:
+    """Return health status, benchmark summaries, and Flow template IDs for all character/garment swap presets."""
+    csr, _ = _load_char_swap_tools()
+    health = csr.check_swap_systems_health()
+    health["kb_html"] = r"V:\Tela_Output\Knowledge_Base_Demos\09_character_and_garment_swap\Compare_All_Systems.html"
+    health["kb_skill"] = str(Path(__file__).resolve().parents[1] / "knowledge_base" / "09_character_and_garment_swap" / "SKILL.md")
+    return health
+
+
+@app.get("/api/swap/kb-matrix")
+def api_swap_kb_matrix():
+    """Serve the unified benchmark comparison HTML directly inside Studio."""
+    from fastapi.responses import FileResponse
+    demo_html = Path(r"V:\Tela_Output\Knowledge_Base_Demos\09_character_and_garment_swap\Compare_All_Systems.html")
+    if not demo_html.is_file():
+        raise HTTPException(status_code=404, detail="Сводная таблица HTML ещё не создана на V:")
+    return FileResponse(str(demo_html), media_type="text/html; charset=utf-8")
+
+
+@app.post("/api/generate/char-swap")
+def api_gen_char_swap(req: SwapSuiteReq) -> dict[str, Any]:
+    """Launch any preset from the unified Character & Garment Swap Suite (`openjutsu_grey_mannequin`, `viggle_remake_fro`, etc.)."""
+    csr, _ = _load_char_swap_tools()
+    if req.system not in csr.SWAP_SYSTEMS:
+        raise HTTPException(status_code=400, detail=f"Неизвестный пресет: {req.system!r}")
+    in_mp4 = Path(req.guide_video)
+    if not in_mp4.is_file():
+        in_mp4 = UPLOAD_DIR / req.guide_video
+    if not in_mp4.is_file():
+        raise HTTPException(status_code=400, detail=f"Видео не найдено: {req.guide_video}")
+    refs: list[Path] = []
+    for raw in [req.role_image, *req.extra_ref_images]:
+        rp = (raw or "").strip()
+        if not rp:
+            continue
+        p = Path(rp)
+        if not p.is_file():
+            p = UPLOAD_DIR / rp
+        if p.is_file():
+            refs.append(p)
+    if not refs:
+        raise HTTPException(status_code=400, detail="Укажите минимум 1 изображение персонажа/одежды.")
+    spec = csr.SWAP_SYSTEMS[req.system]
+    if spec["needs_mask"] and not req.masks_npz.strip() and not req.track_text.strip():
+        raise HTTPException(status_code=400, detail=f"Пресет {req.system} требует masks_npz или track_text (SAM3).")
+    stem = (req.out_name.strip() or f"{in_mp4.stem}_{req.system}_{int(time.time())}").replace(" ", "_")
+    out_dir = OUTPUT_DIR / "char_swap"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_mp4 = out_dir / f"{stem}.mp4"
+    work_dir = Path(r"V:\Tela_Cache\tmp") / f"studio_{stem}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    prompt_file = work_dir / "prompt.txt"
+    prompt_file.write_text((req.prompt.strip() or "Replace the marked person with <Picture 1>.") + "\n", encoding="utf-8")
+    py = str(csr.DEFAULT_COMFY_PY if csr.DEFAULT_COMFY_PY.is_file() else sys.executable)
+    cmd = [
+        py, "-B", "-u", str(Path(__file__).resolve().parents[1] / "tools" / "char_swap_runner.py"), "run",
+        "--system", req.system, "--input", str(in_mp4), "--prompt-file", str(prompt_file),
+        "--output", str(out_mp4), "--work-dir", str(work_dir),
+        "--vae-decode", req.vae_decode, "--seed", str(req.seed), "--prompt-neg", req.prompt_neg,
+    ]
+    if req.full_frame is True:
+        cmd.append("--full-frame")
+    elif req.full_frame is False:
+        cmd.append("--no-full-frame")
+    if req.detail_contrast is not None:
+        cmd.extend(["--detail-contrast", f"{float(req.detail_contrast):g}"])
+    if req.masks_npz.strip():
+        cmd.extend(["--masks", req.masks_npz.strip()])
+    elif req.track_text.strip():
+        cmd.extend(["--text", req.track_text.strip()])
+    for rp in refs:
+        cmd.extend(["--ref", str(rp)])
+    env = dict(os.environ)
+    env.update({"TEMP": r"V:\Tela_Cache\tmp", "TMP": r"V:\Tela_Cache\tmp", "TMPDIR": r"V:\Tela_Cache\tmp", "TELA_CACHE": r"V:\Tela_Cache", "TELA_VRAM_BUDGET": "18gb", "TELA_GPU_LIMIT": "80"})
+    log_path = work_dir / "run.log"
+    fh = open(log_path, "w", encoding="utf-8")
+    proc = subprocess.Popen(cmd, cwd=str(Path(__file__).resolve().parents[1]), env=env, stdout=fh, stderr=subprocess.STDOUT)
+    return {
+        "ok": True,
+        "system": req.system,
+        "pid": proc.pid,
+        "output_video": str(out_mp4),
+        "log": str(log_path),
+        "flow_template_id": spec["flow_template_id"],
+    }
+
+
+@app.post("/api/generate/wearact")
+def api_gen_wearact(req: WearActTryonReq) -> dict[str, Any]:
+    """Launch WearAct-480p virtual garment try-on preset directly from Studio."""
+    csr, wt = _load_char_swap_tools()
+    wh = wt.check_wearact_health()
+    if not wh["ok"]:
+        raise HTTPException(status_code=400, detail="WearAct-480p не установлен: " + ", ".join(wh["missing"]))
+    in_mp4 = Path(req.input_video)
+    if not in_mp4.is_file():
+        in_mp4 = UPLOAD_DIR / req.input_video
+    gar_img = Path(req.garment_image)
+    if not gar_img.is_file():
+        gar_img = UPLOAD_DIR / req.garment_image
+    if not in_mp4.is_file() or not gar_img.is_file():
+        raise HTTPException(status_code=400, detail="Укажите корректные пути к видео и фото одежды.")
+    stem = (req.out_name.strip() or f"{in_mp4.stem}_wearact_{int(time.time())}").replace(" ", "_")
+    out_dir = OUTPUT_DIR / "wearact"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_mp4 = out_dir / f"{stem}.mp4"
+    cmp_mp4 = (out_dir / f"{stem}_compare.mp4") if req.save_compare else None
+    work_dir = Path(r"V:\Tela_Cache\tmp") / f"studio_{stem}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    prompt_file = work_dir / "prompt.txt"
+    prompt_file.write_text((req.prompt.strip() or "Replace the person's outfit with the garment in [image1], preserving face, hair, hands, motion, and cuts.") + "\n", encoding="utf-8")
+    py = str(csr.DEFAULT_COMFY_PY if csr.DEFAULT_COMFY_PY.is_file() else sys.executable)
+    cmd = [
+        py, "-B", "-u", str(Path(__file__).resolve().parents[1] / "tools" / "wearact_tryon.py"),
+        "--input-video", str(in_mp4), "--reference-image", str(gar_img),
+        "--prompt-file", str(prompt_file), "--output-video", str(out_mp4),
+        "--width", str(req.width), "--height", str(req.height), "--seed", str(req.seed),
+    ]
+    if cmp_mp4 is not None:
+        cmd.extend(["--compare-video", str(cmp_mp4)])
+    if not req.keep_audio:
+        cmd.append("--no-audio")
+    env = dict(os.environ)
+    env.update({"TEMP": r"V:\Tela_Cache\tmp", "TMP": r"V:\Tela_Cache\tmp", "TMPDIR": r"V:\Tela_Cache\tmp"})
+    log_path = work_dir / "run.log"
+    fh = open(log_path, "w", encoding="utf-8")
+    proc = subprocess.Popen(cmd, cwd=str(Path(__file__).resolve().parents[1]), env=env, stdout=fh, stderr=subprocess.STDOUT)
+    return {
+        "ok": True,
+        "system": "wearact_tryon",
+        "pid": proc.pid,
+        "output_video": str(out_mp4),
+        "compare_video": str(cmp_mp4) if cmp_mp4 else "",
+        "log": str(log_path),
+    }
 
 
 @app.post("/api/extract-last-frame")

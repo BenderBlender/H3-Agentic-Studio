@@ -11,6 +11,8 @@ set "COMFYUI_MODELS=%TELA_EXTRA_MODELS%"
 set "TEMP=V:\Tela_Cache\tmp"
 set "TMP=V:\Tela_Cache\tmp"
 set "TMPDIR=V:\Tela_Cache\tmp"
+if not defined TELA_VRAM_BUDGET set "TELA_VRAM_BUDGET=18gb"
+if not defined TELA_GPU_LIMIT set "TELA_GPU_LIMIT=80"
 set "PATH=%TELA_HOME%\bin;%PATH%"
 
 if not exist "V:\Tela_Cache\tmp" mkdir "V:\Tela_Cache\tmp"

@@ -1215,8 +1215,8 @@ class TelaFlowCoreTests(unittest.TestCase):
         from tela_flow.templates import list_templates
 
         reg = FlowRegistry()
-        self.assertEqual(len(reg.list_packs()), 12)
-        self.assertEqual(len(reg.list_nodes()), 32)
+        self.assertEqual(len(reg.list_packs()), 13)
+        self.assertEqual(len(reg.list_nodes()), 34)
         self.assertEqual(reg._load_errors, {})
 
         # Verify new MaskVidExperiments standalone CPU nodes compile cleanly
@@ -1241,7 +1241,7 @@ class TelaFlowCoreTests(unittest.TestCase):
         self.assertEqual(unc["errors"], [])
 
         tpls = list_templates(reg)
-        self.assertEqual(len(tpls), 26)
+        self.assertEqual(len(tpls), 31)
         self.assertEqual(tpls[0]["id"], "open_h3_ic_up4_nosharp")
         self.assertEqual(tpls[0]["graph"]["nodes"]["ic_up4_nosharp"]["params"]["sampler"], "up4_nosharp")
         for tpl in tpls:
@@ -2135,6 +2135,9 @@ class TelaFlowCoreTests(unittest.TestCase):
         spec = reg.get_node("h3.tessera_refine")
         self.assertEqual(spec.type_id, "h3.tessera_refine")
         w_map = {w.name: w for w in spec.widgets}
+        self.assertEqual(w_map["recipe"].default, "tessera_lms_hq6")
+        self.assertEqual(w_map["seam_overlap"].default, 96)
+        self.assertIn("vae_decode", w_map)
         self.assertIn("1 ступень", w_map["recipe"].help)
         self.assertIn("2 ступени", w_map["recipe"].help)
         self.assertIn("knots", w_map)
@@ -2143,7 +2146,12 @@ class TelaFlowCoreTests(unittest.TestCase):
         self.assertEqual(w_map["prompt_mode"].default, "auto")
         self.assertTrue(bool(w_map["prompt_mode"].help))
 
-        for recipe in ("tessera_lms", "tessera_split", "regen_std_nosharp", "turbo8_nosharp"):
+        # Check promoted RelayVSR / SeedVR2 defaults
+        relay_w = {w.name: w for w in reg.get_node("upscale.relayvsr").widgets}
+        self.assertEqual(relay_w["budget"].default, "18gb")
+        self.assertEqual(relay_w["gpu_limit"].default, 80)
+
+        for recipe in ("tessera_lms_hq6", "tessera_lms", "taomate_refvsr", "tessera_split", "regen_std_nosharp", "turbo8_nosharp"):
             g = {
                 "schema": GRAPH_SCHEMA,
                 "id": f"tess_{recipe}",
@@ -2165,7 +2173,10 @@ class TelaFlowCoreTests(unittest.TestCase):
             self.assertTrue(pl["ok"], f"{recipe} compile failed: {pl['errors']}")
             node_pl = pl["nodes"]["t"]
             feats = {f["id"]: f for f in node_pl["compiled"]["features"]}
-            self.assertEqual(feats["tile_plan"]["label"], "3×2 (6t, 1024×672)")
+            if recipe == "taomate_refvsr":
+                self.assertEqual(feats["tile_plan"]["label"], "1×1 (RefVSR #452)")
+            else:
+                self.assertEqual(feats["tile_plan"]["label"], "3×2 (6t, 1024×672)")
             self.assertEqual(feats["hero"]["state"], "off")
             self.assertEqual(node_pl["compiled"]["effective"]["recipe"], recipe)
             warns = node_pl.get("warnings", [])
@@ -2259,7 +2270,23 @@ class TelaFlowCoreTests(unittest.TestCase):
             self.assertEqual(argv[argv.index("--knots") + 1], "0.85,0.65,0.4,0.0")
             self.assertIn("--prompt-mode", argv)
             self.assertEqual(argv[argv.index("--prompt-mode") + 1], "auto")
+            self.assertIn("--vae-decode", argv)
             self.assertTrue(Path(exec_res["outputs"]["video"]["path"]).is_file())
+
+            # ExecutionContext.make_env defaults to TELA_VRAM_BUDGET=18gb and TELA_GPU_LIMIT=80
+            from tela_flow.executor import ExecutionContext
+            import threading
+            fake_rec = SimpleNamespace(child_env=lambda _nid: {})
+            ectx = ExecutionContext(
+                executor=None, session_dir=root, session_id="s", node_id="t",
+                plan_node={}, recorder=fake_rec, thermal_env={}, cancel_event=threading.Event(),
+            )
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("TELA_VRAM_BUDGET", None)
+                os.environ.pop("TELA_GPU_LIMIT", None)
+                menv = ectx.make_env()
+            self.assertEqual(menv["TELA_VRAM_BUDGET"], "18gb")
+            self.assertEqual(menv["TELA_GPU_LIMIT"], "80")
 
         # Optional hero_mask input wiring
         with tempfile.TemporaryDirectory(dir=tmp_base) as tmp:

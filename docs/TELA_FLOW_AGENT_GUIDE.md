@@ -1,9 +1,9 @@
 # Инструкция для агентов по работе с Tela Flow
 
-**Версия экосистемы:** Tela `0.5.20` (ABI `5`) · Workflow v10 (`Open H3 #10`) · RTX 4090  
+**Версия экосистемы:** Tela `0.5.26` (ABI `5`, базовый справочник написан на `0.5.20`) · Workflow v10 (`Open H3 #10`) · RTX 4090 · **Обновлено:** `2026-12-22`  
 **Расположение:** [`tela_flow/`](../tela_flow/) · **Интерактивный запуск:** [`start_tela_flow.bat`](../start_tela_flow.bat)
 
-> **Tela Flow** — нодовая среда сборки, валидации (`plan`), кэшированного запуска (`run`), пошаговой телеметрии и воспроизводимости для нативного движка `bin/tela.exe`, конвейера Open H3 Regenerate 2K, апскейлеров и медиа-утилит. Вся конфигурация графа сохраняется в [`V:\Tela_Output\Sessions`](file:///V:/Tela_Output/Sessions) и вшивается без потерь внутрь итоговых MP4. Накопленные проектные пайплайны и роли агентов хранятся в **[`../knowledge_base/INDEX.md`](../knowledge_base/INDEX.md)** (скилл по 3D-превизу: [`../knowledge_base/01_previz_blocking_animation/SKILL.md`](../knowledge_base/01_previz_blocking_animation/SKILL.md)).
+> **Tela Flow** — нодовая среда сборки, валидации (`plan`), кэшированного запуска (`run`), пошаговой телеметрии и воспроизводимости для нативного движка `bin/tela.exe`, конвейера Open H3 Regenerate 2K, апскейлеров, замены персонажа/одежды и медиа-утилит. Вся конфигурация графа сохраняется в [`V:\Tela_Output\Sessions`](file:///V:/Tela_Output/Sessions) и вшивается без потерь внутрь итоговых MP4. Накопленные проектные пайплайны и роли агентов хранятся в **[`../knowledge_base/INDEX.md`](../knowledge_base/INDEX.md)** (3D-превиз: [`01_previz_blocking_animation`](../knowledge_base/01_previz_blocking_animation/SKILL.md), замена персонажа/одежды: [`09_character_and_garment_swap`](../knowledge_base/09_character_and_garment_swap/SKILL.md)).
 
 ---
 
@@ -34,7 +34,7 @@
 3. **Не трогайте эталонные/пользовательские сессии:** для автотестов и экспериментов создавайте отдельные временные сессии и удаляйте их по завершении (если владелец не просил оставить). Исторические запуски в UI/API открываются только на чтение — не перезаписывайте их.
 4. **Обязательный пайплайн агента (5 шагов):**
    1. **Интроспекция:** `GET /api/flow/engine` и `GET /api/flow/catalog` (узнайте доступные чекпоинты, LoRA, VAE, SelfLift, ControlNet и новые флаги CLI).
-   2. **Шаблон / сборка:** создайте сессию из одного из 23 готовых шаблонов или соберите граф схемы `tela.flow.graph/1`.
+   2. **Шаблон / сборка:** создайте сессию из одного из 31 готового шаблона или соберите граф схемы `tela.flow.graph/1`.
    *Для 3D-превиза / блокинга (стандарт по умолчанию — **`v4fl_marked`** `1/4` Ref-VAE `336×144` + `FL2VA` + `Turbo v4`, с выбором `cubes_color`/`cubes`/`detailed`, `v4ref`, `base25` и классической альтернативы `:prompt` + Depth ControlNet **A–D**) обязательно прочтите **[docs/BLOCKING_WORKFLOW_GUIDE.md](BLOCKING_WORKFLOW_GUIDE.md)**.*
    3. **Сухая компиляция (`plan`):** вызовите `POST /api/flow/plan` — проверьте `plan["ok"]`, `errors`, `warnings`, `cache_key` и статус фич до траты времени GPU.
    4. **Выполнение (`run`):** запускайте `POST /api/flow/run` (весь граф или точечную ветку `targets: ["draft"]`) или автономно через `python -m tela_flow run`.
@@ -70,6 +70,10 @@
 | **Локальный Inpaint + восстановление лиц** | `tela_inpaint_facefix` | Видео/фото `Canvas` + `Mask` → `tela.inpaint` (`denoise`, `diff_diffusion`, `facefix=True`) → `tela.video`. |
 | **Постоянный адаптер персонажа/объекта (`.safetensors`)** | `tela_refmod_pipeline` | `tela.refmod_build` собирает переиспользуемый RefMod в `V:\Tela_Models\refmods\` и подаёт на мульти-вход `tela.adapters.refmod*` → `tela.video`. |
 | **Финальный апскейл готового MP4 + сравнение** | `seedvr2_upscale_existing` | Готовый MP4 параллельно прогоняется через `upscale.seedvr2` и `upscale.relayvsr` → `media.compare` + `media.export`. |
+| **Замена персонажа (по умолч., 15s / multi-cut)** | `char_swap_openjutsu_default` | `char.swap` (`openjutsu_grey_mannequin`, **`recommended`**): `Grey Mannequin + base_25`, `--full-frame --detail-contrast -0.2 --cfg 1.0`, `12/12` склеек сохранены. |
+| **Замена персонажа (запасной, `≤124f`)** | `char_swap_viggle_fallback` | `char.swap` (`viggle_remake_fro`, **`recommended`**): `Viggle Remake FRO 0.98`, `minimax-h3-fl2va-int4.safetensors` (`w4a8`, `spark=off`, 6 шагов). |
+| **Замена персонажа (2+ людей, `≤124f`)** | `char_swap_preprocessor_map_multi` | `char.swap` (`alisson_preprocessor_map`): normal-map гид + красный тинт на выбранном актёре (`Depth-Anything-V2-Large` → Sobel → `hybrid_tint`), не трогает второго персонажа. |
+| **Замена одежды (лицо сохраняется, `WearAct-480p`)** | `wearact_garment_tryon` | `wearact.tryon` (**`recommended`**): `Wan2.2-5B` causal `4→2` с T5 offload (`V:\WearAct\weights`, `~58.8s / 15s`), отдаёт `video` и `compare_video`. |
 
 ### 5 проверенных приёмов экономии GPU-времени для агентов
 1. **Сначала ищите дубль на `targets: ["draft"]`:** при `open_h3_ic_up4_nosharp` (или `open_h3_ic_hf8`) прогоните только черновик (`targets: ["draft"]`), оцените композицию, затем зафиксируйте удачный сид и запустите `targets: ["export"]` — черновик мгновенно возьмётся из кэша, пересчитается только второй проход IC.
@@ -80,7 +84,7 @@
 
 ---
 
-## 3. Полный справочник паков и нод (12 паков · 32 ноды · 26 шаблонов)
+## 3. Полный справочник паков и нод (13 паков · 34 ноды · 31 шаблон)
 
 Символ `*` у входного порта означает `multiple=True` (принимает несколько проводов в массив).
 
@@ -107,10 +111,12 @@
 | `h3_regenerate` | `h3.regenerate_ic` | Этап 2 2K IC (`up4_nosharp`/`hf8`/`up4`/`up3`/`up3_full`) | `bundle: DRAFT_BUNDLE*` | `video: VIDEO` | `gpu` |
 | `h3_regenerate` | `h3.regenerate_classic` | Этап 2 2K Classic (5/4/3 шага, Tiles, Tail) | `bundle: DRAFT_BUNDLE*`, `tail_first`, `tail_last` | `video: VIDEO` | `gpu` |
 | `h3_regenerate` | `h3.tessera_refine` | Этап 2 2K/4K Tessera 2D Tiles (`tessera_lms` `B4p`, `hq5`, `tessera_split`, `prompt_mode=tile_safe`, Hero-окно) | `bundle: DRAFT_BUNDLE*`, `hero_mask` | `video: VIDEO` | `gpu` |
-| `sam3_refine` | `h3.sam3_refine` | Пост-обработка SAM3 плавающая маска (`refine_face`/`refine_object`/`replace`/`remove`; выбор `lora_preset` по умолч. `taomate_lms` → эскалация `base_25`/`ref2v_turbo_v4` → `ref2v_turbo8`, `lora_strength`, своя `lora_file`/`lora_mode`, дефолты `RUN B`: `round` + `outward` + `dd=on (soft=0.2)` + `tok32=on` + `stitch=0/5/0`, `causal_overlap_frames=9`, `mask_cleanup_method={shrink_grow,components}`, `crop_planner={ema,lp_tracked,combined}`, `crop_upscale_mp`, `crop_resize_method`, `reverse_shot`, обязательный вывод `mask_preview_mp4`/`mask_preview_jpg` — до запуска через `👁 Превью маски` и после запуска/перезагрузки через `Видео / Маска / ↗ MP4`) | `video: VIDEO`, `prompt: PROMPT`, `references: IMAGES` | `video: VIDEO` | `gpu` |
+| `sam3_refine` | `h3.sam3_refine` | Пост-обработка SAM3 плавающая маска (`refine_face`/`refine_object`/`replace`/`remove`; выбор `replace_mode={standard,grey_mannequin}`, `full_frame`, `detail_contrast`, `detail_contrast_sigma`, `cfg`, `prompt_neg`; `lora_preset` по умолч. `taomate_lms` → эскалация `base_25`/`ref2v_turbo_v4` → `ref2v_turbo8` + `akatz_v15`/`kobe_v1`/`alisson_v11`/`alisson_prep_map`, `lora_strength`, своя `lora_file`/`lora_mode`; дефолты `RUN B`: `round` + `outward` + `dd=on (soft=0.2)` + `tok32=on` + `stitch=0/5/0`, `causal_overlap_frames=9` с пропуском `CTX=0` через жёсткие склейки и без `-shortest`, `mask_cleanup_method={shrink_grow,components}`, `crop_planner={ema,lp_tracked,combined}`, `crop_upscale_mp`, `crop_resize_method`, `reverse_shot`, обязательный `mask_preview_mp4`/`jpg` до запуска через `👁 Превью маски` и после через `Видео / Маска / ↗ MP4`) | `video: VIDEO`, `prompt: PROMPT`, `references: IMAGES` | `video: VIDEO` | `gpu` |
 | `sam3_refine` | `h3.frame_range_mask` | Генератор `.npz` масок по диапазонам кадров (`0:24, 40, 100:end, 0::2`) | `—` | `mask: ANY` | `cpu` |
 | `sam3_refine` | `h3.mask_token_preview` | Визуализатор сетки `32×32` DiT-токенов поверх видео из `.npz` (`MP4 + JPG`) | `video: VIDEO` | `video: VIDEO` | `cpu` |
 | `sam3_refine` | `h3.subject_uncrop` | Вклейка обработанного кропа обратно в видео по `.npz` (+ `mask_preview_mp4`) | `video: VIDEO`, `crop_video: VIDEO` | `video: VIDEO` | `cpu` |
+| `char_swap` | `char.swap` | Единая обёртка замены персонажа (`tools/char_swap_runner.py`: по умолч. `openjutsu_grey_mannequin`, запасной `viggle_remake_fro`, варианты `alisson_preprocessor_map`, `akatz_v15`, `kobe_v1`, `alisson_v11`, `base_25_soft`) | `video: VIDEO`, `prompt: PROMPT`, `references: IMAGES` | `video: VIDEO` | `gpu` |
+| `char_swap` | `wearact.tryon` | Переодевание `WearAct-480p` (`tools/wearact_tryon.py`, `V:\WearAct\weights`, T5 offload, без `-shortest`, A/B-сравнение) | `video: VIDEO`, `garment: IMAGE`, `prompt: PROMPT` | `video: VIDEO`, `compare_video: VIDEO` | `gpu` |
 | `x2_detail` | `h3.x2_detail` | Быстрый 2× декодер из латента (опционально) | `bundle: DRAFT_BUNDLE*` | `video: VIDEO` | `gpu` |
 | `upscalers` | `upscale.relayvsr` | Пост-апскейл RelayVSR ×2 / ×4 (INT8/BF16 Flash VAE) | `video: VIDEO*` | `video: VIDEO` | `gpu` |
 | `upscalers` | `upscale.seedvr2` | Пост-апскейл SeedVR2 3B INT8 ×2 | `video: VIDEO*` | `video: VIDEO` | `gpu` |
@@ -160,7 +166,7 @@
 |---|---|
 | `GET /api/flow/engine` | Интроспекция `tela.exe` (версия, GPU, workers, presets, `mapped_flags`, `unmapped_flags`, `capabilities`). |
 | `GET /api/flow/catalog` · `POST /api/flow/catalog/refresh` | Список всех 185 моделей с отпечатками, корнями и блоком `engine`. |
-| `GET /api/flow/nodes` · `GET /api/flow/templates` | Спецификации всех активных нод (27) и шаблонов (23) со статусом `ready`. |
+| `GET /api/flow/nodes` · `GET /api/flow/templates` | Спецификации всех активных нод (34) и шаблонов (31) со статусом `ready`. |
 | `GET /api/flow/packs` · `POST /api/flow/packs/{id}/toggle` · `POST /api/flow/packs/reload` | Состояние паков, включение/отключение и горячая перезагрузка с диска. |
 | `GET /api/flow/sessions` · `POST /api/flow/sessions` · `GET /api/flow/sessions/{day}/{folder}` | Список сессий по датам, создание (`template_id` или проверенный `graph`), чтение. |
 | `PUT /api/flow/sessions/{day}/{folder}/workflow` | Сохранение графа `workflow.json` с валидацией структуры. |
@@ -311,7 +317,7 @@ C:\Python310\python.exe -m unittest studio_tests.test_tela_flow -v
 # 2. Все 13 операционных наборов тестов Studio + Workflow + Thermal + MCP + Flow
 C:\Python310\python.exe -m unittest studio_tests.test_tela_flow studio_tests.test_open_h3_regenerate studio_tests.test_thermal studio_tests.test_mcp_server studio_tests.test_task_queue studio_tests.test_structure_controls studio_tests.test_ref_image_size studio_tests.test_text_encoder_and_x2_vae studio_tests.test_accelerators studio_tests.test_hud_and_gallery studio_tests.test_motion_prompt studio_tests.test_chat_compat studio_tests.test_warm_server
 
-# 3. Загрузка всех 11 паков, 27 нод и 23 шаблонов в Python 3.12 (воркер Regenerate)
+# 3. Загрузка всех 13 паков, 34 нод и 31 шаблона в Python 3.12 (воркер Regenerate)
 .\work\regenerate\python\python.exe -c "import sys; sys.path.insert(0, r'M:\Neyrosety\Tela_MiniMax-H3'); from tela_flow.registry import FlowRegistry; from tela_flow.templates import list_templates; r=FlowRegistry(); print('PACKS=', len(r.list_packs()), 'NODES=', len(r.list_nodes()), 'TEMPLATES=', len(list_templates(r)), 'ERRS=', r._load_errors)"
 
 # 4. Проверка JS-синтаксиса, отсутствия динамического innerHTML и целостности хранилища

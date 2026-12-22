@@ -38,6 +38,8 @@ DEFAULT_SAM3_FALLBACK = Path(r"M:\Models\sam3\sam3.safetensors")
 REF2VA_CKPT = r"diffusion_models\H3\minimax_h3_ref2va_pruned_int8_convrot.safetensors"
 TEXT_ENC = r"text_encoders\H3\qwen3vl_32b_minimax_h3_int8_convrot.safetensors"
 VIDEO_VAE = r"vae\H3\minimax_h3_video_vae_fp16.safetensors"
+VIDEO_VAE_MT_FP16 = r"vae\minimax_h3_video_vae_mt_fp16.safetensors"
+VIDEO_VAE_MT_ALT = r"vae\H3\minimax_h3_video_vae_mt_fp16.safetensors"
 VIDEO_VAE_DEC = r"vae\H3\int8\minimax_h3_video_vae_int8_convrot.safetensors"
 AUDIO_VAE = r"vae\H3\minimax_h3_audio_vae_fp32.safetensors"
 TAOMATE_LORA = r"loras\H3\TaoMate-H3\KJ\minimax_h3_taomate_3step_lora_avg_rank_19_bf16.safetensors"
@@ -47,6 +49,11 @@ REF2V_TURBO_V4_LORA = r"loras\minimax_h3_turbo_v4_step600_ema_ref2va_tela.safete
 REF2V_TURBO8_LORA = r"loras\H3\Minimax-h3-Turbo\minimax_h3_ref2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors"
 REF2V_PDD8_OVERLAY = r"loras\minimax_h3_ref2va_pdd_acc_8step_tela_overlay.safetensors"
 REF2V_PDD8_LORA = r"loras\minimax_h3_ref2va_pdd_acc_8step_tela.safetensors"
+VIGGLE_SWAP_FRO_LORA = r"loras\char_swap\viggle_remake_swap_fro098.safetensors"
+AKATZ_V15_LORA = r"loras\char_swap\h3_character_swap_v1.5.safetensors"
+KOBE_V1_LORA = r"loras\char_swap\h3_character_swap_pro4500_1000.safetensors"
+ALISSON_V11_LORA = r"loras\char_swap\minimax_h3_character_swap_v1.1_ref2va_fro.safetensors"
+ALISSON_PREP_MAP_LORA = r"loras\char_swap\minimax_h3_character_swap_v1.0_preprocessor_map_fro099.safetensors"
 
 
 def _shifted_knots(steps: int, shift: float = 6.0) -> tuple[float, ...]:
@@ -102,6 +109,41 @@ LORA_PRESETS: dict[str, dict[str, Any]] = {
         "shift": "6/6",
         "default_knots": _shifted_knots(25, 6.0),
         "loras": (),
+    },
+    "akatz_v15": {
+        "label": "Akatz Character Swap v1.5:1:branch + Turbo 8-step:1:branch",
+        "shift": "12/3",
+        "default_knots": _shifted_knots(8, 12.0),
+        "loras": (
+            ("tela_models", AKATZ_V15_LORA, 1.0, "branch"),
+            ("models", REF2V_TURBO8_LORA, 1.0, "branch"),
+        ),
+    },
+    "kobe_v1": {
+        "label": "Kobe202455 Character Swap v1 (pro4500):1:branch (25 steps)",
+        "shift": "6/6",
+        "default_knots": _shifted_knots(25, 6.0),
+        "loras": (
+            ("tela_models", KOBE_V1_LORA, 1.0, "branch"),
+        ),
+    },
+    "alisson_v11": {
+        "label": "Alissonerdx Character Swap v1.1 FRO:1:branch + Turbo 8-step:1:branch",
+        "shift": "12/3",
+        "default_knots": _shifted_knots(8, 12.0),
+        "loras": (
+            ("tela_models", ALISSON_V11_LORA, 1.0, "branch"),
+            ("models", REF2V_TURBO8_LORA, 1.0, "branch"),
+        ),
+    },
+    "alisson_prep_map": {
+        "label": "Alissonerdx Preprocessor Map v1.0 FRO 0.99:1:branch + Turbo 8-step:1:branch",
+        "shift": "12/3",
+        "default_knots": _shifted_knots(8, 12.0),
+        "loras": (
+            ("tela_models", ALISSON_PREP_MAP_LORA, 1.0, "branch"),
+            ("models", REF2V_TURBO8_LORA, 1.0, "branch"),
+        ),
     },
 }
 
@@ -563,19 +605,57 @@ def resize_rgb_frame(img: np.ndarray, out_w: int, out_h: int, method: str = "aut
     return cv2.resize(img, (int(out_w), int(out_h)), interpolation=interp)
 
 
+def detect_hard_cut_at(
+    video_mp4: Path,
+    frame_a: int,
+    frame_b: int,
+    *,
+    mad_thresh: float = 28.0,
+    corr_thresh: float = 0.55,
+) -> bool:
+    """Return True when two adjacent frame indices cross a hard scene cut (blocks cross-cut CTX bleed)."""
+    try:
+        import cv2
+
+        cap = cv2.VideoCapture(str(video_mp4))
+        if not cap.isOpened():
+            return False
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(frame_a))
+        ok_a, img_a = cap.read()
+        if int(frame_b) != int(frame_a) + 1:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(frame_b))
+        ok_b, img_b = cap.read()
+        cap.release()
+        if not (ok_a and ok_b) or img_a is None or img_b is None:
+            return False
+        sa = cv2.resize(img_a, (160, 120), interpolation=cv2.INTER_AREA)
+        sb = cv2.resize(img_b, (160, 120), interpolation=cv2.INTER_AREA)
+        mad = float(np.mean(np.abs(sa.astype(np.float32) - sb.astype(np.float32))))
+        ha = cv2.calcHist([cv2.cvtColor(sa, cv2.COLOR_BGR2HSV)], [0, 1], None, [24, 16], [0, 180, 0, 256])
+        hb = cv2.calcHist([cv2.cvtColor(sb, cv2.COLOR_BGR2HSV)], [0, 1], None, [24, 16], [0, 180, 0, 256])
+        cv2.normalize(ha, ha)
+        cv2.normalize(hb, hb)
+        corr = float(cv2.compareHist(ha, hb, cv2.HISTCMP_CORREL))
+        return bool(mad >= mad_thresh or corr <= corr_thresh)
+    except Exception:
+        return False
+
+
 def compute_causal_overlap_count(
     prev_seg: SegmentPlan | None,
     cur_seg: SegmentPlan,
     requested_frames: int = 9,
     *,
     max_window: int = 124,
+    hard_cut: bool = False,
 ) -> int:
     """Return largest valid MiniMax-H3 causal prefix slot count in {9, 5, 1, 0} for adjacent segments.
 
     H3 causal VAE groups frames as `{0}, {1..4}, {5..8}, ...`, so 9 frames = 3 complete pinned slots.
+    When `hard_cut=True`, returns 0 so context frames from the previous shot never bleed across a cut.
     """
     req = max(0, int(requested_frames))
-    if prev_seg is None or req <= 0:
+    if prev_seg is None or req <= 0 or hard_cut:
         return 0
     if cur_seg.start_frame != prev_seg.end_frame + 1:
         return 0
@@ -584,6 +664,230 @@ def compute_causal_overlap_count(
         if budget >= valid_n:
             return valid_n
     return 0
+
+
+def build_grey_mannequin_video(
+    src_mp4: Path,
+    masks_u8: np.ndarray,
+    out_mp4: Path,
+    *,
+    blur_sigma: float = 7.5,
+    base_gray: float = 0.45,
+    luma_scale: float = 0.45,
+    bin_dir: Path = DEFAULT_BIN_DIR,
+) -> dict[str, Any]:
+    """Build OpenJutsu-style H3GreyMannequins guide video inside `masks_u8`.
+
+    Replaces masked actor pixels with `base_gray + luma_scale * GaussianBlur(luma, blur_sigma)`,
+    removing source outfit/face color while keeping pose, head turn, limbs, and scene untouched.
+    """
+    import cv2
+
+    info = probe_video(src_mp4, bin_dir / "ffprobe.exe")
+    w, h, total_f = info["width"], info["height"], info["frames"]
+    fps_s = info["r_frame_rate"]
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+
+    dec = subprocess.Popen([
+        str(bin_dir / "ffmpeg.exe"), "-nostdin", "-v", "error",
+        "-i", str(src_mp4), "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+    ], stdout=subprocess.PIPE)
+    enc = subprocess.Popen([
+        str(bin_dir / "ffmpeg.exe"), "-y", "-nostdin", "-v", "error",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", fps_s, "-i", "pipe:0",
+        "-c:v", "libx264", "-crf", "12", "-preset", "fast",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4),
+    ], stdin=subprocess.PIPE)
+    assert dec.stdout and enc.stdin
+    frame_bytes = w * h * 3
+    masked_frames = 0
+    written = 0
+    try:
+        for fi in range(total_f):
+            buf = dec.stdout.read(frame_bytes)
+            if len(buf) != frame_bytes:
+                break
+            rgb = np.frombuffer(buf, dtype=np.uint8).reshape(h, w, 3)
+            if fi < masks_u8.shape[0] and np.any(masks_u8[fi] > 127):
+                masked_frames += 1
+                m = (masks_u8[fi] > 127).astype(np.float32)
+                if m.shape != (h, w):
+                    m = cv2.resize(m, (w, h), interpolation=cv2.INTER_NEAREST)
+                f_rgb = rgb.astype(np.float32) / 255.0
+                luma = f_rgb[..., 0] * 0.299 + f_rgb[..., 1] * 0.587 + f_rgb[..., 2] * 0.114
+                luma_b = cv2.GaussianBlur(luma, (0, 0), sigmaX=float(blur_sigma))
+                grey = np.clip(float(base_gray) + float(luma_scale) * luma_b, 0.0, 1.0)[..., None]
+                alpha = cv2.GaussianBlur(m, (3, 3), 0.7)[..., None]
+                out = f_rgb * (1.0 - alpha) + grey * alpha
+                rgb_out = np.clip(np.round(out * 255.0), 0, 255).astype(np.uint8)
+            else:
+                rgb_out = rgb
+            enc.stdin.write(rgb_out.tobytes())
+            written += 1
+    finally:
+        dec.stdout.close()
+        enc.stdin.close()
+    if dec.wait() or enc.wait():
+        raise RuntimeError("FFmpeg error while generating OpenJutsu grey mannequin guide video")
+    return {"guide_mp4": str(out_mp4), "frames": written, "masked_frames": masked_frames, "blur_sigma": blur_sigma}
+
+
+def apply_detail_contrast_video(
+    src_mp4: Path,
+    out_mp4: Path,
+    *,
+    detail_contrast: float = -0.2,
+    blur_sigma: float = 6.0,
+    audio_source_mp4: Path | None = None,
+    crf: int = 16,
+    bin_dir: Path = DEFAULT_BIN_DIR,
+) -> dict[str, Any]:
+    """Apply OpenJutsu ImageDetailContrast (`img + c * (img - GaussianBlur(img, sigma))`) without `-shortest`."""
+    import cv2
+
+    info = probe_video(src_mp4, bin_dir / "ffprobe.exe")
+    w, h, total_f = info["width"], info["height"], info["frames"]
+    fps_s = info["r_frame_rate"]
+    audio_src = audio_source_mp4 if (audio_source_mp4 is not None and audio_source_mp4.is_file()) else src_mp4
+    ainfo = probe_video(audio_src, bin_dir / "ffprobe.exe")
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    dec = subprocess.Popen([
+        str(bin_dir / "ffmpeg.exe"), "-nostdin", "-v", "error",
+        "-i", str(src_mp4), "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+    ], stdout=subprocess.PIPE)
+    enc_cmd = [
+        str(bin_dir / "ffmpeg.exe"), "-y", "-nostdin", "-v", "error",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", fps_s, "-i", "pipe:0",
+    ]
+    if ainfo["has_audio"]:
+        enc_cmd.extend(["-i", str(audio_src), "-map", "0:v:0", "-map", "1:a:0", "-c:a", "copy"])
+    else:
+        enc_cmd.extend(["-map", "0:v:0"])
+    enc_cmd.extend([
+        "-c:v", "libx264", "-crf", str(int(crf)), "-preset", "fast",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4),
+    ])
+    enc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE)
+    assert dec.stdout and enc.stdin
+    frame_bytes = w * h * 3
+    c = float(detail_contrast)
+    sigma = max(0.5, float(blur_sigma))
+    written = 0
+    try:
+        for _ in range(total_f):
+            buf = dec.stdout.read(frame_bytes)
+            if len(buf) != frame_bytes:
+                break
+            f = np.frombuffer(buf, dtype=np.uint8).reshape(h, w, 3).astype(np.float32) / 255.0
+            blur = cv2.GaussianBlur(f, (0, 0), sigmaX=sigma)
+            adj = np.clip(f + c * (f - blur), 0.0, 1.0)
+            enc.stdin.write(np.clip(np.round(adj * 255.0), 0, 255).astype(np.uint8).tobytes())
+            written += 1
+    finally:
+        dec.stdout.close()
+        enc.stdin.close()
+    if dec.wait() or enc.wait():
+        raise RuntimeError("FFmpeg error while applying ImageDetailContrast")
+    return {"output_mp4": str(out_mp4), "frames": written, "detail_contrast": c, "blur_sigma": sigma}
+
+
+def compose_full_frame_raw_output(
+    orig_mp4: Path,
+    gen_raw_mp4: Path,
+    masks_u8: np.ndarray,
+    output_mp4: Path,
+    *,
+    crf: int = 16,
+    bin_dir: Path = DEFAULT_BIN_DIR,
+) -> dict[str, Any]:
+    """Use direct RAW tela.exe frames for masked frames and restore untouched empty-mask frames from `orig_mp4`.
+
+    Avoids external stitch pencil seams while keeping shots without the target actor 100% original.
+    Copies original AAC audio without `-shortest`.
+    """
+    info = probe_video(orig_mp4, bin_dir / "ffprobe.exe")
+    w, h, total_f = info["width"], info["height"], info["frames"]
+    fps_s = info["r_frame_rate"]
+    output_mp4.parent.mkdir(parents=True, exist_ok=True)
+
+    dec_o = subprocess.Popen([
+        str(bin_dir / "ffmpeg.exe"), "-nostdin", "-v", "error",
+        "-i", str(orig_mp4), "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+    ], stdout=subprocess.PIPE)
+    dec_g = subprocess.Popen([
+        str(bin_dir / "ffmpeg.exe"), "-nostdin", "-v", "error",
+        "-i", str(gen_raw_mp4), "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+    ], stdout=subprocess.PIPE)
+    enc_cmd = [
+        str(bin_dir / "ffmpeg.exe"), "-y", "-nostdin", "-v", "error",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", fps_s, "-i", "pipe:0",
+    ]
+    if info["has_audio"]:
+        enc_cmd.extend(["-i", str(orig_mp4), "-map", "0:v:0", "-map", "1:a:0", "-c:a", "copy"])
+    else:
+        enc_cmd.extend(["-map", "0:v:0"])
+    enc_cmd.extend([
+        "-c:v", "libx264", "-crf", str(int(crf)), "-preset", "fast",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(output_mp4),
+    ])
+    enc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE)
+    assert dec_o.stdout and dec_g.stdout and enc.stdin
+    frame_bytes = w * h * 3
+    gen_kept = 0
+    orig_restored = 0
+    try:
+        for fi in range(total_f):
+            bo = dec_o.stdout.read(frame_bytes)
+            bg = dec_g.stdout.read(frame_bytes)
+            if len(bo) != frame_bytes:
+                break
+            has_mask = fi < masks_u8.shape[0] and bool(np.any(masks_u8[fi] > 127))
+            if has_mask and len(bg) == frame_bytes:
+                enc.stdin.write(bg)
+                gen_kept += 1
+            else:
+                enc.stdin.write(bo)
+                orig_restored += 1
+    finally:
+        dec_o.stdout.close()
+        dec_g.stdout.close()
+        enc.stdin.close()
+    if dec_o.wait() or enc.wait():
+        raise RuntimeError("FFmpeg error while composing full-frame RAW output")
+    dec_g.wait()
+    return {
+        "mode": "full_frame_raw",
+        "total_frames": gen_kept + orig_restored,
+        "generated_frames": gen_kept,
+        "restored_orig_frames": orig_restored,
+        "output": str(output_mp4),
+    }
+
+
+def write_full_mask_video(
+    masks_u8: np.ndarray,
+    out_mp4: Path,
+    *,
+    fps: float = 24.0,
+    bin_dir: Path = DEFAULT_BIN_DIR,
+) -> None:
+    """Encode binary uint8 `[T, H, W]` mask archive as H.264 grayscale-RGB MP4 for full-frame tela.exe runs."""
+    t, h, w = masks_u8.shape
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    enc = subprocess.Popen([
+        str(bin_dir / "ffmpeg.exe"), "-y", "-nostdin", "-v", "error",
+        "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{w}x{h}", "-r", f"{float(fps):g}", "-i", "pipe:0",
+        "-c:v", "libx264", "-crf", "10", "-preset", "fast",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4),
+    ], stdin=subprocess.PIPE)
+    assert enc.stdin
+    try:
+        for fi in range(t):
+            enc.stdin.write(np.where(masks_u8[fi] > 127, 255, 0).astype(np.uint8).tobytes())
+    finally:
+        enc.stdin.close()
+    if enc.wait():
+        raise RuntimeError("FFmpeg error while encoding full-frame mask video")
 
 
 def parse_frame_ranges(text: str, frames: int) -> list[int]:
@@ -1997,6 +2301,12 @@ def build_tela_refine_command(
     lora_specs: list[str] | None = None,
     tela_models: Path = DEFAULT_TELA_MODELS,
     audio_path: Path | None = None,
+    vae_decode: str = "auto",
+    video_vae_decode: Path | None = None,
+    video_refs: list[Path] | None = None,
+    cfg: float = 1.0,
+    prompt_neg: str = "",
+    full_frame_no_window: bool = False,
 ) -> list[str]:
     if lora_preset not in LORA_PRESETS:
         raise ValueError(f"Unknown lora_preset {lora_preset!r}; expected one of {tuple(LORA_PRESETS)}")
@@ -2015,19 +2325,54 @@ def build_tela_refine_command(
     )
     if not resolved_loras:
         resolved_loras = ["none"]
+    vae_dec_mode = str(vae_decode or "auto").strip().lower()
+    if vae_dec_mode not in ("auto", "int8", "fp16"):
+        raise ValueError(f"Invalid vae_decode {vae_decode!r}; expected 'auto', 'int8', or 'fp16'")
+    enc_path = models / VIDEO_VAE
+    def _find_mt_vae() -> Path | None:
+        cands = [models / VIDEO_VAE_MT_FP16, models / VIDEO_VAE_MT_ALT]
+        if models.resolve() in {DEFAULT_MODELS_DIR.resolve(), DEFAULT_TELA_MODELS.resolve()}:
+            cands.append(tela_models / VIDEO_VAE_MT_FP16)
+        for cand in cands:
+            if cand.is_file():
+                return cand
+        return None
+    if video_vae_decode is not None:
+        dec_path = video_vae_decode
+        if vae_dec_mode == "auto":
+            dec_quant = "int8:bf16" if "int8" in dec_path.name.lower() else "fp16"
+        else:
+            dec_quant = "fp16" if vae_dec_mode == "fp16" else "int8:bf16"
+        if dec_quant == "fp16" and not enc_path.is_file():
+            enc_path = video_vae_decode
+    elif vae_dec_mode == "int8":
+        dec_path = models / VIDEO_VAE_DEC
+        dec_quant = "int8:bf16"
+    elif vae_dec_mode == "fp16":
+        mt_vae = _find_mt_vae()
+        dec_path = mt_vae if mt_vae is not None else (models / VIDEO_VAE)
+        dec_quant = "fp16"
+    else:
+        mt_vae = _find_mt_vae()
+        if mt_vae is not None:
+            dec_path = mt_vae
+            dec_quant = "fp16"
+        else:
+            dec_path = models / VIDEO_VAE_DEC
+            dec_quant = "int8:bf16"
     padded_f = h3_padded_frames(frames)
     cmd = [
         str(bin_dir / "tela.exe"), "render",
         "--models", str(models),
         "--checkpoint", str(models / REF2VA_CKPT),
         "--text-encoder", str(models / TEXT_ENC),
-        "--video-vae", str(models / VIDEO_VAE),
-        "--video-vae-decode", str(models / VIDEO_VAE_DEC),
+        "--video-vae", str(enc_path),
+        "--video-vae-decode", str(dec_path),
         "--audio-vae", str(models / AUDIO_VAE),
         "--device", str(device),
         "--quant", "dit=int8",
         "--quant", "text=int8",
-        "--quant", "vae-video-dec=int8:bf16",
+        "--quant", f"vae-video-dec={dec_quant}",
     ]
     if refs:
         cmd.extend(["--quant", "vae-video-enc=fp16"])
@@ -2045,6 +2390,9 @@ def build_tela_refine_command(
     soft = float(diff_diffusion_softness)
     if not math.isfinite(soft) or soft < 0.0 or soft > 1.0:
         raise ValueError(f"diff_diffusion_softness must be in [0, 1], got {diff_diffusion_softness!r}")
+    eff_cfg = float(cfg)
+    if eff_cfg > 1.0 and not str(prompt_neg or "").strip():
+        raise ValueError("tela.exe requires a non-empty --prompt-neg whenever --cfg > 1.0")
     cmd.extend([
         "--canvas", str(crop_rgb_mp4),
         "--mask", mask_spec,
@@ -2055,7 +2403,7 @@ def build_tela_refine_command(
         "--sampler", "euler",
         "--knots", ",".join(f"{k:g}" for k in knots),
         "--shift", str(lp["shift"]),
-        "--cfg", "1",
+        "--cfg", f"{eff_cfg:g}",
         "--spark", spark,
         "--ref-tokens", "full",
         "--seed", str(int(seed)),
@@ -2063,14 +2411,20 @@ def build_tela_refine_command(
         "--preview", "off",
         "--metadata", "none",
     ])
+    if str(prompt_neg or "").strip():
+        cmd.extend(["--prompt-neg", str(prompt_neg).strip()])
     if soft > 0.0:
         cmd.extend(["--diff-diffusion-softness", f"{soft:g}"])
     if not mask_token_align:
         cmd.extend(["--mask-token-align", "off"])
-    if padded_f > 124:
+    if full_frame_no_window:
+        cmd.extend(["--window-frames", "0"])
+    elif padded_f > 124:
         cmd.extend(["--window-frames", "124", "--window-overlap", "22", "--window-rope", "local", "--window-blend", "average"])
     if audio_path is not None:
         cmd.extend(["--audio", str(audio_path)])
+    for vref in (video_refs or []):
+        cmd.extend(["--ref", str(vref)])
     for ref in refs:
         cmd.extend(["--ref", f"{ref}:max"])
     cmd.extend(["-o", str(output_mp4)])
@@ -2162,7 +2516,7 @@ def stitch_segments_into_video(
             enc_cmd.extend(["-map", "0:v:0"])
         enc_cmd.extend([
             "-c:v", "libx264", "-crf", str(int(crf)), "-preset", "fast",
-            "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-shortest", str(tmp_mp4),
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp_mp4),
         ])
         enc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE)
         assert dec.stdout and enc.stdin
@@ -2468,6 +2822,10 @@ def _format_sam3_preflight(
     refs: list[Path],
     plans: list[SegmentPlan],
     warnings: list[str],
+    replace_mode: str = "standard",
+    full_frame: bool = False,
+    detail_contrast: float = 0.0,
+    cfg: float = 1.0,
 ) -> str:
     sg = stitch_grow_px if stitch_grow_px >= 0 else grow_px
     sf = stitch_feather_px if stitch_feather_px >= 0 else feather_px
@@ -2498,6 +2856,7 @@ def _format_sam3_preflight(
         f"stitch_mask(grow={sg}px, feather={sf}px, crop-scaled) | min_seg={min_segment_frames}f",
         f"  Mask repair: close={mask_close_px}px | smooth={mask_smooth_frames}f | cleanup=({mask_cleanup_method}, s={mask_cleanup_shrink}, a={mask_cleanup_min_area}, mf={mask_cleanup_min_frames}) | color_ema={color_smooth_alpha:g} | fade={fade_frames}f",
         f"  LoRA preset [{lora_preset}]: {lora_desc} | dd={diff_diffusion}(soft={diff_diffusion_softness:g}) | tok32={mask_token_align} | Spark: {spark} | CodecOPSD: full",
+        f"  Replace: mode={replace_mode} | full_frame={str(full_frame).lower()} | cfg={cfg:g} | detail_contrast={detail_contrast:g}",
         f"  Knots: {','.join(f'{k:g}' for k in knots)} | denoise={denoise:g} | refs={len(refs)} (:max)",
         f"  Active segments ({len(plans)}): "
         + ", ".join(
@@ -2630,6 +2989,18 @@ def main(argv: list[str] | None = None) -> int:
                        help="Phantom end-frame rent weight [0..1] for --crop-planner lp_tracked.")
     p_run.add_argument("--reverse-shot", action="store_true",
                        help="Run tela.exe on temporally reversed segment frames (re-padded at new tail) and reverse back.")
+    p_run.add_argument("--replace-mode", choices=("standard", "grey_mannequin"), default="standard",
+                       help="standard (default) or grey_mannequin (OpenJutsu H3GreyMannequins blurred grey <Video 1> guide).")
+    p_run.add_argument("--full-frame", action="store_true",
+                       help="Run a single full-frame canvas pass (--window-frames 0, RAW output restoring empty-mask frames from source).")
+    p_run.add_argument("--detail-contrast", type=float, default=0.0,
+                       help="Optional OpenJutsu ImageDetailContrast post-filter (e.g. -0.2 for soft 1980s VHS match; 0 disables).")
+    p_run.add_argument("--detail-contrast-sigma", type=float, default=6.0,
+                       help="Gaussian blur sigma for --detail-contrast (default: 6.0).")
+    p_run.add_argument("--cfg", type=float, default=1.0,
+                       help="CFG scale (default: 1.0; >1.0 requires non-empty --prompt-neg).")
+    p_run.add_argument("--prompt-neg", default="",
+                       help="Negative prompt (required when --cfg > 1.0).")
     p_run.add_argument("--seed", type=int, default=202620)
     p_run.add_argument("--device", type=int, default=0)
     p_run.add_argument("--spark", choices=("off", "on"), default="off")
@@ -2666,6 +3037,12 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--score-threshold", type=float, default=0.30)
     p_run.add_argument("--anchor-frame", type=int, default=0)
     p_run.add_argument("--no-color-match", action="store_true")
+    p_run.add_argument("--vae-decode", choices=("auto", "int8", "fp16"), default="auto",
+                       help="Video VAE decoder precision (default: auto keeps int8:bf16 unless --video-vae is FP16).")
+    p_run.add_argument("--video-vae", type=Path, default=None,
+                       help="Optional custom video VAE checkpoint (FP16 overrides encode+decode, INT8 overrides decode).")
+    p_run.add_argument("--stitch-crf", type=int, default=16,
+                       help="Final stitched H.264 CRF (use 10..12 for HQ master).")
     p_run.add_argument("--allow-box-clip", action="store_true",
                        help="Allow running even when MASK_CLIPPED_BY_BOX detects mask pixels outside src_box.")
     p_run.add_argument("--preview-only", action="store_true",
@@ -2788,13 +3165,18 @@ def main(argv: list[str] | None = None) -> int:
     pad_factor = float(args.pad_factor) if args.pad_factor > 0 else float(preset["pad_factor"])
     lp_knots = LORA_PRESETS[args.lora_preset]["default_knots"]
     knots = _parse_knots(args.knots) if args.knots else tuple(lp_knots if lp_knots is not None else preset["knots"])
-    grow_px = int(args.grow_px) if args.grow_px >= 0 else int(preset["grow_px"])
-    feather_px = int(args.feather_px) if args.feather_px >= 0 else int(preset["feather_px"])
+    if args.replace_mode == "grey_mannequin":
+        grow_px = int(args.grow_px) if args.grow_px >= 0 else 24
+        feather_px = int(args.feather_px) if args.feather_px >= 0 else 14
+        diff_diffusion_softness = float(args.diff_diffusion_softness) if float(args.diff_diffusion_softness) >= 0.0 else 0.55
+    else:
+        grow_px = int(args.grow_px) if args.grow_px >= 0 else int(preset["grow_px"])
+        feather_px = int(args.feather_px) if args.feather_px >= 0 else int(preset["feather_px"])
+        diff_diffusion_softness = float(args.diff_diffusion_softness) if float(args.diff_diffusion_softness) >= 0.0 else float(preset.get("diff_diffusion_softness", 0.2))
     stitch_grow_px = int(args.stitch_grow_px) if args.stitch_grow_px >= 0 else int(preset.get("stitch_grow_px", grow_px))
     stitch_feather_px = int(args.stitch_feather_px) if args.stitch_feather_px >= 0 else int(preset.get("stitch_feather_px", feather_px))
     mask_close_px = int(args.mask_close_px) if args.mask_close_px >= 0 else int(preset.get("mask_close_px", 0))
     diff_diffusion = str(args.diff_diffusion) if args.diff_diffusion is not None else str(preset.get("diff_diffusion", "on"))
-    diff_diffusion_softness = float(args.diff_diffusion_softness) if float(args.diff_diffusion_softness) >= 0.0 else float(preset.get("diff_diffusion_softness", 0.2))
     grow_shape = str(args.grow_shape) if args.grow_shape is not None else str(preset.get("grow_shape", "round"))
     feather_mode = str(args.feather_mode) if args.feather_mode is not None else str(preset.get("feather_mode", "outward"))
     denoise = float(args.denoise) if args.denoise > 0 else float(preset["denoise"])
@@ -2818,6 +3200,12 @@ def main(argv: list[str] | None = None) -> int:
             "lp_min_padding": float(args.lp_min_padding),
             "lp_end_tightening": float(args.lp_end_tightening),
             "reverse_shot": bool(args.reverse_shot),
+            "replace_mode": args.replace_mode,
+            "full_frame": bool(args.full_frame),
+            "detail_contrast": float(args.detail_contrast),
+            "detail_contrast_sigma": float(args.detail_contrast_sigma),
+            "cfg": float(args.cfg),
+            "prompt_neg": str(args.prompt_neg),
             "knots": list(knots),
             "grow_px": grow_px,
             "feather_px": feather_px,
@@ -2849,6 +3237,9 @@ def main(argv: list[str] | None = None) -> int:
             "min_segment_frames": int(args.min_segment_frames),
             "max_gap": int(args.max_gap),
             "spark": args.spark,
+            "vae_decode": args.vae_decode,
+            "video_vae": str(args.video_vae) if args.video_vae is not None else "",
+            "stitch_crf": int(args.stitch_crf),
             "refs": [str(r) for r in args.ref],
             "masks_npz": [str(p) for p in union_list] if union_list else str(masks_npz),
             "work_dir": str(work_dir),
@@ -2971,6 +3362,8 @@ def main(argv: list[str] | None = None) -> int:
         denoise=denoise, spark=args.spark,
         min_segment_frames=int(args.min_segment_frames), refs=args.ref,
         plans=plans, warnings=seg_warns,
+        replace_mode=args.replace_mode, full_frame=bool(args.full_frame),
+        detail_contrast=float(args.detail_contrast), cfg=float(args.cfg),
     ), flush=True)
 
     mask_preview_mp4 = args.preview_mp4 or args.output.with_name(f"{args.output.stem}_mask_preview.mp4")
@@ -3038,102 +3431,182 @@ def main(argv: list[str] | None = None) -> int:
     env["TMPDIR"] = str(DEFAULT_TEMP_DIR)
     env["TELA_MODELS"] = str(DEFAULT_TELA_MODELS)
     env["TELA_CACHE"] = r"V:\Tela_Cache"
+    if not env.get("TELA_VRAM_BUDGET"):
+        env["TELA_VRAM_BUDGET"] = "18gb"
+    if not env.get("TELA_GPU_LIMIT"):
+        env["TELA_GPU_LIMIT"] = "80"
     env.pop("CUDA_VISIBLE_DEVICES", None)
 
     causal_ovl_applied: dict[str, int] = {}
-    prev_seg_done: tuple[SegmentPlan, Path] | None = None
-    for seg in plans:
-        s_rgb = work_dir / f"seg_{seg.index:02d}_rgb.mp4"
-        s_msk = work_dir / f"seg_{seg.index:02d}_mask.mp4"
-        s_out = work_dir / f"seg_{seg.index:02d}_refined.mp4"
-        ctx_n = (
-            0
-            if args.reverse_shot or prev_seg_done is None
-            else compute_causal_overlap_count(prev_seg_done[0], seg, int(args.causal_overlap_frames))
-        )
-        if ctx_n > 0 and prev_seg_done is not None:
-            total_run_f = extract_continuation_context_crops(
-                args.input, masks_u8, prev_seg_done[0], prev_seg_done[1], seg, ctx_n,
-                s_rgb, s_msk,
-                fps=fps,
-                mask_overrides=mask_overrides,
-                mask_smooth_frames=int(args.mask_smooth_frames),
-                mask_close_px=mask_close_px,
-                stitch_grow_px=stitch_grow_px,
-                stitch_feather_px=stitch_feather_px,
-                scale_to_source=True,
-                binarize_mask=(feather_px <= 0),
-                resize_method=args.crop_resize_method,
-                bin_dir=args.bin,
-            )
-            run_out = work_dir / f"seg_{seg.index:02d}_refined_ctx.mp4"
-            causal_ovl_applied[f"s{seg.index}"] = ctx_n
-        else:
-            extract_segment_crops(
-                args.input, masks_u8, seg, s_rgb, s_msk,
-                fps=fps,
-                mask_overrides=mask_overrides,
-                mask_smooth_frames=int(args.mask_smooth_frames),
-                mask_close_px=mask_close_px,
-                binarize_mask=(feather_px <= 0),
-                resize_method=args.crop_resize_method,
-                bin_dir=args.bin,
-            )
-            total_run_f = seg.frame_count
-            run_out = s_out
-        run_rgb, run_msk = s_rgb, s_msk
-        if args.reverse_shot:
-            padded_f = h3_padded_frames(seg.frame_count)
-            run_rgb = work_dir / f"seg_{seg.index:02d}_rgb_rev.mp4"
-            run_msk = work_dir / f"seg_{seg.index:02d}_mask_rev.mp4"
-            run_out = work_dir / f"seg_{seg.index:02d}_refined_rev.mp4"
-            reverse_segment_video_and_pad(s_rgb, run_rgb, seg.frame_count, padded_f, is_mask=False, fps=fps, bin_dir=args.bin)
-            reverse_segment_video_and_pad(s_msk, run_msk, seg.frame_count, padded_f, is_mask=True, fps=fps, bin_dir=args.bin)
+    hard_cuts_skipped: list[str] = []
+    gm_guide_mp4: Path | None = None
+    if args.replace_mode == "grey_mannequin":
+        gm_guide_mp4 = work_dir / "grey_mannequin_guide.mp4"
+        gm_rep = build_grey_mannequin_video(args.input, masks_u8, gm_guide_mp4, bin_dir=args.bin)
+        print(f"[sam3] Built OpenJutsu grey mannequin <Video 1> guide: {gm_guide_mp4} ({gm_rep['masked_frames']}/{gm_rep['frames']} masked frames)", flush=True)
+
+    if args.full_frame:
+        src_info = probe_video(args.input, args.bin / "ffprobe.exe")
+        full_mask_mp4 = work_dir / "full_frame_mask.mp4"
+        write_full_mask_video(masks_u8, full_mask_mp4, fps=fps, bin_dir=args.bin)
+        raw_out = work_dir / f"{args.output.stem}_full_raw.mp4"
         cmd = build_tela_refine_command(
             models=args.models, bin_dir=args.bin,
-            crop_rgb_mp4=run_rgb, crop_mask_mp4=run_msk,
-            prompt_file=args.prompt_file, output_mp4=run_out,
-            crop_w=seg.crop_w, crop_h=seg.crop_h, frames=total_run_f,
+            crop_rgb_mp4=args.input, crop_mask_mp4=full_mask_mp4,
+            prompt_file=args.prompt_file, output_mp4=raw_out,
+            crop_w=src_info["width"], crop_h=src_info["height"], frames=src_info["frames"],
             knots=knots, grow_px=grow_px, feather_px=feather_px, denoise=denoise,
-            refs=args.ref, seed=args.seed + seg.index, device=args.device,
+            refs=args.ref, seed=args.seed, device=args.device,
             spark=args.spark, diff_diffusion=diff_diffusion,
             diff_diffusion_softness=diff_diffusion_softness,
             mask_token_align=(args.mask_token_align == "on"),
-            grow_shape=grow_shape,
-            feather_mode=feather_mode,
+            grow_shape=grow_shape, feather_mode=feather_mode,
             lora_preset=args.lora_preset,
             lora_strength=float(args.lora_strength), lora_file=args.lora_file,
             lora_mode=args.lora_mode, lora_specs=resolved_lora_specs, audio_path=silence_wav,
+            vae_decode=str(args.vae_decode), video_vae_decode=args.video_vae,
+            video_refs=[gm_guide_mp4] if gm_guide_mp4 is not None else None,
+            cfg=float(args.cfg), prompt_neg=str(args.prompt_neg),
+            full_frame_no_window=True,
         )
-        tag_s = " [REV]" if args.reverse_shot else (f" [CTX={ctx_n}f]" if ctx_n > 0 else "")
-        print(f"[sam3] Refining seg {seg.index}{tag_s} f{seg.start_frame}..f{seg.end_frame} ({total_run_f}f @ {seg.crop_w}x{seg.crop_h})", flush=True)
+        print(f"[sam3] Full-frame 1-pass ({args.replace_mode}) {src_info['frames']}f @ {src_info['width']}x{src_info['height']} -> {raw_out}", flush=True)
         subprocess.run(cmd, cwd=str(ROOT), env=env, check=True)
-        if args.reverse_shot:
-            unreverse_segment_video(run_out, s_out, seg.frame_count, fps=fps, bin_dir=args.bin)
-        elif ctx_n > 0:
-            subprocess.run([
-                str(args.bin / "ffmpeg.exe"), "-y", "-nostdin", "-v", "error",
-                "-i", str(run_out), "-vf", f"trim=start_frame={ctx_n}:end_frame={total_run_f},setpts=PTS-STARTPTS",
-                "-c:v", "libx264", "-crf", "8", "-preset", "fast", "-pix_fmt", "yuv420p", str(s_out),
-            ], check=True)
-        seg_outputs.append((seg, s_out))
-        prev_seg_done = (seg, s_out)
+        dc_val = float(args.detail_contrast)
+        composed_target = (work_dir / f"{args.output.stem}_composed_pre_dc.mp4") if abs(dc_val) > 1e-4 else args.output
+        stitch_rep = compose_full_frame_raw_output(args.input, raw_out, masks_u8, composed_target, crf=int(args.stitch_crf), bin_dir=args.bin)
+        if abs(dc_val) > 1e-4:
+            dc_rep = apply_detail_contrast_video(
+                composed_target, args.output, detail_contrast=dc_val,
+                blur_sigma=float(args.detail_contrast_sigma), audio_source_mp4=args.input,
+                crf=int(args.stitch_crf), bin_dir=args.bin,
+            )
+            stitch_rep["detail_contrast"] = dc_rep
+    else:
+        prev_seg_done: tuple[SegmentPlan, Path] | None = None
+        for seg in plans:
+            s_rgb = work_dir / f"seg_{seg.index:02d}_rgb.mp4"
+            s_msk = work_dir / f"seg_{seg.index:02d}_mask.mp4"
+            s_out = work_dir / f"seg_{seg.index:02d}_refined.mp4"
+            is_cut = False
+            if (not args.reverse_shot) and prev_seg_done is not None and seg.start_frame == prev_seg_done[0].end_frame + 1:
+                is_cut = detect_hard_cut_at(args.input, prev_seg_done[0].end_frame, seg.start_frame)
+                if is_cut:
+                    tag_cut = f"s{prev_seg_done[0].index}->s{seg.index}(f{prev_seg_done[0].end_frame}->f{seg.start_frame})"
+                    hard_cuts_skipped.append(tag_cut)
+                    print(f"[sam3] Hard cut detected at {tag_cut}; skipping CTX overlap.", flush=True)
+            ctx_n = (
+                0
+                if args.reverse_shot or prev_seg_done is None
+                else compute_causal_overlap_count(prev_seg_done[0], seg, int(args.causal_overlap_frames), hard_cut=is_cut)
+            )
+            if ctx_n > 0 and prev_seg_done is not None:
+                total_run_f = extract_continuation_context_crops(
+                    args.input, masks_u8, prev_seg_done[0], prev_seg_done[1], seg, ctx_n,
+                    s_rgb, s_msk,
+                    fps=fps,
+                    mask_overrides=mask_overrides,
+                    mask_smooth_frames=int(args.mask_smooth_frames),
+                    mask_close_px=mask_close_px,
+                    stitch_grow_px=stitch_grow_px,
+                    stitch_feather_px=stitch_feather_px,
+                    scale_to_source=True,
+                    binarize_mask=(feather_px <= 0),
+                    resize_method=args.crop_resize_method,
+                    bin_dir=args.bin,
+                )
+                run_out = work_dir / f"seg_{seg.index:02d}_refined_ctx.mp4"
+                causal_ovl_applied[f"s{seg.index}"] = ctx_n
+            else:
+                extract_segment_crops(
+                    args.input, masks_u8, seg, s_rgb, s_msk,
+                    fps=fps,
+                    mask_overrides=mask_overrides,
+                    mask_smooth_frames=int(args.mask_smooth_frames),
+                    mask_close_px=mask_close_px,
+                    binarize_mask=(feather_px <= 0),
+                    resize_method=args.crop_resize_method,
+                    bin_dir=args.bin,
+                )
+                total_run_f = seg.frame_count
+                run_out = s_out
+            run_rgb, run_msk = s_rgb, s_msk
+            seg_vrefs: list[Path] | None = None
+            if gm_guide_mp4 is not None:
+                seg_gm = work_dir / f"seg_{seg.index:02d}_grey_guide.mp4"
+                seg_gm_msk = work_dir / f"seg_{seg.index:02d}_grey_mask_unused.mp4"
+                extract_segment_crops(
+                    gm_guide_mp4, masks_u8, seg, seg_gm, seg_gm_msk,
+                    fps=fps, mask_overrides=mask_overrides, mask_smooth_frames=1,
+                    mask_close_px=0, binarize_mask=False, resize_method=args.crop_resize_method, bin_dir=args.bin,
+                )
+                seg_vrefs = [seg_gm]
+            if args.reverse_shot:
+                padded_f = h3_padded_frames(seg.frame_count)
+                run_rgb = work_dir / f"seg_{seg.index:02d}_rgb_rev.mp4"
+                run_msk = work_dir / f"seg_{seg.index:02d}_mask_rev.mp4"
+                run_out = work_dir / f"seg_{seg.index:02d}_refined_rev.mp4"
+                reverse_segment_video_and_pad(s_rgb, run_rgb, seg.frame_count, padded_f, is_mask=False, fps=fps, bin_dir=args.bin)
+                reverse_segment_video_and_pad(s_msk, run_msk, seg.frame_count, padded_f, is_mask=True, fps=fps, bin_dir=args.bin)
+            cmd = build_tela_refine_command(
+                models=args.models, bin_dir=args.bin,
+                crop_rgb_mp4=run_rgb, crop_mask_mp4=run_msk,
+                prompt_file=args.prompt_file, output_mp4=run_out,
+                crop_w=seg.crop_w, crop_h=seg.crop_h, frames=total_run_f,
+                knots=knots, grow_px=grow_px, feather_px=feather_px, denoise=denoise,
+                refs=args.ref, seed=args.seed + seg.index, device=args.device,
+                spark=args.spark, diff_diffusion=diff_diffusion,
+                diff_diffusion_softness=diff_diffusion_softness,
+                mask_token_align=(args.mask_token_align == "on"),
+                grow_shape=grow_shape,
+                feather_mode=feather_mode,
+                lora_preset=args.lora_preset,
+                lora_strength=float(args.lora_strength), lora_file=args.lora_file,
+                lora_mode=args.lora_mode, lora_specs=resolved_lora_specs, audio_path=silence_wav,
+                vae_decode=str(args.vae_decode),
+                video_vae_decode=args.video_vae,
+                video_refs=seg_vrefs,
+                cfg=float(args.cfg),
+                prompt_neg=str(args.prompt_neg),
+            )
+            tag_s = " [REV]" if args.reverse_shot else (f" [CTX={ctx_n}f]" if ctx_n > 0 else "")
+            print(f"[sam3] Refining seg {seg.index}{tag_s} f{seg.start_frame}..f{seg.end_frame} ({total_run_f}f @ {seg.crop_w}x{seg.crop_h})", flush=True)
+            subprocess.run(cmd, cwd=str(ROOT), env=env, check=True)
+            if args.reverse_shot:
+                unreverse_segment_video(run_out, s_out, seg.frame_count, fps=fps, bin_dir=args.bin)
+            elif ctx_n > 0:
+                subprocess.run([
+                    str(args.bin / "ffmpeg.exe"), "-y", "-nostdin", "-v", "error",
+                    "-i", str(run_out), "-vf", f"trim=start_frame={ctx_n}:end_frame={total_run_f},setpts=PTS-STARTPTS",
+                    "-c:v", "libx264", "-crf", "8", "-preset", "fast", "-pix_fmt", "yuv420p", str(s_out),
+                ], check=True)
+            seg_outputs.append((seg, s_out))
+            prev_seg_done = (seg, s_out)
 
-    stitch_rep = stitch_segments_into_video(
-        args.input, masks_u8, seg_outputs, args.output,
-        grow_px=grow_px, feather_px=feather_px,
-        stitch_grow_px=stitch_grow_px,
-        stitch_feather_px=stitch_feather_px,
-        scale_to_source=True,
-        mask_close_px=mask_close_px,
-        mask_smooth_frames=int(args.mask_smooth_frames),
-        mask_overrides=mask_overrides,
-        color_match=(not args.no_color_match),
-        color_smooth_alpha=float(args.color_smooth_alpha),
-        fade_frames=int(args.fade_frames),
-        resize_method=args.crop_resize_method,
-        bin_dir=args.bin,
-    )
+        dc_val = float(args.detail_contrast)
+        stitched_target = (work_dir / f"{args.output.stem}_stitched_pre_dc.mp4") if abs(dc_val) > 1e-4 else args.output
+        stitch_rep = stitch_segments_into_video(
+            args.input, masks_u8, seg_outputs, stitched_target,
+            grow_px=grow_px, feather_px=feather_px,
+            stitch_grow_px=stitch_grow_px,
+            stitch_feather_px=stitch_feather_px,
+            scale_to_source=True,
+            mask_close_px=mask_close_px,
+            mask_smooth_frames=int(args.mask_smooth_frames),
+            mask_overrides=mask_overrides,
+            color_match=(not args.no_color_match),
+            color_smooth_alpha=float(args.color_smooth_alpha),
+            fade_frames=int(args.fade_frames),
+            resize_method=args.crop_resize_method,
+            crf=int(args.stitch_crf),
+            bin_dir=args.bin,
+        )
+        if abs(dc_val) > 1e-4:
+            dc_rep = apply_detail_contrast_video(
+                stitched_target, args.output, detail_contrast=dc_val,
+                blur_sigma=float(args.detail_contrast_sigma), audio_source_mp4=args.input,
+                crf=int(args.stitch_crf), bin_dir=args.bin,
+            )
+            stitch_rep["detail_contrast"] = dc_rep
     ba_jpg = args.output.with_name(f"{args.output.stem}_before_after.jpg")
     make_before_after_sheet(args.input, args.output, plans, ba_jpg, bin_dir=args.bin)
 
@@ -3147,6 +3620,12 @@ def main(argv: list[str] | None = None) -> int:
             "lp_min_padding": float(args.lp_min_padding),
             "lp_end_tightening": float(args.lp_end_tightening),
             "reverse_shot": bool(args.reverse_shot),
+            "replace_mode": args.replace_mode,
+            "full_frame": bool(args.full_frame),
+            "detail_contrast": float(args.detail_contrast),
+            "detail_contrast_sigma": float(args.detail_contrast_sigma),
+            "cfg": float(args.cfg),
+            "prompt_neg": str(args.prompt_neg),
             "knots": list(knots),
             "grow_px": grow_px,
             "feather_px": feather_px,
@@ -3177,8 +3656,16 @@ def main(argv: list[str] | None = None) -> int:
             "denoise": denoise,
             "max_gap": int(args.max_gap),
             "min_segment_frames": int(args.min_segment_frames),
+            "vae_decode": args.vae_decode,
+            "video_vae": str(args.video_vae) if args.video_vae is not None else "",
+            "stitch_crf": int(args.stitch_crf),
         },
         "mask_cleanup": cleanup_stats,
+        "replace_mode": args.replace_mode,
+        "full_frame": bool(args.full_frame),
+        "detail_contrast": float(args.detail_contrast),
+        "grey_mannequin_guide_mp4": str(gm_guide_mp4) if gm_guide_mp4 is not None else "",
+        "hard_cuts_skipped_ctx": hard_cuts_skipped,
         "causal_overlap_applied": causal_ovl_applied,
         "filled_gap_frames": filled_frames,
         "warnings": seg_warns,

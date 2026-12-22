@@ -554,12 +554,21 @@ def _execute_classic(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -
     }
 
 
-_TESSERA_RECIPES = ("tessera_lms", "tessera_lms_hq5", "tessera_split", "regen_std_nosharp", "turbo8_nosharp")
+_TESSERA_RECIPES = (
+    "tessera_lms_hq6",
+    "tessera_lms",
+    "tessera_lms_hq5",
+    "taomate_refvsr",
+    "tessera_refvsr_hq",
+    "tessera_split",
+    "regen_std_nosharp",
+    "turbo8_nosharp",
+)
 
 
 def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
     b, errs = _validate_bundle_input(inputs)
-    recipe = str(params.get("recipe") or "tessera_lms").strip()
+    recipe = str(params.get("recipe") or "tessera_lms_hq6").strip()
     if recipe not in _TESSERA_RECIPES:
         errs.append(f"Неизвестный рецепт Tessera: {recipe!r}")
     spatial_tile = str(params.get("spatial_tile") or "high_vram").strip().lower()
@@ -586,9 +595,12 @@ def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
     decode_mode = str(params.get("decode_mode") or "single").strip().lower()
     if decode_mode not in ("single", "tiled"):
         errs.append(f"Неизвестный режим decode_mode: {decode_mode!r}")
+    vae_decode = str(params.get("vae_decode") or "auto").strip().lower()
+    if vae_decode not in ("auto", "fp16", "int8"):
+        errs.append(f"Неизвестный режим vae_decode: {vae_decode!r}")
 
     context_border = int(params.get("context_border") if params.get("context_border") is not None else 96)
-    seam_overlap = int(params.get("seam_overlap") if params.get("seam_overlap") is not None else 64)
+    seam_overlap = int(params.get("seam_overlap") if params.get("seam_overlap") is not None else 96)
     tile_width = int(params.get("tile_width") if params.get("tile_width") is not None else 1024)
     tile_height = int(params.get("tile_height") if params.get("tile_height") is not None else 672)
     hero_min = int(params.get("hero_min") if params.get("hero_min") is not None else 896)
@@ -664,6 +676,8 @@ def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
     tessera_models: list[str] = []
     recipe_label = f"Tessera {recipe}"
     recipe_reason = ""
+    vae_dec_label = "VAE: auto"
+    is_standalone_refvsr = False
     if recipe in _TESSERA_RECIPES and knots_valid:
         rcfg = tess.resolve_recipe_config(SimpleNamespace(
             recipe=recipe,
@@ -678,8 +692,17 @@ def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
             lora=[],
             spark="auto",
         ))
+        is_standalone_refvsr = bool(rcfg.get("standalone_refvsr", False))
         head_k, tail_k = tess.split_knots_head_tail(rcfg["knots"], rcfg["fine_below_sigma"])
-        if tail_k is not None:
+        if is_standalone_refvsr:
+            recipe_label = f"1 ст. · RefVSR #452 ({rcfg['refvsr_steps']} ш.)"
+            recipe_reason = f"Автономный TaoMate-RefVSR r128 FP32 (denoise={rcfg['refvsr_denoise']:g}, Spark OFF, 0 тайловых швов)"
+            if tw != 2 * dw or th != 2 * dh:
+                warns.append(
+                    "TaoMate-RefVSR (#452) может центр-кропить неточные 2× масштабы (~5% на 1344×768→2560×1440); "
+                    "для точного 1:1 кадрирования выберите tessera_lms_hq6."
+                )
+        elif tail_k is not None:
             recipe_label = f"2 ст. · {rcfg['head_sampler']}→{rcfg['sampler']}"
             head_s = ", ".join(f"{x:g}" for x in head_k)
             tail_s = ", ".join(f"{x:g}" for x in tail_k)
@@ -688,17 +711,19 @@ def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
             recipe_label = f"1 ст. · {recipe} ({len(rcfg['knots']) - 1} ш.)"
             knot_s = ", ".join(f"{x:g}" for x in rcfg["knots"])
             recipe_reason = f"{rcfg['sampler']}: {knot_s}; Spark {'ON' if rcfg['spark'] else 'OFF'}"
-        if rcfg["knots"][0] >= 1.0 - 1e-4 and seed_mode == "global" and (plan is None or plan["count"] > 1):
+        if not is_standalone_refvsr and rcfg["knots"][0] >= 1.0 - 1e-4 and seed_mode == "global" and (plan is None or plan["count"] > 1):
             warns.append(
                 "При старте с σ=1.0 общий шум между тайлами отключается "
                 "(чтобы сохранить синхронный шум, задайте knots со стартом < 1, напр. 0.85,0.65,0.4,0.0)."
             )
-        if prompt_mode in ("auto", "scene") and recipe != "tessera_split" and rcfg["knots"][0] >= 0.85 and ref_count > 0 and (plan is None or plan["count"] > 1):
+        if not is_standalone_refvsr and prompt_mode in ("auto", "scene") and recipe != "tessera_split" and rcfg["knots"][0] >= 0.85 and ref_count > 0 and (plan is None or plan["count"] > 1):
             warns.append(
                 "Риск дубликатов (урок 001_robbie_dream): полный промпт сцены на σ≥0.85 с <Picture N> "
                 "в пустых тайлах неба/воды может клонировать лишних персонажей/котов. Для общих планов выберите prompt_mode='tile_safe'."
             )
-        rpaths = tess.resolve_recipe_paths(base_models, rcfg)
+        rpaths = tess.resolve_recipe_paths(base_models, rcfg, vae_decode=vae_decode if vae_decode in ("auto", "fp16", "int8") else "auto")
+        dec_name = rpaths["video_decoder"].name.lower()
+        vae_dec_label = "H3-VAE-MT FP16" if "mt_fp16" in dec_name else ("VAE FP16" if rpaths.get("video_decode_quant") == "fp16" else "VAE INT8")
         req_files: list[Path] = [
             worker,
             rpaths["checkpoint"],
@@ -716,8 +741,12 @@ def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
                 errs.append(f"Отсутствует вес/воркер Tessera: {p}")
 
     plan_label = (
-        f"{plan['cols']}×{plan['rows']} ({plan['count']}t, {plan['tile_w_px']}×{plan['tile_h_px']})"
-        if plan is not None else "ошибка сетки"
+        "1×1 (RefVSR #452)"
+        if is_standalone_refvsr
+        else (
+            f"{plan['cols']}×{plan['rows']} ({plan['count']}t, {plan['tile_w_px']}×{plan['tile_h_px']})"
+            if plan is not None else "ошибка сетки"
+        )
     )
     eff_vref = video_ref_crop
     if video_ref_crop == "auto" and recipe in _TESSERA_RECIPES:
@@ -725,7 +754,8 @@ def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
 
     features = [
         make_feature("recipe", recipe_label, "incompatible" if not knots_valid else "on", reason=recipe_reason),
-        make_feature("tile_plan", plan_label, "on" if plan is not None else "incompatible"),
+        make_feature("tile_plan", plan_label, "on" if (is_standalone_refvsr or plan is not None) else "incompatible"),
+        make_feature("vae_dec", vae_dec_label, "on"),
         make_feature("vae_enc", f"FP16 Ref VAE ({ref_count} реф.)" if has_refs else "FP16 Ref VAE (нет рефов)", "on" if has_refs else "off"),
         make_feature(
             "ref_size",
@@ -757,6 +787,7 @@ def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
         "seed_mode": seed_mode,
         "prompt_mode": prompt_mode,
         "decode_mode": decode_mode,
+        "vae_decode": vae_decode,
         "size_mode": str(params.get("size_mode") or "auto"),
         "target_size": target_size,
         "plan_summary": plan_label,
@@ -831,6 +862,7 @@ def _execute_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -
         "--prompt-mode", eff.get("prompt_mode", "auto"),
         "--window-frames", str(eff["window_frames"]),
         "--decode-mode", eff["decode_mode"],
+        "--vae-decode", eff.get("vae_decode", "auto"),
     ]
     if eff.get("knots"):
         cmd.extend(["--knots", str(eff["knots"])])
@@ -1030,22 +1062,25 @@ PACK = PackManifest(
                     "recipe",
                     "select",
                     "Режим / рецепт Tessera",
-                    default="tessera_lms",
+                    default="tessera_lms_hq6",
                     options=(
-                        {"value": "tessera_lms", "label": "1 ступень · Tessera LMS (Euler, 3 ш., σ=0.90→0, Spark OFF, B4p · по умолч.)"},
+                        {"value": "tessera_lms_hq6", "label": "HQ 5-step · Tessera HQ6 (Euler, 5 ш., σ=0.90→0, seam=96, Spark OFF · по умолч.)"},
+                        {"value": "tessera_lms", "label": "1 ступень · Tessera LMS (Euler, 3 ш., σ=0.90→0, Spark OFF, B4p)"},
+                        {"value": "taomate_refvsr", "label": "Fast Seamless 2× · TaoMate-RefVSR r128 (#452, 2 ш., без тайлов, 2.5× быстрее)"},
                         {"value": "tessera_lms_hq5", "label": "HQ 5-step · Tessera LMS (Euler, 5 ш., σ=0.75→0, Spark OFF, B4m)"},
+                        {"value": "tessera_refvsr_hq", "label": "1 ступень · Tessera RefVSR r128 (тайлы, 3 ш., σ=0.50→0)"},
                         {"value": "tessera_split", "label": "2 ступени · Tessera Split (ER-SDE σ=1→0.7 → Euler σ=0.7→0)"},
                         {"value": "regen_std_nosharp", "label": "1 ступень · Regenerate Std no-sharp (FL2VA, 5 шагов)"},
                         {"value": "turbo8_nosharp", "label": "1 ступень · Turbo 8-step no-sharp (FL2VA, 5 шагов)"},
                     ),
                     help=(
-                        "Выбор стратегии рефайна каждого тайла:\n"
-                        "• 1 ступень · Tessera LMS (B4p, по умолчанию, Spark OFF) — «одной кистью»: стартует с увеличенного черновика (σ=0.90) и за 3 шага Euler (0.90→0.65→0.35→0.0, LMS 0.85, dense attention) перерисовывает и восстанавливает детали: лучшая чёткость лиц (face lap_var 520.1 vs 460.6 на σ=0.75) и общий lap_var 134.6 без лишнего шума (~35–40 мин с кэшем промпта). Если на однотонном небе/море заметен стык тайлов — задайте в «Сетка σ / knots» более спокойный вариант 0.75,0.50,0.25,0.0 (B4o).\n"
-                        "• HQ 5-step · Tessera LMS (B4m, Spark OFF) — тот же рецепт на 5 шагах (0.75→0.55→0.35→0.18→0.06→0.0, dense attention): максимальная резкость (lap_var 128.8) и лучшая плавность между временными окнами (seam_l1_mean 0.0091 vs 0.0104 со Spark и 0.0782 у B2), чуть дольше (~46 мин с кэшем промпта). Для лучшей точности передавайте сфокусированный Stage 2 промпт с якорями лиц и надписей.\n"
-                        "• 2 ступени · Tessera Split — «двумя кистями» (3 шага, но 2 запуска tela на тайл):\n"
-                        "  1) «Голова» (ER-SDE, σ=1.0→0.7, LMS 0.75) — старт с чистого шума по видео-кропу и фото-рефам, чтобы перерисовать мыльные формы без «грязи» апскейла.\n"
-                        "  2) «Хвост» (Euler, σ=0.7→0.4→0.0, LMS 1.0) — точное продолжение без лишнего шума для резкой фактуры кожи и волос.\n"
-                        "  Плюс: больше шансов вытянуть замыленные лица. Минус: дольше, чуть выше риск отличий от черновика; при старте с σ=1.0 отключается общий шум между тайлами (чтобы вернуть общий шум — задайте в «Сетка σ / knots» старт < 1, напр. 0.85,0.65,0.4,0.0). На длинных клипах (>124 к.) «голова» автоматически использует window-blend=pin.\n"
+                        "Выбор стратегии рефайна Stage 2:\n"
+                        "• HQ 5-step · Tessera HQ6 (по умолчанию, Spark OFF, H3-VAE-MT FP16, seam=96) — 5 шагов Euler (0.90→0.74→0.58→0.40→0.20→0.0): "
+                        "лидер качества (реализм +91.5% lap_var, −51.7% сетки 16×16, −45% межсегментного шва; 2D +36.6% lap_var, 0 дубликатов).\n"
+                        "• 1 ступень · Tessera LMS (B4p, 3 ш., 0.90→0.65→0.35→0.0) — более быстрый 3-шаговый вариант (fallback B4o: 0.75,0.50,0.25,0.0).\n"
+                        "• Fast Seamless 2× · TaoMate-RefVSR r128 (#452, 2 ш., Spark OFF) — в 2.5× быстрее (~20 мин на 360f), 0 тайловых швов; "
+                        "для неточных 2× масштабов (1344×768→2560×1440) даёт центр-кроп ~5%, на точном 2.0× — 1:1.\n"
+                        "• HQ 5-step · Tessera LMS (B4m, σ=0.75→0) и 2 ступени · Tessera Split (ER-SDE σ=1→0.7 → Euler σ=0.7→0).\n"
                         "• Regenerate Std / Turbo 8-step no-sharp — 5-шаговые рецепты FL2VA без Sharp LoRA поверх 2D-тайлов."
                     ),
                 ),
@@ -1113,7 +1148,7 @@ PACK = PackManifest(
                     "seam_overlap",
                     "int",
                     "Шов overlap-blend (px, ×32)",
-                    default=64,
+                    default=96,
                     min=0,
                     max=256,
                     step=32,
@@ -1204,6 +1239,19 @@ PACK = PackManifest(
                     options=("single", "tiled"),
                     section="advanced",
                     help="single — декодирует собранный 2K-латент за 1 проход; tiled — режет декод на 2 полосы с мягкой сшивкой для 4K или экономии VRAM.",
+                ),
+                WidgetSpec(
+                    "vae_decode",
+                    "select",
+                    "Декодер Video VAE",
+                    default="auto",
+                    options=(
+                        {"value": "auto", "label": "Авто (H3-VAE-MT FP16 по умолч.)"},
+                        {"value": "fp16", "label": "FP16 (H3-VAE-MT / Stock FP16)"},
+                        {"value": "int8", "label": "INT8 ConvRot (быстрее)"},
+                    ),
+                    section="advanced",
+                    help="H3-VAE-MT FP16 устраняет сетку 16×16 и цветной рингинг (2D: −80.5%, реализм: −58%).",
                 ),
                 WidgetSpec(
                     "ref_image_size",

@@ -132,7 +132,7 @@
   }
   ul { margin: 4px 0 8px 0; padding-left: 18px; }
   li { margin-bottom: 3px; }
-  a {color:#164b78;break-inside:avoid} td code {overflow-wrap:anywhere;font-size:7.9pt} th:first-child{width:24%} th:last-child{width:32%} table{font-size:8.7pt;table-layout:fixed} th, td {padding: 4px 6px;} td{font-size:8.15pt} .tree{font-size:8.05pt;line-height:1.32;padding:8px 10px;} .prompt-box{font-size:8.6pt;padding:6px 10px;margin:5px 0;} h2 {margin: 11px 0 6px 0;} th:nth-child(3){width:14%} .badge{padding:1px 3px;font-size:7.3pt} h2 code {overflow-wrap:anywhere} #samples{break-inside:avoid}
+  a {color:#164b78;break-inside:avoid} td code {overflow-wrap:anywhere;font-size:7.2pt} th:first-child{width:24%} th:last-child{width:34%} table{font-size:7.8pt;table-layout:fixed;margin:5px 0 6px 0} th, td {padding: 3px 5px;} td{font-size:7.5pt;line-height:1.28} .tree{font-size:7.9pt;line-height:1.30;padding:8px 10px;} .prompt-box{font-size:8.4pt;padding:6px 10px;margin:5px 0;} h2 {margin: 9px 0 4px 0;} th:nth-child(3){width:13%} .badge{padding:1px 3px;font-size:7.0pt} h2 code {overflow-wrap:anywhere} #samples{break-inside:avoid} .hero{padding:13px 16px;margin-bottom:9px} .card{padding:7px 10px} ul{margin:2px 0 4px 0}
 </style>
 </head>
 <body>
@@ -231,11 +231,18 @@
       <td>Неон, Астра 6.3, Studio / Flow</td>
       <td>Эталон 2K <strong><code>B4p</code></strong> (<code>σ=0.90→0</code>, Spark OFF), <strong><code>Motion_Repair 0.5</code></strong> <em>(предупреждать про сдвиг траектории камеры!)</em>, pre-flight сводка улучшайзеров, защита <code>tile_safe</code> против дубликатов (<code>001_robbie_dream</code>), пределы <code>X2 VAE</code> и <code>SAM3</code> плавающая маска.</td>
     </tr>
+    <tr>
+      <td><strong>09</strong><br><a href="../09_character_and_garment_swap/README_RU.pdf"><code>09_character_and_<wbr>garment_swap/</code></a></td>
+      <td>Замена персонажа и одежды (матрица 12 систем)</td>
+      <td><span class="badge">ACTIVE v1.0</span></td>
+      <td>Неон, Астра 6.3, Studio / Flow</td>
+      <td>Единый бенчмарк <code>Dead Heat 15s (362f)</code> и <code>s1</code>: эталон <strong><code>OpenJutsu GM + base_25</code></strong> (12/12 склеек), 5 безмасковых LoRA (<code>Viggle FRO</code>, <code>Akatz v1.5</code>, <code>Kobe v1</code>, <code>Alissonerdx v1.1</code>, <code>PrepMap v1.0</code>) и <strong><code>WearAct-480p</code></strong> (одежда, <code>58.8 s</code>, <code>6.16 fps</code>).</td>
+    </tr>
   </tbody>
 </table>
 <div class="grid2" id="samples" style="margin-top:8px">
-<a href="../01_previz_blocking_animation/examples/experiment_showcase.html"><img style="width:100%;height:100px;object-fit:contain;display:block;margin-bottom:4px;background:#f1f5f9" src="../01_previz_blocking_animation/examples/11_1344_v4fl_marked.jpg" alt="Превиз v4fl_marked 1344x576"><b>01 · Открыть витрину v4fl_marked (1344 &amp; 2K)</b></a>
-<a href="../02_narrated_2d_cartoon/examples/board.html"><img style="width:100%;height:100px;object-fit:cover;display:block;margin-bottom:4px" src="../02_narrated_2d_cartoon/examples/slip.jpg" alt="Потеря опоры"><b>02 · Разобрать сцену по кадрам</b></a>
+<a href="../01_previz_blocking_animation/examples/experiment_showcase.html"><img style="width:100%;height:78px;object-fit:contain;display:block;margin-bottom:3px;background:#f1f5f9" src="../01_previz_blocking_animation/examples/11_1344_v4fl_marked.jpg" alt="Превиз v4fl_marked 1344x576"><b>01 · Открыть витрину v4fl_marked (1344 &amp; 2K)</b></a>
+<a href="../02_narrated_2d_cartoon/examples/board.html"><img style="width:100%;height:78px;object-fit:cover;display:block;margin-bottom:3px" src="../02_narrated_2d_cartoon/examples/slip.jpg" alt="Потеря опоры"><b>02 · Разобрать сцену по кадрам</b></a>
 </div>
 
 <h2 style="break-before:page;margin-top:0">3. Структура директории <code>M:\Neyrosety\Tela_MiniMax-H3\knowledge_base</code></h2>
@@ -254,7 +261,8 @@
 ├── 05_blender_to_web/                 ← Скилл #05 · blender-by-parts + blender-to-web
 ├── 06_anymachine_rigs_and_shots/      ← Скилл #06 · AnyMachine (0–1 риги) + Spinner шот
 ├── 07_banodoco_hivemind/              ← Скилл #07 · Banodoco Hivemind (read-only поиск по H3)
-└── 08_tessera_and_sam3_refinement/    ← Скилл #08 · Tessera B4p, Motion_Repair 0.5, tile_safe и SAM3</div>
+├── 08_tessera_and_sam3_refinement/    ← Скилл #08 · Tessera B4p, Motion_Repair 0.5, tile_safe и SAM3
+└── 09_character_and_garment_swap/     ← Скилл #09 · Таблица 12 систем замены персонажа и WearAct-480p</div>
 
 <h2>4. Разделение дисков и обязательные правила</h2>
 <div class="card warn">

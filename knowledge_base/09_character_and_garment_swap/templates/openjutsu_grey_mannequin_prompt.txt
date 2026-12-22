@@ -1,0 +1,29 @@
+subject_definitions:
+<Subject 1> is the stylized undead soldier character from <Picture 1> and <Picture 2>, wearing a weathered olive-drab domed steel military helmet with black five-pointed stars, brass dome rivets, a coiled bronze metal spring on the right side over the ear, and a mustard-yellow canvas chin strap with chunky brass buckle along his right cheek; bright magenta-purple curled pompadour hair sweeping up from under the front brim with matching purple sideburns; wrinkled lime-olive green skeletal skin, deep violet-purple eye sockets, fierce bulging bloodshot yellow eyes with small black pupils, upturned skull-like nose, wide snarling grin with crooked yellowed rectangular teeth, and prominent cleft chin; short-sleeved burnt-orange button-up bowling shirt with beige buttons and crisp cream eight-point starburst emblems on the chest and sleeves over a dark purple ribbed undershirt; lean muscular veined lime-olive green forearms and gnarled hands; cuffed dark indigo blue jeans and worn dark brown laced combat boots. They replace the smooth grey figure in <Video 1>, in every shot where that figure appears. Their face, hair, skin, helmet, proportions and clothing all come from <Picture 1> and <Picture 2>.
+<Subject 2> is the 1988 hallway setting, plants, round-window lab doorway, elevator, fluorescent lighting, VHS grain, muzzle flashes, smoke, black submachine gun, and the grey-suited gunman in <Video 1>, who keeps exactly his appearance from <Video 1>.
+<Video 1> is the source footage being edited, a 15.083-second section at 24 fps, in which the person to replace is shown as a smooth light-grey figure. It supplies the exact camera framing, camera movement, performance timing, body poses, crouch, head orientation, weapon action and hard cuts. The grey figure supplies movement only; face, helmet, hair, skin and clothing come from <Picture 1> and <Picture 2>.
+<Audio 1> is the synchronized original soundtrack supplied with <Video 1>, reused unchanged as the complete final soundtrack.
+
+summary:
+[video editing + reference generation + audio reuse] The target video is an edited version of <Video 1>. <Subject 1> takes the place of the smooth grey figure in every shot. Identities and complete outfits come from <Picture 1> and <Picture 2>. The source performance, camera, cuts, setting, props, muzzle flashes, smoke and soundtrack retain their timing and layout.
+
+retention_analysis:
+<Subject 1> (all shots where the grey figure appears): fully_preserved - helmet, coiled spring, yellow chin strap, purple curled hair, green snarling face, burnt-orange starburst bowling shirt, dark purple undershirt, green arms, cuffed dark indigo jeans and brown boots remain consistent while poses follow the smooth grey figure.
+<Subject 2> (setting, grey-suited gunman, SMG, muzzle flashes): fully_preserved - unchanged from <Video 1>.
+<Video 1> (edited source): partially_preserved - the grey figure is completely replaced by <Subject 1>; camera movement, shot composition, crouch, dives, gun grip, cuts and timing are retained.
+<Audio 1>: fully_copy - the original synchronized soundtrack is the complete final audio.
+
+detailed_description:
+1988 live-action horror-comedy movie footage on slightly soft analog VHS matching the grain, chroma softness, neutral fluorescent hallway lighting, and muted film contrast of <Video 1>.
+[0.0-1.7s] Wide hallway shot: <Subject 1> stands on the right firing blue-white flashes from his black SMG and dives right following the exact trajectory and analog motion blur of the grey figure, while the grey-suited gunman enters from the left.
+[1.7-6.5s] Side crouch against the white hallway wall: <Subject 1> crouches low facing right holding the black SMG across his body matching the exact crouch pose and head turn of the grey figure, casting a soft natural shadow on the white wall; his burnt-orange starburst bowling shirt, green arms, olive helmet, yellow strap, purple curl and snarling green face remain clear and fully visible as he rises and fires back across the enemy foreground gun barrel with bright blue-white muzzle flashes.
+[6.5-7.7s] Cut to the grey-suited gunman in the round-window doorway.
+[7.7-8.7s] Cut back to <Subject 1> firing his black SMG amidst smoke and muzzle flashes.
+[8.7-9.7s] Cut to the grey-suited gunman getting hit in the doorway.
+[9.8-12.4s] Over-the-shoulder from behind the grey-suited man: <Subject 1> stands full-body in front of the elevator at true human height matching the grey figure's stance, firing bursts from his black SMG.
+[12.4-14.3s] Reverse over-the-shoulder strictly from behind <Subject 1> in the right foreground facing away from the camera toward the doorway: only the back of his olive-drab steel helmet with brass rivets and black stars, messy bright magenta-purple hair and sideburns under the rear brim, back of his lime-green neck, and backlit back/sleeve of his burnt-orange starburst shirt gripping and firing the black SMG.
+[14.4-15.1s] Extreme close-up of <Subject 1>'s chest and firing right arm: burnt-orange bowling shirt with beige buttons and cream eight-point starburst emblems over dark purple undershirt, veined lime-green hand gripping the black SMG with blue-white muzzle flash and smoke.
+<Subject 1> performs every action of the grey figure at the exact same moments through the last frame; his outfit replaces the original clothing completely, blending seamlessly into the 1988 VHS aesthetic.
+
+overall_soundscape: Original synchronized hallway gunfire and ambience from <Audio 1>.
+non_diegetic_music: N/A

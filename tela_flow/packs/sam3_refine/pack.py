@@ -209,6 +209,16 @@ def _compile_sam3(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str,
     lp_min_padding = max(0.0, min(1.0, float(params.get("lp_min_padding") if params.get("lp_min_padding") is not None else 0.7)))
     lp_end_tightening = max(0.0, min(1.0, float(params.get("lp_end_tightening") if params.get("lp_end_tightening") is not None else 0.0)))
     reverse_shot = bool(params.get("reverse_shot", False))
+    replace_mode = str(params.get("replace_mode") or "standard").strip().lower()
+    if replace_mode not in ("standard", "grey_mannequin"):
+        replace_mode = "standard"
+    full_frame = bool(params.get("full_frame", False))
+    detail_contrast = max(-0.8, min(0.8, float(params.get("detail_contrast") if params.get("detail_contrast") is not None else 0.0)))
+    detail_contrast_sigma = max(0.5, min(24.0, float(params.get("detail_contrast_sigma") if params.get("detail_contrast_sigma") is not None else 6.0)))
+    cfg_val = max(1.0, min(8.0, float(params.get("cfg") if params.get("cfg") is not None else 1.0)))
+    prompt_neg = str(params.get("prompt_neg") or "").strip()
+    if cfg_val > 1.0 and not prompt_neg:
+        errs.append("При CFG > 1.0 необходимо указать непустой негативный промпт (prompt_neg).")
     denoise = float(params.get("denoise") or 0.0)
     if denoise <= 0:
         denoise = float(preset["denoise"])
@@ -217,6 +227,9 @@ def _compile_sam3(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str,
     spark = str(params.get("spark") or "off").strip().lower()
     if spark not in ("off", "on"):
         spark = "off"
+    vae_decode = str(params.get("vae_decode") or "auto").strip().lower()
+    if vae_decode not in ("auto", "fp16", "int8"):
+        vae_decode = "auto"
 
     if mode == "refine_object" and cw < 768 and ch < 768:
         warns.append("Для крупных объектов ставьте crop_size >= исходному боксу (напр. 1024×1024), иначе детали замылятся при даунскейле.")
@@ -248,6 +261,12 @@ def _compile_sam3(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str,
     ]
     if reverse_shot:
         features.append(make_feature("reverse", "Reverse Shot", "on"))
+    if replace_mode == "grey_mannequin":
+        features.append(make_feature("replace_mode", "OpenJutsu GreyM", "on"))
+    if full_frame:
+        features.append(make_feature("full_frame", "Full-Frame 1-Pass", "on"))
+    if abs(detail_contrast) > 1e-4:
+        features.append(make_feature("dc", f"DetailContrast: {detail_contrast:g}", "on"))
     effective = {
         "mode": mode,
         "track_text": track_text,
@@ -262,6 +281,12 @@ def _compile_sam3(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str,
         "lp_min_padding": lp_min_padding,
         "lp_end_tightening": lp_end_tightening,
         "reverse_shot": reverse_shot,
+        "replace_mode": replace_mode,
+        "full_frame": full_frame,
+        "detail_contrast": detail_contrast,
+        "detail_contrast_sigma": detail_contrast_sigma,
+        "cfg": cfg_val,
+        "prompt_neg": prompt_neg,
         "knots": ",".join(f"{k:g}" for k in knots),
         "grow_px": grow_px,
         "feather_px": feather_px,
@@ -290,6 +315,7 @@ def _compile_sam3(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str,
         "min_segment_frames": min_seg,
         "score_threshold": score_thr,
         "spark": spark,
+        "vae_decode": vae_decode,
         "seed": str(params.get("seed") or "202620"),
     }
     script = ROOT / "tools" / "h3_sam3_crop_stitch.py"
@@ -370,11 +396,20 @@ def _execute_sam3(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -> d
         "--seed", str(eff["seed"]),
         "--device", str(getattr(ctx, "gpu_device", 0)),
         "--spark", eff["spark"],
+        "--vae-decode", str(eff.get("vae_decode") or "auto"),
         "--models", str(resolve_base_models_root()),
         "--bin", str(BIN_DIR),
     ]
     if eff.get("reverse_shot"):
         cmd.append("--reverse-shot")
+    if str(eff.get("replace_mode") or "standard") != "standard":
+        cmd.extend(["--replace-mode", str(eff["replace_mode"])])
+    if eff.get("full_frame"):
+        cmd.append("--full-frame")
+    if abs(float(eff.get("detail_contrast") or 0.0)) > 1e-4:
+        cmd.extend(["--detail-contrast", f"{float(eff['detail_contrast']):g}", "--detail-contrast-sigma", f"{float(eff.get('detail_contrast_sigma') or 6.0):g}"])
+    if float(eff.get("cfg") or 1.0) > 1.0:
+        cmd.extend(["--cfg", f"{float(eff['cfg']):g}", "--prompt-neg", str(eff.get("prompt_neg") or "")])
     if eff.get("lora_cli_specs"):
         for lspec in eff["lora_cli_specs"]:
             cmd.extend(["--lora-spec", str(lspec)])
@@ -646,6 +681,10 @@ PACK = PackManifest(
                         {"value": "ref2v_pdd8", "label": "Ref2VA PDD-Acc 8-step"},
                         {"value": "base", "label": "Без LoRA (чистая база, 20 ш.)"},
                         {"value": "base_25", "label": "Без LoRA (чистая база, 25 ш.)"},
+                        {"value": "akatz_v15", "label": "Akatz Swap v1.5 + Turbo8 (8 ш.)"},
+                        {"value": "kobe_v1", "label": "Kobe202455 v1 (25 ш., мягкий свет)"},
+                        {"value": "alisson_v11", "label": "Alissonerdx v1.1 FRO + Turbo8 (8 ш.)"},
+                        {"value": "alisson_prep_map", "label": "Alissonerdx PrepMap v1.0 FRO + Turbo8 (8 ш.)"},
                     ),
                     help="По умолчанию taomate_lms. При проблемах/стирании: base_25 или ref2v_turbo_v4 -> ref2v_turbo8 и проверьте маску (👁 Превью маски).",
                 ),
@@ -705,6 +744,22 @@ PACK = PackManifest(
                 WidgetSpec("lp_min_padding", "slider", "LP мин. запас padding", default=0.7, min=0.0, max=1.0, step=0.05, section="advanced"),
                 WidgetSpec("lp_end_tightening", "slider", "LP сжатие на концах", default=0.0, min=0.0, max=1.0, step=0.05, section="advanced"),
                 WidgetSpec("reverse_shot", "bool", "Обратный ход (Reverse Shot)", default=False, section="advanced"),
+                WidgetSpec(
+                    "replace_mode",
+                    "select",
+                    "Режим замены (гид <Video 1>)",
+                    default="standard",
+                    options=(
+                        {"value": "standard", "label": "Стандартный (без манекена)"},
+                        {"value": "grey_mannequin", "label": "OpenJutsu Grey Mannequin (серый силуэт)"},
+                    ),
+                    section="advanced",
+                ),
+                WidgetSpec("full_frame", "bool", "Единый полнокадровый проход (15s без нарезки)", default=False, section="advanced"),
+                WidgetSpec("detail_contrast", "slider", "ImageDetailContrast (-0.2 = VHS)", default=0.0, min=-0.5, max=0.5, step=0.05, section="advanced"),
+                WidgetSpec("detail_contrast_sigma", "slider", "Сигма DetailContrast", default=6.0, min=1.0, max=16.0, step=0.5, section="advanced"),
+                WidgetSpec("cfg", "slider", "CFG (1.0 = без негатива)", default=1.0, min=1.0, max=6.0, step=0.1, section="advanced"),
+                WidgetSpec("prompt_neg", "text", "Негативный промпт (для CFG > 1.0)", default="", section="advanced"),
                 WidgetSpec("color_smooth_alpha", "slider", "EMA сглаживания цвета (1 = без)", default=0.25, min=0.05, max=1.0, step=0.05, section="advanced"),
                 WidgetSpec("fade_frames", "int", "Плавный вход/выход (кадры)", default=0, min=0, max=24, step=1, section="advanced"),
                 WidgetSpec("diff_diffusion", "select", "Diff Diffusion (в tela.exe)", default="on", options=("on", "auto", "off"), section="advanced"),
@@ -713,6 +768,18 @@ PACK = PackManifest(
                 WidgetSpec("min_segment_frames", "int", "Мин. длина сегмента (к.)", default=3, min=1, max=30, step=1, section="advanced"),
                 WidgetSpec("score_threshold", "slider", "Порог SAM3", default=0.30, min=0.05, max=0.9, step=0.05, section="advanced"),
                 WidgetSpec("spark", "select", "Spark", default="off", options=("off", "on"), section="advanced"),
+                WidgetSpec(
+                    "vae_decode",
+                    "select",
+                    "Декодер Video VAE",
+                    default="auto",
+                    options=(
+                        {"value": "auto", "label": "Авто (H3-VAE-MT FP16 по умолч.)"},
+                        {"value": "fp16", "label": "FP16 (H3-VAE-MT / Stock FP16)"},
+                        {"value": "int8", "label": "INT8 ConvRot (быстрее)"},
+                    ),
+                    section="advanced",
+                ),
                 WidgetSpec("seed", "seed", "Seed", default="202620", section="advanced"),
             ),
             resource="gpu",

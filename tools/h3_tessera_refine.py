@@ -1,4 +1,4 @@
-"""Native 2D Tessera tiled latent refinement on top of Tela 0.5.20 CLI."""
+"""Native 2D Tessera tiled latent refinement & RefVSR #452 on top of Tela 0.5.26-hq CLI."""
 
 from __future__ import annotations
 
@@ -71,6 +71,15 @@ SPATIAL_CAPS = {
 
 TAOMATE_LORA = "loras/H3/TaoMate-H3/KJ/minimax_h3_taomate_3step_lora_avg_rank_19_bf16.safetensors"
 LMS_LORA = "loras/H3/Minimax-H3-ComfyUI/loras/minimax_h3_lms_v1.0_r64.safetensors"
+REFVSR_R128_LORA = "loras/taomate_refvsr_r128_fp32.safetensors"
+VIDEO_VAE_FP16 = "vae/H3/minimax_h3_video_vae_fp16.safetensors"
+VIDEO_VAE_MT_FP16 = "vae/minimax_h3_video_vae_mt_fp16.safetensors"
+VIDEO_VAE_MT_ALT = "vae/H3/minimax_h3_video_vae_mt_fp16.safetensors"
+UPSCALER_2D_CONV_V1 = "latent_upscale_models/minimax_h3_latent_upscaler_2d_conv_v1_bf16.safetensors"
+REFVSR_UPSAMPLER_FP32 = "latent_upscale_models/taomate_refvsr_upsampler_fp32.safetensors"
+BT709_ARGS = ("-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709")
+
+_DECODE_CAP_CACHE: dict[Path, bool] = {}
 
 ZERO_HISTORY_SAMPLERS = frozenset({"lcm", "euler", "piflow", "res_2s", "euler_ancestral"})
 VALID_SAMPLERS = frozenset({
@@ -98,6 +107,39 @@ RECIPES: dict[str, dict[str, Any]] = {
         "default_spark": False,
         "loras": ((TAOMATE_LORA, 1.0, "branch"), (LMS_LORA, 0.85, "branch")),
         "fine_below_sigma": 0.0,
+    },
+    "tessera_lms_hq6": {
+        "model": "ref2va",
+        "sampler": "euler",
+        "knots": (0.90, 0.74, 0.58, 0.40, 0.20, 0.0),
+        "shift": "6/6",
+        "default_video_ref_crop": "per_tile",
+        "default_spark": False,
+        "loras": ((TAOMATE_LORA, 1.0, "branch"), (LMS_LORA, 0.85, "branch")),
+        "fine_below_sigma": 0.0,
+    },
+    "tessera_refvsr_hq": {
+        "model": "ref2va",
+        "sampler": "euler",
+        "knots": (0.50, 0.32, 0.16, 0.0),
+        "shift": "6/6",
+        "default_video_ref_crop": "per_tile",
+        "default_spark": False,
+        "loras": ((REFVSR_R128_LORA, 1.0, "branch"),),
+        "fine_below_sigma": 0.0,
+    },
+    "taomate_refvsr": {
+        "model": "ref2va",
+        "sampler": "euler",
+        "knots": (0.50, 0.25, 0.0),
+        "shift": "6/6",
+        "default_video_ref_crop": "off",
+        "default_spark": False,
+        "loras": ((REFVSR_R128_LORA, 1.0, "branch"),),
+        "fine_below_sigma": 0.0,
+        "standalone_refvsr": True,
+        "refvsr_steps": 2,
+        "refvsr_denoise": 0.5,
     },
     "tessera_split": {
         "model": "ref2va",
@@ -212,15 +254,30 @@ def export_video(
     count: int,
     width: int,
     height: int,
+    *,
+    export_crf: int = 15,
+    export_preset: str = "fast",
 ) -> None:
-    """Trim padded frames to exact draft count and mux original soundtrack."""
+    """Trim padded frames to exact draft count, enforce BT.709 signaling, and mux original soundtrack."""
     streams = probe(source, ffprobe)["streams"]
     audio_codec = next((item["codec_name"] for item in streams if item["codec_type"] == "audio"), None)
+    rendered_info = video_stream(probe(rendered, ffprobe))
+    needs_reencode = (
+        int(rendered_info["nb_frames"]) != count
+        or rendered_info.get("pix_fmt") != "yuv420p"
+        or rendered_info.get("color_space") != "bt709"
+    )
     video_options = ["-c:v", "copy"]
-    if int(video_stream(probe(rendered, ffprobe))["nb_frames"]) != count:
+    if needs_reencode:
+        vf = (
+            f"trim=end_frame={count},setpts=PTS-STARTPTS,setsar=1"
+            if int(rendered_info["nb_frames"]) != count
+            else "setsar=1"
+        )
         video_options = [
-            "-vf", f"trim=end_frame={count},setpts=PTS-STARTPTS,setsar=1",
-            "-c:v", "libx264", "-crf", "15", "-preset", "fast", "-pix_fmt", "yuv420p",
+            "-vf", vf,
+            "-c:v", "libx264", "-crf", str(int(export_crf)), "-preset", str(export_preset),
+            "-pix_fmt", "yuv420p", *BT709_ARGS,
         ]
     command(
         ffmpeg, "-nostdin", "-v", "error", "-i", rendered, "-i", source,
@@ -277,7 +334,11 @@ def save_latent_video(path: Path, array: np.ndarray) -> None:
         raise ValueError(f"Cannot save latent with shape {tuple(arr.shape)}; expected [24, T, H, W]")
     if not np.isfinite(arr).all():
         raise ValueError(f"Refusing to write non-finite latent to {path}")
-    save_np_safetensors({"video": np.ascontiguousarray(arr, dtype=np.float32)}, str(path))
+    save_np_safetensors(
+        {"video": np.ascontiguousarray(arr, dtype=np.float32)},
+        str(path),
+        metadata={"format": "tela_av_latent_v1", "family": "h3"},
+    )
 
 
 def save_guide_latent(path: Path, array: np.ndarray) -> None:
@@ -1495,7 +1556,7 @@ def parse_lora_spec(raw: str) -> tuple[str, float, str]:
 
 def resolve_recipe_config(args: argparse.Namespace) -> dict[str, Any]:
     """Merge recipe preset defaults with explicit CLI overrides."""
-    name = str(getattr(args, "recipe", "tessera_lms") or "tessera_lms")
+    name = str(getattr(args, "recipe", "tessera_lms_hq6") or "tessera_lms_hq6")
     if name not in RECIPES:
         raise ValueError(f"Unknown recipe: {name!r}")
     base = RECIPES[name]
@@ -1546,29 +1607,118 @@ def resolve_recipe_config(args: argparse.Namespace) -> dict[str, Any]:
         "hero_knots": hero_knots,
         "hero_loras": hero_loras,
         "hero_sampler": hero_sampler,
+        "standalone_refvsr": bool(base.get("standalone_refvsr", False)),
+        "refvsr_steps": int(base.get("refvsr_steps", 2)),
+        "refvsr_denoise": float(base.get("refvsr_denoise", 0.5)),
     }
 
 
-def _resolve_asset(models: Path, raw: str) -> Path:
+def binary_supports_decode(tla: Path) -> bool:
+    """Return True if `tla` supports the direct `tela decode` subcommand (PR #500+)."""
+    if is_tessera_binary(tla) or not tla.is_file():
+        return False
+    key = tla.resolve()
+    if key in _DECODE_CAP_CACHE:
+        return _DECODE_CAP_CACHE[key]
+    try:
+        proc = subprocess.run([str(tla), "decode", "--help"], capture_output=True, timeout=10)
+        ok = (proc.returncode == 0 and b"usage: tela decode" in (proc.stdout + proc.stderr))
+    except Exception:
+        ok = False
+    _DECODE_CAP_CACHE[key] = ok
+    return ok
+
+
+def _resolve_mt_video_vae(models: Path) -> Path | None:
+    """Locate H3-VAE-MT FP16 without leaking host roots into isolated temp-dir unit tests."""
+    for rel in (VIDEO_VAE_MT_FP16, VIDEO_VAE_MT_ALT):
+        cand = _resolve_asset_multi(models, rel)
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _resolve_video_decoder_opts(
+    models: Path, vae_decode: str, video_vae_override: Path | None,
+) -> tuple[str, Path]:
+    """Resolve effective `(vae_dec_quant, decoder_path)` for final Video VAE decoding."""
+    choice = str(vae_decode or "auto").strip().lower()
+    if video_vae_override is not None:
+        if choice == "auto":
+            choice = "fp16" if "fp16" in video_vae_override.name.lower() else "int8"
+        quant = "fp16" if choice == "fp16" else "int8:bf16"
+        return quant, video_vae_override
+    if choice == "int8":
+        return "int8:bf16", models / MODEL_FILES["video_decoder"]
+    mt_path = _resolve_mt_video_vae(models)
+    if choice == "auto":
+        if mt_path is not None:
+            return "fp16", mt_path
+        return "int8:bf16", models / MODEL_FILES["video_decoder"]
+    if choice == "fp16":
+        if mt_path is not None:
+            return "fp16", mt_path
+        cand = _resolve_asset_multi(models, VIDEO_VAE_FP16)
+        if cand.is_file():
+            return "fp16", cand
+        return "fp16", models / VIDEO_VAE_FP16
+    return "int8:bf16", models / MODEL_FILES["video_decoder"]
+
+
+def _resolve_asset_multi(models: Path, raw: str) -> Path:
     p = Path(raw)
-    return p if p.is_absolute() else (models / p)
+    if p.is_absolute():
+        return p
+    cand = models / p
+    if cand.is_file():
+        return cand
+    # Only fall back to alternate real model roots when `models` itself is a real model root
+    # (never mask missing-file errors inside isolated temp-dir unit tests).
+    if models.resolve() in {Path(r"M:\Models").resolve(), Path(r"V:\Tela_Models").resolve()}:
+        for root_alt in (Path(r"V:\Tela_Models"), Path(r"M:\Models")):
+            alt = root_alt / p
+            if alt.is_file():
+                return alt
+    return cand
 
 
-def resolve_recipe_paths(models: Path, cfg: dict[str, Any]) -> dict[str, Any]:
+def _resolve_upscaler_path(models: Path, override: Path | None, *, standalone_refvsr: bool = False) -> Path:
+    if override is not None:
+        return override
+    if standalone_refvsr:
+        return _resolve_asset_multi(models, REFVSR_UPSAMPLER_FP32)
+    cand_2d = _resolve_asset_multi(models, UPSCALER_2D_CONV_V1)
+    if cand_2d.is_file():
+        return cand_2d
+    return models / MODEL_FILES["upscaler"]
+
+
+def resolve_recipe_paths(
+    models: Path,
+    cfg: dict[str, Any],
+    *,
+    upscaler_override: Path | None = None,
+    vae_decode: str = "auto",
+    video_vae_override: Path | None = None,
+) -> dict[str, Any]:
     """Resolve checkpoint, codecs, upscaler, and all LoRA paths under `models`."""
     ckpt_key = "curve_base" if cfg["model"] == "ref2va" else "checkpoint"
+    dec_quant, dec_path = _resolve_video_decoder_opts(models, vae_decode, video_vae_override)
     paths: dict[str, Any] = {
         "checkpoint": models / MODEL_FILES[ckpt_key],
         "text": models / MODEL_FILES["text"],
         "vae": models / MODEL_FILES["vae"],
-        "video_decoder": models / MODEL_FILES["video_decoder"],
+        "video_decoder": dec_path,
+        "video_decode_quant": dec_quant,
         "audio_vae": models / MODEL_FILES["audio_vae"],
-        "upscaler": models / MODEL_FILES["upscaler"],
-        "loras": [(_resolve_asset(models, p), s, m) for p, s, m in cfg["loras"]],
-        "head_loras": [(_resolve_asset(models, p), s, m) for p, s, m in cfg["head_loras"]],
+        "upscaler": _resolve_upscaler_path(
+            models, upscaler_override, standalone_refvsr=bool(cfg.get("standalone_refvsr", False)),
+        ),
+        "loras": [(_resolve_asset_multi(models, p), s, m) for p, s, m in cfg["loras"]],
+        "head_loras": [(_resolve_asset_multi(models, p), s, m) for p, s, m in cfg["head_loras"]],
     }
     if cfg.get("hero_loras") is not None:
-        paths["hero_loras"] = [(_resolve_asset(models, p), s, m) for p, s, m in cfg["hero_loras"]]
+        paths["hero_loras"] = [(_resolve_asset_multi(models, p), s, m) for p, s, m in cfg["hero_loras"]]
     return paths
 
 
@@ -1690,7 +1840,7 @@ def build_tela_tile_cmd(
         "--device", str(device),
         "--quant", "dit=int8",
         "--quant", "text=int8",
-        "--quant", "vae-video-dec=int8:bf16",
+        "--quant", f"vae-video-dec={paths.get('video_decode_quant', 'int8:bf16')}",
     ]
     if ref_args:
         cmd.extend(["--quant", f"vae-video-enc={REFINE_VAE_ENCODE}"])
@@ -1751,18 +1901,120 @@ def _resolve_reference_args(
     return ref_args, meta
 
 
-def _upscale_latent(latent_4d: np.ndarray, target_w: int, target_h: int, upscaler_path: Path, device: int) -> np.ndarray:
+def build_tela_decode_cmd(
+    *,
+    tla: Path,
+    models: Path,
+    paths: dict[str, Any],
+    device: int,
+    latent_path: Path,
+    output_path: Path,
+    extra_video_args: list[str] | None = None,
+) -> list[str]:
+    """Build direct `tela decode` command (PR #500+) without loading DiT or Qwen3-VL."""
+    cmd = [
+        str(tla), "decode", str(latent_path),
+        "--models", str(models),
+        "--video-vae-decode", str(paths["video_decoder"]),
+        "--device", str(device),
+        "--quant", f"vae-video-dec={paths.get('video_decode_quant', 'int8:bf16')}",
+        "-o", str(output_path),
+    ]
+    if extra_video_args:
+        cmd.extend(extra_video_args)
+    return cmd
+
+
+def build_tela_refvsr_standalone_cmd(
+    *,
+    tla: Path,
+    models: Path,
+    paths: dict[str, Any],
+    device: int,
+    loras: list[tuple[Path, float, str]] | tuple[tuple[Path, float, str], ...],
+    input_mp4: Path,
+    target_w: int,
+    target_h: int,
+    refvsr_steps: int,
+    refvsr_denoise: float,
+    frames: int,
+    window_args: list[str],
+    sampler: str,
+    shift: str,
+    spark_on: bool,
+    audio_path: Path,
+    ref_args: list[str],
+    seed: int,
+    prompt_file: Path,
+    output_path: Path,
+) -> list[str]:
+    """Build native standalone TaoMate-RefVSR (#452) command on `tela.exe`."""
+    lu_spec = (
+        f"{paths['upscaler']}:size={target_w}x{target_h}"
+        f":steps={int(refvsr_steps)}:denoise={float(refvsr_denoise):g}"
+    )
+    cmd = [
+        str(tla), "render",
+        "--models", str(models),
+        "--video-vae", str(paths["vae"]),
+        "--video-vae-decode", str(paths["video_decoder"]),
+        "--audio-vae", str(paths["audio_vae"]),
+        "--checkpoint", str(paths["checkpoint"]),
+        "--text-encoder", str(paths["text"]),
+        "--device", str(device),
+        "--quant", "dit=int8",
+        "--quant", "text=int8",
+        "--quant", f"vae-video-dec={paths.get('video_decode_quant', 'int8:bf16')}",
+    ]
+    if ref_args:
+        cmd.extend(["--quant", f"vae-video-enc={REFINE_VAE_ENCODE}"])
+    if loras:
+        for lp, strength, mode in loras:
+            cmd.extend(["--lora", f"{lp}:{strength:g}:{mode}"])
+    else:
+        cmd.extend(["--lora", "none"])
+    cmd.extend([
+        "--canvas", str(input_mp4),
+        "--latent-upscaler", lu_spec,
+        "--frames", str(frames),
+        *window_args,
+        "--sampler", sampler,
+        "--shift", shift,
+        "--cfg", "1",
+        "--spark", spark_mode(spark_on),
+        "--audio", str(audio_path),
+        "--ref-tokens", "full",
+        *ref_args,
+        "--seed", str(seed),
+        "--prompt", "@" + str(prompt_file),
+        "--preview", "off",
+        "--crf", "0",
+        "--pix-fmt", "yuv444p",
+        "-o", str(output_path),
+    ])
+    return cmd
+
+
+def _upscale_latent(
+    latent_4d: np.ndarray,
+    target_w: int,
+    target_h: int,
+    upscaler_path: Path,
+    device: int,
+    *,
+    tier: int = 2,
+) -> np.ndarray:
     """Lazy-import PyTorch + CUDA upscaler only during live execution when `--canvas` is omitted."""
     import torch
     from h3_latent_upscale import upscale
 
     torch.cuda.set_device(device)
     ten = torch.from_numpy(np.ascontiguousarray(latent_4d, dtype=np.float32)).unsqueeze(0)
-    up = upscale(ten, target_w, target_h, upscaler_path).numpy()
+    up = upscale(ten, target_w, target_h, upscaler_path, tier=tier).numpy()
     del ten
     torch.cuda.empty_cache()
     if not np.isfinite(up).all():
-        raise RuntimeError("The 3D latent upscaler returned non-finite values")
+        raise RuntimeError("The latent upscaler returned non-finite values")
     return np.ascontiguousarray(up, dtype=np.float32)
 
 
@@ -1929,6 +2181,245 @@ def measure_overlap_diffs(entries: list[tuple[dict[str, Any], np.ndarray]]) -> l
     return results
 
 
+def _decode_latent_file(
+    *,
+    tla: Path,
+    models: Path,
+    paths: dict[str, Any],
+    device: int,
+    latent_path: Path,
+    output_mp4: Path,
+    width_px: int,
+    height_px: int,
+    frames: int,
+    win_args: list[str],
+    silence_wav: Path,
+    prompt_file: Path,
+    seed: int,
+    extra_video_args: list[str] | None,
+    dec_env: dict[str, str],
+) -> None:
+    """Decode one latent file via direct `tela decode` (PR #500+) or render fallback."""
+    if binary_supports_decode(tla):
+        cmd = build_tela_decode_cmd(
+            tla=tla, models=models, paths=paths, device=device,
+            latent_path=latent_path, output_path=output_mp4,
+            extra_video_args=extra_video_args,
+        )
+    else:
+        cmd = build_tela_tile_cmd(
+            tla=tla, models=models, paths=paths, device=device,
+            loras=(), canvas_path=latent_path, width_px=width_px, height_px=height_px,
+            frames=frames, window_args=win_args, sampler="euler", knots=DECODE_SIGMAS,
+            shift="6/6", spark_on=False, audio_path=silence_wav, ref_args=[], seed=seed,
+            prompt_file=prompt_file, output_path=output_mp4, decode_off=False,
+            include_metadata=not is_tessera_binary(tla),
+            extra_video_args=extra_video_args,
+        )
+    command(*cmd, env=dec_env)
+
+
+def _tile_pixel_weight(tile: dict[str, Any], seam_px: int, full_w: int, full_h: int) -> np.ndarray:
+    """Compute raised-cosine FP32 pixel blend weights matching owned tile rect & holes."""
+    ax0 = int(tile["x"] + tile["mx0"]) * CELL
+    ay0 = int(tile["y"] + tile["my0"]) * CELL
+    w = int(tile["mx1"] - tile["mx0"]) * CELL
+    h = int(tile["my1"] - tile["my0"]) * CELL
+    if seam_px <= 0:
+        wmat = np.ones((h, w), dtype=np.float32)
+    else:
+        def _cos_ramp(n: int, lo_open: bool, hi_open: bool) -> np.ndarray:
+            v = np.ones(n, dtype=np.float32)
+            m = min(seam_px, n)
+            t = np.arange(1, m + 1, dtype=np.float32) / np.float32(seam_px + 1)
+            r = 0.5 - 0.5 * np.cos(np.float32(np.pi) * t)
+            if not lo_open:
+                v[:m] = np.minimum(v[:m], r)
+            if not hi_open:
+                v[n - m:] = np.minimum(v[n - m:], r[::-1])
+            return v
+
+        wx = _cos_ramp(w, ax0 <= 0, ax0 + w >= full_w)
+        wy = _cos_ramp(h, ay0 <= 0, ay0 + h >= full_h)
+        wmat = np.minimum(wy[:, None], wx[None, :]).astype(np.float32)
+
+    if tile.get("hole"):
+        hx0, hy0, hx1, hy1 = (int(v) * CELL for v in tile["hole"])
+        hx0 -= int(tile["mx0"]) * CELL
+        hx1 -= int(tile["mx0"]) * CELL
+        hy0 -= int(tile["my0"]) * CELL
+        hy1 -= int(tile["my0"]) * CELL
+        ix = np.arange(w, dtype=np.float32)
+        iy = np.arange(h, dtype=np.float32)
+        dx = np.maximum(np.maximum(hx0 - ix, ix - (hx1 - 1)), 0.0)
+        dy = np.maximum(np.maximum(hy0 - iy, iy - (hy1 - 1)), 0.0)
+        dist = np.maximum(dy[:, None], dx[None, :])
+        d_norm = np.clip(dist / np.float32(max(1, seam_px + 1)), 0.0, 1.0)
+        wmat = np.minimum(wmat, 0.5 - 0.5 * np.cos(np.float32(np.pi) * d_norm))
+    return np.ascontiguousarray(wmat, dtype=np.float32)
+
+
+def composite_tile_videos_fp32(
+    *,
+    ffmpeg: Path,
+    tile_videos: list[tuple[dict[str, Any], Path]],
+    fallback_video: Path | None,
+    output_mp4: Path,
+    target_w: int,
+    target_h: int,
+    total_frames: int,
+    seam_overlap_px: int,
+    lossless_intermediate: bool = True,
+) -> Path:
+    """Blend per-tile MP4s across overlap seams in FP32 RGB pixel space (raised-cosine weights)."""
+    inter_codec = (
+        ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "0", "-pix_fmt", "yuv444p"]
+        if lossless_intermediate
+        else ["-c:v", "libx264", "-preset", "fast", "-crf", "15", "-pix_fmt", "yuv420p", *BT709_ARGS]
+    )
+    writer_cmd = [
+        str(ffmpeg), "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+        "-s", f"{target_w}x{target_h}", "-r", str(FPS), "-i", "pipe:0", "-an",
+        *inter_codec, "-movflags", "+faststart", str(output_mp4),
+    ]
+    weights = [_tile_pixel_weight(t, seam_overlap_px, target_w, target_h) for t, _ in tile_videos]
+    wsum = np.zeros((target_h, target_w), dtype=np.float32)
+    rects: list[tuple[int, int, int, int]] = []
+    for (tile, _), wt in zip(tile_videos, weights):
+        ax0 = int(tile["x"] + tile["mx0"]) * CELL
+        ay0 = int(tile["y"] + tile["my0"]) * CELL
+        ah, aw = wt.shape
+        wsum[ay0:ay0 + ah, ax0:ax0 + aw] += wt
+        rects.append((ax0, ay0, aw, ah))
+    lit = wsum > 1e-6
+    inv_wsum = np.where(lit, 1.0 / np.where(lit, wsum, 1.0), 0.0).astype(np.float32)
+
+    with ExitStack() as stack:
+        readers = [
+            stack.enter_context(subprocess.Popen(
+                [str(ffmpeg), "-nostdin", "-v", "error", "-i", str(mp4), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+                stdout=subprocess.PIPE,
+            ))
+            for _, mp4 in tile_videos
+        ]
+        fb_reader = (
+            stack.enter_context(subprocess.Popen(
+                [str(ffmpeg), "-nostdin", "-v", "error", "-i", str(fallback_video), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+                stdout=subprocess.PIPE,
+            ))
+            if fallback_video is not None and not np.all(lit)
+            else None
+        )
+        writer = stack.enter_context(subprocess.Popen(writer_cmd, stdin=subprocess.PIPE))
+        assert writer.stdin is not None
+        acc = np.zeros((target_h, target_w, 3), dtype=np.float32)
+        fb_bytes = target_h * target_w * 3
+        for fi in range(total_frames):
+            acc.fill(0.0)
+            for (tile, _), rdr, wt, (ax0, ay0, aw, ah) in zip(tile_videos, readers, weights, rects):
+                tw, th = int(tile["w"]) * CELL, int(tile["h"]) * CELL
+                need = tw * th * 3
+                buf = rdr.stdout.read(need) if rdr.stdout else b""
+                if len(buf) != need:
+                    raise RuntimeError(f"Pixel-composite reader for tile {tile['index']} ended early at frame {fi}")
+                frm = np.frombuffer(buf, dtype=np.uint8).reshape((th, tw, 3))
+                mx0, my0 = int(tile["mx0"]) * CELL, int(tile["my0"]) * CELL
+                sub = frm[my0:my0 + ah, mx0:mx0 + aw].astype(np.float32)
+                acc[ay0:ay0 + ah, ax0:ax0 + aw] += sub * wt[:, :, None]
+            out_f = acc * inv_wsum[:, :, None]
+            if fb_reader is not None:
+                fbuf = fb_reader.stdout.read(fb_bytes) if fb_reader.stdout else b""
+                if len(fbuf) != fb_bytes:
+                    raise RuntimeError(f"Fallback pixel-composite reader ended early at frame {fi}")
+                fb_arr = np.frombuffer(fbuf, dtype=np.uint8).reshape((target_h, target_w, 3)).astype(np.float32)
+                out_f = np.where(lit[:, :, None], out_f, fb_arr)
+            writer.stdin.write(memoryview(np.ascontiguousarray(np.clip(np.rint(out_f), 0, 255).astype(np.uint8))).cast("B"))
+        writer.stdin.close()
+        all_procs = (*readers, *((fb_reader,) if fb_reader is not None else ()), writer)
+        for proc in all_procs:
+            rc = proc.wait()
+            if rc:
+                raise RuntimeError(f"FFmpeg pixel-composite pipe failed (rc={rc})")
+    return output_mp4
+
+
+def _decode_pixel_composite(
+    *,
+    plate: np.ndarray,
+    full_tile_entries: list[tuple[dict[str, Any], np.ndarray]],
+    tla: Path,
+    ffmpeg: Path,
+    args: argparse.Namespace,
+    paths: dict[str, Any],
+    work: Path,
+    silence_wav: Path,
+    prompt_file: Path,
+    target_w: int,
+    target_h: int,
+    total_frames: int,
+    seam_overlap_px: int,
+    lossless_intermediate: bool,
+    env: dict[str, str],
+    use_decode_only: bool = False,
+) -> Path:
+    """Decode each full tile latent separately and raised-cosine blend overlaps in FP32 RGB."""
+    win_args = resolve_window_args(
+        total_frames, args.window_frames, args.window_overlap, "average", "euler",
+    )
+    dec_env = dict(env)
+    for k in ("TELA_SKIP_DECODE", "TELA_SAVE_LATENT", "TELA_TESSERA_GUIDE", "TELA_FULL_QWEN"):
+        dec_env.pop(k, None)
+    if use_decode_only:
+        dec_env["TELA_DECODE_ONLY"] = "1"
+    else:
+        dec_env.pop("TELA_DECODE_ONLY", None)
+    lossless_args = ["--crf", "0", "--pix-fmt", "yuv444p"]
+    tile_videos: list[tuple[dict[str, Any], Path]] = []
+    for tile, full_lat in full_tile_entries:
+        tw_px, th_px = int(tile["w"]) * CELL, int(tile["h"]) * CELL
+        tsf = work / f"pixdec_t{tile['index']}.safetensors"
+        tmp4 = work / f"pixdec_t{tile['index']}.mp4"
+        save_latent_video(tsf, full_lat)
+        _decode_latent_file(
+            tla=tla, models=args.models, paths=paths, device=args.device,
+            latent_path=tsf, output_mp4=tmp4,
+            width_px=tw_px, height_px=th_px, frames=total_frames,
+            win_args=win_args, silence_wav=silence_wav, prompt_file=prompt_file,
+            seed=args.seed, extra_video_args=lossless_args, dec_env=dec_env,
+        )
+        tile_videos.append((tile, tmp4))
+
+    fb_mp4: Path | None = None
+    covered = np.zeros((plate.shape[-2], plate.shape[-1]), dtype=bool)
+    for tile, _ in full_tile_entries:
+        ax0, ay0 = int(tile["x"] + tile["mx0"]), int(tile["y"] + tile["my0"])
+        ax1, ay1 = int(tile["x"] + tile["mx1"]), int(tile["y"] + tile["my1"])
+        covered[ay0:ay1, ax0:ax1] = True
+    if not np.all(covered):
+        fb_sf = work / "pixdec_plate.safetensors"
+        fb_mp4 = work / "pixdec_plate.mp4"
+        save_latent_video(fb_sf, plate)
+        _decode_latent_file(
+            tla=tla, models=args.models, paths=paths, device=args.device,
+            latent_path=fb_sf, output_mp4=fb_mp4,
+            width_px=target_w, height_px=target_h, frames=total_frames,
+            win_args=win_args, silence_wav=silence_wav, prompt_file=prompt_file,
+            seed=args.seed, extra_video_args=lossless_args, dec_env=dec_env,
+        )
+
+    return composite_tile_videos_fp32(
+        ffmpeg=ffmpeg,
+        tile_videos=tile_videos,
+        fallback_video=fb_mp4,
+        output_mp4=work / "decoded_pixel_composite.mp4",
+        target_w=target_w,
+        target_h=target_h,
+        total_frames=total_frames,
+        seam_overlap_px=seam_overlap_px,
+        lossless_intermediate=lossless_intermediate,
+    )
+
+
 def _decode_merged_latent(
     *,
     decode_mode: str,
@@ -1963,16 +2454,13 @@ def _decode_merged_latent(
         merged_sf = work / "merged_decode.safetensors"
         save_latent_video(merged_sf, merged)
         extra_args = ["--crf", "0", "--pix-fmt", "yuv444p"] if lossless_intermediate else None
-        cmd = build_tela_tile_cmd(
+        _decode_latent_file(
             tla=tla, models=args.models, paths=paths, device=args.device,
-            loras=(), canvas_path=merged_sf, width_px=target_w, height_px=target_h,
-            frames=total_frames, window_args=win_args, sampler="euler", knots=DECODE_SIGMAS,
-            shift="6/6", spark_on=False, audio_path=silence_wav, ref_args=[], seed=args.seed,
-            prompt_file=prompt_file, output_path=out_mp4, decode_off=False,
-            include_metadata=not is_tessera_binary(tla),
-            extra_video_args=extra_args,
+            latent_path=merged_sf, output_mp4=out_mp4,
+            width_px=target_w, height_px=target_h, frames=total_frames,
+            win_args=win_args, silence_wav=silence_wav, prompt_file=prompt_file,
+            seed=args.seed, extra_video_args=extra_args, dec_env=dec_env,
         )
-        command(*cmd, env=dec_env)
         return out_mp4
 
     horizontal = merged.shape[-1] >= merged.shape[-2]
@@ -1989,24 +2477,25 @@ def _decode_merged_latent(
         strip_sf = work / f"decode_strip_{idx}.safetensors"
         strip_mp4 = work / f"decode_strip_{idx}.mp4"
         save_latent_video(strip_sf, sub)
-        cmd = build_tela_tile_cmd(
+        _decode_latent_file(
             tla=tla, models=args.models, paths=paths, device=args.device,
-            loras=(), canvas_path=strip_sf, width_px=sw_px, height_px=sh_px,
-            frames=total_frames, window_args=win_args, sampler="euler", knots=DECODE_SIGMAS,
-            shift="6/6", spark_on=False, audio_path=silence_wav, ref_args=[], seed=args.seed,
-            prompt_file=prompt_file, output_path=strip_mp4, decode_off=False,
-            include_metadata=not is_tessera_binary(tla),
-            extra_video_args=["--crf", "0", "--pix-fmt", "yuv444p"],
+            latent_path=strip_sf, output_mp4=strip_mp4,
+            width_px=sw_px, height_px=sh_px, frames=total_frames,
+            win_args=win_args, silence_wav=silence_wav, prompt_file=prompt_file,
+            seed=args.seed, extra_video_args=["--crf", "0", "--pix-fmt", "yuv444p"], dec_env=dec_env,
         )
-        command(*cmd, env=dec_env)
         strip_mp4s.append(strip_mp4)
         strip_shapes.append((sh_px, sw_px, 3))
 
+    inter_codec = (
+        ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "0", "-pix_fmt", "yuv444p"]
+        if lossless_intermediate
+        else ["-c:v", "libx264", "-preset", "fast", "-crf", "15", "-pix_fmt", "yuv420p", *BT709_ARGS]
+    )
     writer_cmd = [
         str(ffmpeg), "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
         "-s", f"{target_w}x{target_h}", "-r", str(FPS), "-i", "pipe:0", "-an",
-        "-c:v", "libx264", "-preset", "fast", "-crf", "15", "-pix_fmt", "yuv420p",
-        "-movflags", "+faststart", str(out_mp4),
+        *inter_codec, "-movflags", "+faststart", str(out_mp4),
     ]
     with ExitStack() as stack:
         readers = [
@@ -2047,6 +2536,8 @@ def _build_env(work: Path) -> dict[str, str]:
         TELA_CACHE=os.environ.get("TELA_CACHE") or str(work),
         TELA_OVERWRITE="0",
         COMFYUI_MODELS="off",
+        TELA_VRAM_BUDGET=os.environ.get("TELA_VRAM_BUDGET") or "18gb",
+        TELA_GPU_LIMIT=os.environ.get("TELA_GPU_LIMIT") or "80",
         TEMP=str(work),
         TMP=str(work),
         TMPDIR=str(work),
@@ -2248,7 +2739,19 @@ def _run_tile_pass(
 def refine(args: argparse.Namespace) -> dict[str, Any]:
     """Plan, dry-run, or execute Tessera 2D tiled latent refinement."""
     cfg = resolve_recipe_config(args)
-    paths = resolve_recipe_paths(args.models, cfg)
+    paths = resolve_recipe_paths(
+        args.models,
+        cfg,
+        upscaler_override=getattr(args, "upscaler_checkpoint", None),
+        vae_decode=str(getattr(args, "vae_decode", "auto") or "auto"),
+        video_vae_override=getattr(args, "video_vae", None),
+    )
+    composite_mode = str(getattr(args, "composite", "latent") or "latent").strip().lower()
+    if composite_mode not in ("latent", "pixel"):
+        raise ValueError(f"Unsupported --composite mode: {composite_mode!r}")
+    upscaler_tier = int(getattr(args, "upscaler_tier", 2) or 2)
+    export_crf = int(getattr(args, "export_crf", 15))
+    export_preset = str(getattr(args, "export_preset", "fast") or "fast")
     inband_guide = bool(getattr(args, "inband_guide", False))
     full_qwen = bool(getattr(args, "full_qwen", False))
     guide_release = float(getattr(args, "guide_release", 0.8))
@@ -2282,7 +2785,10 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
         *(lp for lp, _, _ in paths.get("hero_loras", ())),
         *list(getattr(args, "ref", None) or ()),
     ]
-    if getattr(args, "canvas", None) is not None:
+    standalone_refvsr = bool(cfg.get("standalone_refvsr", False))
+    if standalone_refvsr:
+        required_weights.append(paths["upscaler"])
+    elif getattr(args, "canvas", None) is not None:
         required_weights.append(args.canvas)
     else:
         if args.latent is None:
@@ -2309,6 +2815,119 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
     target_w, target_h = args.size or default_size
     if target_w < draft_w or target_h < draft_h:
         raise ValueError(f"Output dimensions {target_w}x{target_h} cannot be smaller than draft {draft_w}x{draft_h}")
+
+    if standalone_refvsr:
+        ref_args_images, ref_meta = _resolve_reference_args(args, ffprobe, (target_w, target_h))
+        plan_only = bool(getattr(args, "plan_only", False))
+        dry_run = bool(getattr(args, "dry_run", False))
+        warnings_r: list[str] = []
+        if target_w != 2 * draft_w or target_h != 2 * draft_h:
+            warnings_r.append(
+                "standalone TaoMate-RefVSR (#452) center-crops non-exact 2.0x targets "
+                "(~5% on 1344x768->2560x1440); use tessera_lms_hq6 for exact 1:1 non-2x framing"
+            )
+        plan_summary_r: dict[str, Any] = {
+            "recipe": cfg["recipe"],
+            "standalone_refvsr": True,
+            "binary": str(tla),
+            "draft_size": f"{draft_w}x{draft_h}",
+            "target_size": f"{target_w}x{target_h}",
+            "frames": count,
+            "padded_frames": total_frames,
+            "time_grid": time_grid,
+            "spatial_tile": "off",
+            "grid": "1x1",
+            "tile_size_px": f"{target_w}x{target_h}",
+            "tile_count": 1,
+            "active_tiles": 1,
+            "vae_decode_quant": paths.get("video_decode_quant", "int8:bf16"),
+            "video_decoder": str(paths["video_decoder"]),
+            "upscaler": str(paths["upscaler"]),
+            "refvsr_steps": int(cfg.get("refvsr_steps", 2)),
+            "refvsr_denoise": float(cfg.get("refvsr_denoise", 0.5)),
+            "export_crf": export_crf,
+            "export_preset": export_preset,
+            "refs": ref_meta,
+            "warnings": warnings_r,
+        }
+        if plan_only and not dry_run:
+            if getattr(args, "save_plan", None):
+                args.save_plan.parent.mkdir(parents=True, exist_ok=True)
+                args.save_plan.write_text(json.dumps(plan_summary_r, indent=2), encoding="utf-8")
+            print(json.dumps(plan_summary_r, indent=2))
+            return plan_summary_r
+
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        started_r = time.perf_counter()
+        with tempfile.TemporaryDirectory(prefix="refvsr-h3-", dir=args.output.parent) as tmp_dir:
+            work_r = Path(tmp_dir)
+            env_r = _build_env(work_r)
+            prompt_file_r = work_r / "prompt.txt"
+            prompt_file_r.write_bytes(prompt_raw.encode("utf-8"))
+            silence_wav_r = work_r / "silence.wav"
+            if not dry_run:
+                write_silence(silence_wav_r, total_frames)
+            win_args_r = resolve_window_args(
+                total_frames, args.window_frames, args.window_overlap, args.window_blend, cfg["sampler"],
+            )
+            decoded_r = work_r / "refvsr_decoded.mp4"
+            refvsr_cmd = build_tela_refvsr_standalone_cmd(
+                tla=tla,
+                models=args.models,
+                paths=paths,
+                device=args.device,
+                loras=paths["loras"],
+                input_mp4=args.input,
+                target_w=target_w,
+                target_h=target_h,
+                refvsr_steps=int(cfg.get("refvsr_steps", 2)),
+                refvsr_denoise=float(cfg.get("refvsr_denoise", 0.5)),
+                frames=total_frames,
+                window_args=win_args_r,
+                sampler=cfg["sampler"],
+                shift=cfg["shift"],
+                spark_on=cfg["spark"],
+                audio_path=silence_wav_r,
+                ref_args=ref_args_images,
+                seed=args.seed,
+                prompt_file=prompt_file_r,
+                output_path=decoded_r,
+            )
+            plan_summary_r["planned_commands"] = [[str(x) for x in refvsr_cmd]]
+            if dry_run:
+                if getattr(args, "save_plan", None):
+                    args.save_plan.parent.mkdir(parents=True, exist_ok=True)
+                    args.save_plan.write_text(json.dumps(plan_summary_r, indent=2), encoding="utf-8")
+                print(json.dumps(plan_summary_r, indent=2))
+                return plan_summary_r
+            lora_desc_r = ", ".join(f"{p.name}:{s:g}:{m}" for p, s, m in paths["loras"]) or "none"
+            ref_desc_r = f"count={len(ref_meta)}, default={getattr(args, 'ref_image_size', DEFAULT_REF_IMAGE_SIZE)}, video_ref_crop=off"
+            print(format_preflight_summary(
+                stage=f"TaoMate-RefVSR #452 ({cfg['recipe']})",
+                size=f"{draft_w}x{draft_h} -> {target_w}x{target_h} (1x1 seamless)",
+                frames=count,
+                seed=args.seed,
+                lora_summary=lora_desc_r,
+                motion_repair=0.0,
+                spark=spark_mode(cfg["spark"]),
+                ref_sizes=ref_desc_r,
+                stage2_summary=f"standalone=true, steps={cfg.get('refvsr_steps', 2)}, denoise={cfg.get('refvsr_denoise', 0.5):g}, vae_dec={paths.get('video_decode_quant')}",
+                warnings=warnings_r,
+            ), flush=True)
+            command(*refvsr_cmd, env=env_r)
+            ready_r = work_r / "ready.mp4"
+            export_kw_r: dict[str, Any] = {}
+            if export_crf != 15 or export_preset != "fast":
+                export_kw_r = {"export_crf": export_crf, "export_preset": export_preset}
+            export_video(ffmpeg, ffprobe, decoded_r, args.input, ready_r, count, target_w, target_h, **export_kw_r)
+            publish_video(ready_r, args.output)
+        plan_summary_r["elapsed_s"] = round(time.perf_counter() - started_r, 3)
+        plan_summary_r["output"] = str(args.output)
+        if getattr(args, "save_plan", None):
+            args.save_plan.parent.mkdir(parents=True, exist_ok=True)
+            args.save_plan.write_text(json.dumps(plan_summary_r, indent=2), encoding="utf-8")
+        LOG.info("Published TaoMate-RefVSR #452 to %s in %.1fs", args.output, plan_summary_r["elapsed_s"])
+        return plan_summary_r
 
     plate: np.ndarray | None = None
     draft_latent: np.ndarray | None = None
@@ -2436,7 +3055,9 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
         if not dry_run and plate is None:
             assert draft_latent is not None
             LOG.info("Upscaling draft latent to %dx%d", target_w, target_h)
-            plate = _upscale_latent(draft_latent, target_w, target_h, paths["upscaler"], args.device)
+            plate = _upscale_latent(
+                draft_latent, target_w, target_h, paths["upscaler"], args.device, tier=upscaler_tier,
+            )
             del draft_latent
             active_tiles, skipped_flat = _select_active_tiles(plan, plate, args.flat_skip)
             plan_summary["active_tiles"] = len(active_tiles)
@@ -2486,6 +3107,14 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
         plan_summary["prompt_text"] = prompt_text
         plan_summary["dc_match"] = args.dc_match
         plan_summary["frame_match"] = args.frame_match
+        plan_summary["composite"] = composite_mode
+        plan_summary["vae_decode_quant"] = paths.get("video_decode_quant", "int8:bf16")
+        plan_summary["video_decoder"] = str(paths["video_decoder"])
+        plan_summary["upscaler"] = str(paths["upscaler"])
+        plan_summary["upscaler_tier"] = upscaler_tier
+        plan_summary["export_crf"] = export_crf
+        plan_summary["export_preset"] = export_preset
+        plan_summary["lossless_intermediate"] = True
         plan_summary["seed_mode"] = args.seed_mode
         plan_summary["inband_guide"] = inband_guide
         plan_summary["guide_release"] = guide_release if inband_guide else 0.0
@@ -2494,7 +3123,6 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
         plan_summary["full_qwen"] = full_qwen
         plan_summary["skip_decode_env"] = use_tess_env
         plan_summary["decode_only"] = use_tess_env
-        plan_summary["lossless_intermediate"] = bool(count != total_frames)
         prompt_file = work / "prompt.txt"
         prompt_file.write_bytes(prompt_text.encode("utf-8"))
         silence_wav = work / "silence.wav"
@@ -2524,6 +3152,7 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
         work_latent = None if (dry_run or plate is None) else plate.copy()
         crop_cache: dict[tuple[int, int, int, int, int], Path] = {}
         chunk_grels: list[float] = []
+        pixel_tile_entries: list[tuple[dict[str, Any], np.ndarray]] = []
 
         for ci, ch in enumerate(temporal_chunks):
             s_l, e_l = int(ch["start_lat"]), int(ch["end_lat"])
@@ -2629,6 +3258,8 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
                 if out_tile is not None:
                     if args.dc_match == "frame":
                         out_tile = match_dc_frame(out_tile, plate_sub, tile_active_mask(tile))
+                    if composite_mode == "pixel" and len(temporal_chunks) == 1:
+                        pixel_tile_entries.append((tile, out_tile.copy()))
                     owned = out_tile[:, :, tile["my0"]:tile["my1"], tile["mx0"]:tile["mx1"]]
                     chunk_entries.append((tile, owned))
 
@@ -2670,25 +3301,59 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
             args.save_latent.parent.mkdir(parents=True, exist_ok=True)
             save_latent_video(args.save_latent, work_latent)
 
-        decoded = _decode_merged_latent(
-            decode_mode=args.decode_mode,
-            merged=work_latent,
-            tla=tla,
-            ffmpeg=ffmpeg,
-            args=args,
-            paths=paths,
-            work=work,
-            silence_wav=silence_wav,
-            prompt_file=prompt_file,
-            target_w=target_w,
-            target_h=target_h,
-            total_frames=total_frames,
-            lossless_intermediate=(count != total_frames),
-            env=env,
-            use_decode_only=use_tess_env,
-        )
+        if composite_mode == "pixel" and pixel_tile_entries and len(temporal_chunks) == 1:
+            if args.frame_match == "dc_transient":
+                # Apply the same clip-wide temporal DC anchor shift per tile before FP32 RGB decode.
+                orig_t_mean = plate.mean(axis=(2, 3), keepdims=True)
+                ref_t_mean = work_latent.mean(axis=(2, 3), keepdims=True)
+                # Shift computed by match_frame_dc_transient minus raw merged latent mean.
+                raw_merged = accumulate_tiles(plate, [(t, o[:, :, t["my0"]:t["my1"], t["mx0"]:t["mx1"]]) for t, o in pixel_tile_entries], int(plan["seam_e"]))
+                dc_delta = (work_latent - raw_merged).mean(axis=(2, 3), keepdims=True).astype(np.float32)
+                del raw_merged, orig_t_mean, ref_t_mean
+                pixel_tile_entries = [(t, np.ascontiguousarray(o + dc_delta, dtype=np.float32)) for t, o in pixel_tile_entries]
+            decoded = _decode_pixel_composite(
+                plate=plate,
+                full_tile_entries=pixel_tile_entries,
+                tla=tla,
+                ffmpeg=ffmpeg,
+                args=args,
+                paths=paths,
+                work=work,
+                silence_wav=silence_wav,
+                prompt_file=prompt_file,
+                target_w=target_w,
+                target_h=target_h,
+                total_frames=total_frames,
+                seam_overlap_px=int(plan["seam_overlap_px"]),
+                lossless_intermediate=True,
+                env=env,
+                use_decode_only=use_tess_env,
+            )
+        else:
+            if composite_mode == "pixel" and len(temporal_chunks) > 1:
+                warnings.append("composite=pixel currently applies to single-chunk native temporal mode; falling back to latent")
+            decoded = _decode_merged_latent(
+                decode_mode=args.decode_mode,
+                merged=work_latent,
+                tla=tla,
+                ffmpeg=ffmpeg,
+                args=args,
+                paths=paths,
+                work=work,
+                silence_wav=silence_wav,
+                prompt_file=prompt_file,
+                target_w=target_w,
+                target_h=target_h,
+                total_frames=total_frames,
+                lossless_intermediate=True,
+                env=env,
+                use_decode_only=use_tess_env,
+            )
         ready = work / "ready.mp4"
-        export_video(ffmpeg, ffprobe, decoded, args.input, ready, count, target_w, target_h)
+        export_kw: dict[str, Any] = {}
+        if export_crf != 15 or export_preset != "fast":
+            export_kw = {"export_crf": export_crf, "export_preset": export_preset}
+        export_video(ffmpeg, ffprobe, decoded, args.input, ready, count, target_w, target_h, **export_kw)
         publish_video(ready, args.output)
 
     plan_summary["elapsed_s"] = round(time.perf_counter() - started, 3)
@@ -2702,7 +3367,7 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     """Create the CLI argument parser for native Tessera tiled refinement."""
-    parser = argparse.ArgumentParser(description="Native Tessera 2D tiled refinement using Tela 0.5.20 CLI.")
+    parser = argparse.ArgumentParser(description="Native Tessera 2D tiled refinement & RefVSR #452 using Tela 0.5.26-hq CLI.")
     parser.add_argument("--models", type=Path, default=Path(r"M:\Models"), help="Base H3 models directory.")
     parser.add_argument("--bin", type=Path, default=ROOT / "bin", help="Directory with tela.exe, ffmpeg.exe, ffprobe.exe.")
     parser.add_argument("--input", type=Path, required=True, help="Original draft MP4.")
@@ -2714,7 +3379,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--device", type=int, default=0, help="CUDA device ordinal.")
     parser.add_argument("--seed", type=int, default=REFINE_SEED, help="Base sampling seed.")
 
-    parser.add_argument("--recipe", choices=tuple(RECIPES), default="tessera_lms")
+    parser.add_argument("--recipe", choices=tuple(RECIPES), default="tessera_lms_hq6")
     parser.add_argument("--model", choices=("ref2va", "fl2va"), default=None)
     parser.add_argument("--sampler", choices=sorted(VALID_SAMPLERS), default=None)
     parser.add_argument("--knots", default=None, help="Comma-separated decreasing sigma schedule.")
@@ -2726,7 +3391,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tile-width", type=int, default=1024)
     parser.add_argument("--tile-height", type=int, default=672)
     parser.add_argument("--context-border", type=int, default=96)
-    parser.add_argument("--seam-overlap", type=int, default=64)
+    parser.add_argument("--seam-overlap", type=int, default=96)
     parser.add_argument("--order", choices=("serpentine", "raster", "anchor_out"), default="serpentine")
     parser.add_argument("--placement", choices=("even", "flush"), default="even")
     parser.add_argument("--anchor-x", type=int, default=-1)
@@ -2750,6 +3415,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--window-overlap", type=int, default=22)
     parser.add_argument("--window-blend", default="auto")
     parser.add_argument("--decode-mode", choices=("single", "tiled"), default="single")
+    parser.add_argument("--composite", choices=("latent", "pixel"), default="latent",
+                        help="Blend overlapping tiles in latent space (default) or decoded FP32 RGB pixel space.")
+    parser.add_argument("--vae-decode", choices=("auto", "int8", "fp16"), default="auto",
+                        help="Final Video VAE decoder precision (auto picks H3-VAE-MT FP16 when installed, else INT8).")
+    parser.add_argument("--video-vae", type=Path, default=None,
+                        help="Optional custom video decoder checkpoint (e.g., H3-VAE-MT FP16).")
+    parser.add_argument("--upscaler-checkpoint", type=Path, default=None,
+                        help="Optional latent upscaler checkpoint (3D_Conv_v1, 2D_Conv_v1, or TaoMate-RefVSR).")
+    parser.add_argument("--upscaler-tier", type=int, default=3, choices=range(1, 7),
+                        help="Sharpness tier (1..6) for LBH 2D_Conv_v1 latent upscaler (default 3).")
+    parser.add_argument("--export-crf", type=int, default=15, help="Final H.264 CRF (use 10 for HQ master).")
+    parser.add_argument("--export-preset", default="fast", help="Final H.264 x264 preset (use slow for HQ master).")
     parser.add_argument("--flat-skip", type=float, default=0.0)
     parser.add_argument(
         "--prompt-mode",

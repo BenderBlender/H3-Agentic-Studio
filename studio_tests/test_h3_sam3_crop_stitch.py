@@ -784,6 +784,42 @@ class Sam3CropStitchTests(unittest.TestCase):
             self.assertLess(int(raw_r[9, 64, 80, 0]), 70)
             self.assertGreater(int(raw_m[9, 64, 80]), 240)
 
+    def test_sam3_auto_selects_mt_fp16_decoder_without_host_leak(self):
+        with _make_temp_dir() as tmp:
+            t = Path(tmp)
+            models = t / "models"
+            enc = models / scs.VIDEO_VAE
+            dec_i8 = models / scs.VIDEO_VAE_DEC
+            enc.parent.mkdir(parents=True, exist_ok=True)
+            dec_i8.parent.mkdir(parents=True, exist_ok=True)
+            enc.write_bytes(b"enc")
+            dec_i8.write_bytes(b"dec")
+            cmd_fb = scs.build_tela_refine_command(
+                models=models, bin_dir=BIN_DIR,
+                crop_rgb_mp4=t / "rgb.mp4", crop_mask_mp4=t / "m.mp4",
+                prompt_file=t / "p.txt", output_mp4=t / "o.mp4",
+                crop_w=512, crop_h=512, frames=22,
+                knots=(0.75, 0.5, 0.25, 0.0), grow_px=6, feather_px=6,
+                denoise=0.75, refs=[], seed=1, device=0,
+            )
+            self.assertEqual(cmd_fb[cmd_fb.index("--video-vae-decode") + 1], str(dec_i8))
+            self.assertIn("vae-video-dec=int8:bf16", cmd_fb)
+
+            mt = models / scs.VIDEO_VAE_MT_FP16
+            mt.parent.mkdir(parents=True, exist_ok=True)
+            mt.write_bytes(b"mt")
+            cmd_mt = scs.build_tela_refine_command(
+                models=models, bin_dir=BIN_DIR,
+                crop_rgb_mp4=t / "rgb.mp4", crop_mask_mp4=t / "m.mp4",
+                prompt_file=t / "p.txt", output_mp4=t / "o.mp4",
+                crop_w=512, crop_h=512, frames=22,
+                knots=(0.75, 0.5, 0.25, 0.0), grow_px=6, feather_px=6,
+                denoise=0.75, refs=[], seed=1, device=0,
+            )
+            self.assertEqual(cmd_mt[cmd_mt.index("--video-vae") + 1], str(enc))
+            self.assertEqual(cmd_mt[cmd_mt.index("--video-vae-decode") + 1], str(mt))
+            self.assertIn("vae-video-dec=fp16", cmd_mt)
+
 
 if __name__ == "__main__":
     unittest.main()

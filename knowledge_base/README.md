@@ -34,7 +34,8 @@ knowledge_base/
 ├── 05_blender_to_web/                 # Скилл #05: Сборка по числам (blender-by-parts) -> Three.js
 ├── 06_anymachine_rigs_and_shots/      # Скилл #06: Механические 0–1 риги (AnyMachine) и шоты (Spinner)
 ├── 07_banodoco_hivemind/              # Скилл #07: Быстрый read-only поиск по H3 в Banodoco Hivemind
-└── 08_tessera_and_sam3_refinement/    # Скилл #08: Tessera B4p, Motion_Repair 0.5, tile_safe и SAM3
+├── 08_tessera_and_sam3_refinement/    # Скилл #08: Tessera B4p, Motion_Repair 0.5, tile_safe и SAM3
+└── 09_character_and_garment_swap/     # Скилл #09: Таблица 12 систем замены персонажа и WearAct-480p
 ```
 
 ---
@@ -61,3 +62,4 @@ knowledge_base/
 - **[`06_anymachine_rigs_and_shots`](06_anymachine_rigs_and_shots/SKILL.md)** (`active`, v1.0) — Рабочие механические риги с `0..1` параметрами и автопроверкой коллизий (`AnyMachine`: из AI-меша, 6-сторонних листов или концепта) + сквозной шот с Houdini VDB и звуком (`Spinner`).
 - **[`07_banodoco_hivemind`](07_banodoco_hivemind/SKILL.md)** (`active`, v1.0) — Быстрый read-only поиск советов, LoRA, воркфлоу и свежих обсуждений по MiniMax-H3 в базе Banodoco Hivemind (наполняемой `brain-of-bndc`). [`hivemind_h3.py`](07_banodoco_hivemind/reference_code/hivemind_h3.py) · [Примеры](07_banodoco_hivemind/examples/sample_h3_search.md) · [Руководство PDF](07_banodoco_hivemind/README_RU.pdf).
 - **[`08_tessera_and_sam3_refinement`](08_tessera_and_sam3_refinement/SKILL.md)** (`active`, v1.0) — Эталон `Tessera B4p` (`σ=0.90→0`, Spark OFF), `Motion_Repair 0.5` *(с предупреждением про траекторию камеры)*, pre-flight сводка улучшайзеров, `tile_safe` против дубликатов (`001_robbie_dream`), пределы `X2 VAE` и `SAM3` плавающая маска. [Тех. гайд](08_tessera_and_sam3_refinement/guides/TECHNICAL_GUIDE.md) · [Журнал](08_tessera_and_sam3_refinement/guides/EXPERIMENTS_LOG.md) · [Руководство PDF](08_tessera_and_sam3_refinement/README_RU.pdf).
+- **[`09_character_and_garment_swap`](09_character_and_garment_swap/SKILL.md)** (`active`, v1.0) — Единая матрица выбора систем замены персонажа и одежды (`Dead Heat 15s / 362f` и `s1`): эталон `OpenJutsu Grey Mannequin + base_25`, 5 безмасковых LoRA (`Viggle FRO`, `Akatz v1.5`, `Kobe v1`, `Alissonerdx v1.1`, `Preprocessor Map v1.0 FRO 0.99`) и `WearAct-480p` (`58.8 s`, `6.16 fps`). [Таблица](09_character_and_garment_swap/guides/SWAP_COMPARISON_MATRIX.md) · [Журнал](09_character_and_garment_swap/guides/EXPERIMENTS_LOG.md) · [Руководство PDF](09_character_and_garment_swap/README_RU.pdf).

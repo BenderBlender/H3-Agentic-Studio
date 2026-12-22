@@ -1254,19 +1254,19 @@ TEMPLATES: dict[str, dict[str, Any]] = {
     },
     "previz_v4_mr05_tessera_b4p": {
         "id": "previz_v4_mr05_tessera_b4p",
-        "title": "Previz 2K: Turbo v4 + Motion_Repair 0.5 → Tessera B4p (σ=0.90, Spark OFF)",
+        "title": "Previz 2K: Turbo v4 + Motion_Repair 0.5 → Tessera HQ6 + VAE-MT (Spark OFF)",
         "category": "Рекомендуемые",
         "recommended": True,
-        "description": "Новый качественный цикл 2K: Draft Turbo v4 + Motion_Repair 0.5:branch (⚠ слегка меняет траекторию камеры!) -> Tessera B4p (3 ш., σ=0.90→0, Spark OFF) -> Экспорт.",
-        "purpose": "Максимальная детализация на превизе (+47% lap_var vs чистый v4). ⚠ Перед запуском обязательно спросите пользователя, нужен ли Motion_Repair (слегка смещает камеру относительно видео-референса). Для широких планов с пустым небом/водой выберите prompt_mode='tile_safe'.",
-        "systems": ["Turbo v4 + MR 0.5", "Tessera B4p σ=0.90", "Spark OFF", "FP16 Ref VAE"],
+        "description": "Качественный цикл 2K: Draft Turbo v4 + Motion_Repair 0.5:branch (⚠ слегка меняет траекторию камеры!) -> Tessera HQ6 (5 ш., σ=0.90→0, seam=96, H3-VAE-MT FP16, Spark OFF) -> Экспорт.",
+        "purpose": "Максимальная детализация на превизе (+47% MR, +91.5% HQ6 vs B4p). ⚠ Перед запуском обязательно спросите пользователя, нужен ли Motion_Repair (слегка смещает камеру относительно видео-референса). Для широких планов с пустым небом/водой выберите prompt_mode='tile_safe'.",
+        "systems": ["Turbo v4 + MR 0.5", "Tessera HQ6 σ=0.90", "H3-VAE-MT FP16", "Spark OFF"],
         "requirements": ["h3_draft", "h3_regenerate", "core_inputs", "media_tools"],
         "load": "Высокая (2 прохода)",
-        "speed": "Средняя (~50–60 мин на 15s)",
+        "speed": "Средняя (~55–60 мин на 15s)",
         "graph": {
             "schema": GRAPH_SCHEMA,
             "id": "tpl_previz_v4_mr05_tessera_b4p",
-            "title": "Turbo v4 + Motion_Repair 0.5 → Tessera B4p",
+            "title": "Turbo v4 + Motion_Repair 0.5 → Tessera HQ6",
             "revision": 1,
             "nodes": {
                 "prompt": {"type": "input.prompt", "version": 1, "xy": [40, 80], "params": {"text": ""}, "inputs": {}},
@@ -1293,13 +1293,15 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                     "version": 1,
                     "xy": [810, 140],
                     "params": {
-                        "recipe": "tessera_lms",
-                        "knots": "0.90,0.65,0.35,0.0",
+                        "recipe": "tessera_lms_hq6",
+                        "knots": "",
+                        "seam_overlap": 96,
                         "spatial_tile": "high_vram",
                         "video_ref_crop": "per_tile",
                         "dc_match": "frame",
                         "frame_match": "dc_transient",
                         "prompt_mode": "scene",
+                        "vae_decode": "auto",
                     },
                     "inputs": {"bundle": "draft.bundle"},
                 },
@@ -1316,19 +1318,19 @@ TEMPLATES: dict[str, dict[str, Any]] = {
     },
     "tessera_b4p_tile_safe": {
         "id": "tessera_b4p_tile_safe",
-        "title": "Tessera B4p 2K (Tile-Safe, защита от дубликатов)",
+        "title": "Tessera HQ6 + VAE-MT 2K (Tile-Safe, защита от дубликатов)",
         "category": "Рекомендуемые",
         "recommended": True,
-        "description": "Двухпроходный 2K для общих планов с пустым небом/водой (урок 001_robbie_dream): Draft #10 -> Tessera B4p (σ=0.90, Spark OFF, prompt_mode=tile_safe).",
+        "description": "Двухпроходный 2K для общих планов с пустым небом/водой (урок 001_robbie_dream): Draft #10 -> Tessera HQ6 (5 ш., σ=0.90→0, seam=96, H3-VAE-MT FP16, Spark OFF, prompt_mode=tile_safe).",
         "purpose": "Защищает от клонирования лишних персонажей/котов из полнокадрового <Picture N> в пустые тайлы при высокой σ.",
-        "systems": ["Draft #10", "Tessera B4p", "Tile-Safe Prompt", "Spark OFF"],
+        "systems": ["Draft #10", "Tessera HQ6", "H3-VAE-MT FP16", "Tile-Safe Prompt"],
         "requirements": ["h3_draft", "h3_regenerate", "core_inputs", "media_tools"],
         "load": "Высокая (2 прохода)",
-        "speed": "Средняя (~35–45 мин на 15s)",
+        "speed": "Средняя (~45–55 мин на 15s)",
         "graph": {
             "schema": GRAPH_SCHEMA,
             "id": "tpl_tessera_b4p_tile_safe",
-            "title": "Tessera B4p Tile-Safe 2K",
+            "title": "Tessera HQ6 Tile-Safe 2K",
             "revision": 1,
             "nodes": {
                 "prompt": {"type": "input.prompt", "version": 1, "xy": [40, 80], "params": {"text": ""}, "inputs": {}},
@@ -1353,13 +1355,15 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                     "version": 1,
                     "xy": [810, 140],
                     "params": {
-                        "recipe": "tessera_lms",
-                        "knots": "0.90,0.65,0.35,0.0",
+                        "recipe": "tessera_lms_hq6",
+                        "knots": "",
+                        "seam_overlap": 96,
                         "spatial_tile": "high_vram",
                         "video_ref_crop": "per_tile",
                         "dc_match": "frame",
                         "frame_match": "dc_transient",
                         "prompt_mode": "tile_safe",
+                        "vae_decode": "auto",
                     },
                     "inputs": {"bundle": "draft.bundle"},
                 },
@@ -1369,6 +1373,75 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                     "xy": [1210, 140],
                     "params": {"filename": "", "subfolder": "exports"},
                     "inputs": {"video": "tessera.video"},
+                },
+            },
+            "targets": ["export"],
+        },
+    },
+    "tessera_hq6_plus_relayvsr": {
+        "id": "tessera_hq6_plus_relayvsr",
+        "title": "Tessera HQ6 (2K, VAE-MT) + RelayVSR ×2 (4K)",
+        "category": "Рекомендуемые",
+        "recommended": True,
+        "description": "Флагманский 4K-пайплайн качества: Draft #10 -> Tessera HQ6 (5 ш., σ=0.90→0, seam=96, H3-VAE-MT FP16, Spark OFF) -> RelayVSR ×2 (естественный цвет/фактура) -> Экспорт.",
+        "purpose": "Максимальное качество MiniMax-H3 на RTX 4090 (18gb / 80% лимит).",
+        "systems": ["Draft #10", "Tessera HQ6", "H3-VAE-MT FP16", "RelayVSR x2"],
+        "requirements": ["h3_draft", "h3_regenerate", "upscalers", "core_inputs", "media_tools"],
+        "load": "Высокая (3 прохода)",
+        "speed": "Долгая (2K + быстрый ×2 финиш)",
+        "graph": {
+            "schema": GRAPH_SCHEMA,
+            "id": "tpl_tessera_hq6_plus_relayvsr",
+            "title": "Tessera HQ6 + RelayVSR ×2 (4K)",
+            "revision": 1,
+            "nodes": {
+                "prompt": {"type": "input.prompt", "version": 1, "xy": [40, 80], "params": {"text": ""}, "inputs": {}},
+                "refs": {"type": "input.references", "version": 1, "xy": [40, 320], "params": {"files": []}, "inputs": {}},
+                "draft": {
+                    "type": "h3.draft",
+                    "version": 1,
+                    "xy": [410, 140],
+                    "params": {
+                        "profile": "turbo_8step_dynamic_cfg",
+                        "aspect": "21:9",
+                        "frames": 144,
+                        "seed": "24107",
+                        "sigma_refiner": True,
+                        "distance_attention": False,
+                        "ref_image_size": "comfy_max",
+                    },
+                    "inputs": {"prompt": "prompt.text", "references": "refs.images"},
+                },
+                "tessera": {
+                    "type": "h3.tessera_refine",
+                    "version": 1,
+                    "xy": [810, 140],
+                    "params": {
+                        "recipe": "tessera_lms_hq6",
+                        "knots": "",
+                        "seam_overlap": 96,
+                        "spatial_tile": "high_vram",
+                        "video_ref_crop": "per_tile",
+                        "dc_match": "frame",
+                        "frame_match": "dc_transient",
+                        "prompt_mode": "auto",
+                        "vae_decode": "auto",
+                    },
+                    "inputs": {"bundle": "draft.bundle"},
+                },
+                "relay": {
+                    "type": "upscale.relayvsr",
+                    "version": 1,
+                    "xy": [1210, 140],
+                    "params": {"scale": 2, "detail": 1.0, "budget": "18gb", "gpu_limit": 80},
+                    "inputs": {"video": "tessera.video"},
+                },
+                "export": {
+                    "type": "media.export",
+                    "version": 1,
+                    "xy": [1610, 140],
+                    "params": {"filename": "", "subfolder": "exports"},
+                    "inputs": {"video": "relay.video"},
                 },
             },
             "targets": ["export"],
@@ -1413,6 +1486,156 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                     "params": {"filename": "", "subfolder": "exports"},
                     "inputs": {"video": "sam3.video"},
                 },
+            },
+            "targets": ["export"],
+        },
+    },
+    "char_swap_openjutsu_default": {
+        "id": "char_swap_openjutsu_default",
+        "title": "Замена персонажа: OpenJutsu Grey Mannequin + base_25 (основной)",
+        "category": "Замена персонажа и одежды",
+        "recommended": True,
+        "description": "Основной эталон замены героя на длинных и многосклеечных клипах (до 15s / 362f): SAM3 маска -> серый манекен <Video 1> -> base_25 (RAW, CFG 1.0, VHS DetailContrast -0.2).",
+        "purpose": "12/12 точных склеек, перекрытия, спина и крупные планы без швов, ореола и остаточной куртки. Обязательно посмотрите превью рабочей маски (*_mask_preview.mp4).",
+        "systems": ["OpenJutsu GreyM", "base_25 (no LoRA)", "Full-Frame 1-Pass", "ImageDetailContrast -0.2"],
+        "requirements": ["char_swap", "core_inputs", "media_tools"],
+        "load": "Средняя (~18.6 GiB)",
+        "speed": "~16 мин на 362f (15s)",
+        "graph": {
+            "schema": GRAPH_SCHEMA,
+            "id": "tpl_char_swap_openjutsu_default",
+            "title": "Замена персонажа · OpenJutsu (основной)",
+            "revision": 1,
+            "nodes": {
+                "video": {"type": "input.load_video", "version": 1, "xy": [40, 80], "params": {"file": ""}, "inputs": {}},
+                "prompt": {"type": "input.prompt", "version": 1, "xy": [40, 260], "params": {"text": ""}, "inputs": {}},
+                "refs": {"type": "input.references", "version": 1, "xy": [40, 470], "params": {"files": []}, "inputs": {}},
+                "swap": {
+                    "type": "char.swap",
+                    "version": 1,
+                    "xy": [460, 170],
+                    "params": {
+                        "engine": "openjutsu_grey_mannequin",
+                        "track_text": "man holding gun",
+                        "masks_npz": "",
+                        "full_frame": True,
+                        "detail_contrast": -0.2,
+                        "vae_decode": "auto",
+                        "seed": "202622",
+                    },
+                    "inputs": {"video": "video.video", "prompt": "prompt.text", "references": "refs.images"},
+                },
+                "export": {"type": "media.export", "version": 1, "xy": [870, 170], "params": {"filename": "", "subfolder": "exports"}, "inputs": {"video": "swap.video"}},
+            },
+            "targets": ["export"],
+        },
+    },
+    "char_swap_viggle_fallback": {
+        "id": "char_swap_viggle_fallback",
+        "title": "Замена персонажа: Viggle Remake FRO 0.98 (запасной, 6 ш., ≤124f)",
+        "category": "Замена персонажа и одежды",
+        "recommended": True,
+        "description": "Быстрый запасной пресет без маски (FL2VA INT4 + viggle_remake_swap_fro098, 6 ш., DiT 28.6s на s1). Рекомендуется для одиночных планов до 5 секунд.",
+        "purpose": "Мгновенная 1:1 замена одного персонажа на коротком плане без SAM3-маски (50/50 блоков DiT в VRAM, 17.8 GiB). На >124f с монтажом используйте OpenJutsu.",
+        "systems": ["Viggle FRO 0.98", "FL2VA INT4", "6 steps", "Spark OFF"],
+        "requirements": ["char_swap", "core_inputs", "media_tools"],
+        "load": "Низкая (17.8 GiB, 50/50 res.)",
+        "speed": "Быстрая (~28s DiT на 124f)",
+        "graph": {
+            "schema": GRAPH_SCHEMA,
+            "id": "tpl_char_swap_viggle_fallback",
+            "title": "Замена персонажа · Viggle FRO (запасной)",
+            "revision": 1,
+            "nodes": {
+                "video": {"type": "input.load_video", "version": 1, "xy": [40, 80], "params": {"file": ""}, "inputs": {}},
+                "prompt": {"type": "input.prompt", "version": 1, "xy": [40, 260], "params": {"text": ""}, "inputs": {}},
+                "refs": {"type": "input.references", "version": 1, "xy": [40, 470], "params": {"files": []}, "inputs": {}},
+                "swap": {
+                    "type": "char.swap",
+                    "version": 1,
+                    "xy": [460, 170],
+                    "params": {
+                        "engine": "viggle_remake_fro",
+                        "track_text": "",
+                        "full_frame": False,
+                        "detail_contrast": 0.0,
+                        "vae_decode": "auto",
+                        "seed": "202622",
+                    },
+                    "inputs": {"video": "video.video", "prompt": "prompt.text", "references": "refs.images"},
+                },
+                "export": {"type": "media.export", "version": 1, "xy": [870, 170], "params": {"filename": "", "subfolder": "exports"}, "inputs": {"video": "swap.video"}},
+            },
+            "targets": ["export"],
+        },
+    },
+    "char_swap_preprocessor_map_multi": {
+        "id": "char_swap_preprocessor_map_multi",
+        "title": "Замена персонажа: Alissonerdx Preprocessor Map v1.0 (2+ людей, ≤124f)",
+        "category": "Замена персонажа и одежды",
+        "recommended": False,
+        "description": "Выделяет нужного человека красной normal-картой (Depth-Anything-V2-Large -> BFSNodes hybrid_tint) и меняет только его (8 ш., --remake on).",
+        "purpose": "Идеально для коротких сцен (≤124f) с несколькими похожими людьми: 100% точность выбора цели, нулевое затрагивание остальных актёров.",
+        "systems": ["PrepMap v1.0 FRO 0.99", "Normal Map Guide", "Turbo 8-step", "Spark OFF"],
+        "requirements": ["char_swap", "core_inputs", "media_tools"],
+        "load": "Средняя (~19.1 GiB)",
+        "speed": "Средняя (~8 мин на 362f)",
+        "graph": {
+            "schema": GRAPH_SCHEMA,
+            "id": "tpl_char_swap_preprocessor_map_multi",
+            "title": "Замена персонажа · Preprocessor Map (2+ людей)",
+            "revision": 1,
+            "nodes": {
+                "video": {"type": "input.load_video", "version": 1, "xy": [40, 80], "params": {"file": ""}, "inputs": {}},
+                "prompt": {"type": "input.prompt", "version": 1, "xy": [40, 260], "params": {"text": ""}, "inputs": {}},
+                "refs": {"type": "input.references", "version": 1, "xy": [40, 470], "params": {"files": []}, "inputs": {}},
+                "swap": {
+                    "type": "char.swap",
+                    "version": 1,
+                    "xy": [460, 170],
+                    "params": {
+                        "engine": "alisson_preprocessor_map",
+                        "track_text": "man holding gun",
+                        "full_frame": False,
+                        "detail_contrast": 0.0,
+                        "vae_decode": "auto",
+                        "seed": "202622",
+                    },
+                    "inputs": {"video": "video.video", "prompt": "prompt.text", "references": "refs.images"},
+                },
+                "export": {"type": "media.export", "version": 1, "xy": [870, 170], "params": {"filename": "", "subfolder": "exports"}, "inputs": {"video": "swap.video"}},
+            },
+            "targets": ["export"],
+        },
+    },
+    "wearact_garment_tryon": {
+        "id": "wearact_garment_tryon",
+        "title": "Замена одежды: WearAct-480p (лицо сохраняется, 58.8s / 15s)",
+        "category": "Замена персонажа и одежды",
+        "recommended": True,
+        "description": "Быстрый каузальный перенос сложного костюма/вышивки/кружева (Wan2.2-5B + T5 offload) с полным сохранением лица, рук, оружия и склеек.",
+        "purpose": "Примерка одежды без маски в 6.16 fps (16.2 GiB alloc). Также сохраняет синхронное 3-панельное сравнение [Исходник | Одежда | Результат].",
+        "systems": ["WearAct-480p", "Wan2.2-5B Causal 4->2", "T5 Offload", "PyTorch SDPA"],
+        "requirements": ["char_swap", "core_inputs", "media_tools"],
+        "load": "Средняя (16.2 GiB alloc)",
+        "speed": "Очень быстрая (~59s стрим на 362f)",
+        "graph": {
+            "schema": GRAPH_SCHEMA,
+            "id": "tpl_wearact_garment_tryon",
+            "title": "Замена одежды · WearAct-480p",
+            "revision": 1,
+            "nodes": {
+                "video": {"type": "input.load_video", "version": 1, "xy": [40, 80], "params": {"file": ""}, "inputs": {}},
+                "garment": {"type": "input.image", "version": 1, "xy": [40, 270], "params": {"file": ""}, "inputs": {}},
+                "prompt": {"type": "input.prompt", "version": 1, "xy": [40, 470], "params": {"text": "Replace the person's outfit with the garment in [image1], preserving the person's face, hair, hands, motion, held objects, and camera cuts unchanged."}, "inputs": {}},
+                "wearact": {
+                    "type": "wearact.tryon",
+                    "version": 1,
+                    "xy": [450, 170],
+                    "params": {"width": 0, "height": 0, "save_compare": True, "keep_audio": True, "seed": "202622"},
+                    "inputs": {"video": "video.video", "garment": "garment.image", "prompt": "prompt.text"},
+                },
+                "export": {"type": "media.export", "version": 1, "xy": [860, 170], "params": {"filename": "", "subfolder": "exports"}, "inputs": {"video": "wearact.video"}},
             },
             "targets": ["export"],
         },
@@ -1480,6 +1703,38 @@ def list_templates(registry: Any = None) -> list[dict[str, Any]]:
                 missing.append("CodecOPSD адаптер или codec_gazer недоступен")
             if t["id"] == "tela_selflift_upscale" and not caps.get("selflift_installed"):
                 missing.append("не установлена модель SelfLift 3D")
+            if t["id"] == "wearact_garment_tryon":
+                try:
+                    import sys as _sys
+                    from pathlib import Path as _Path
+                    _td = str(_Path(__file__).resolve().parents[1] / "tools")
+                    if _td not in _sys.path:
+                        _sys.path.insert(0, _td)
+                    import wearact_tryon as _wt
+                    _wh = _wt.check_wearact_health()
+                    if not _wh["ok"]:
+                        missing.append("WearAct-480p: " + ", ".join(_Path(m).name for m in _wh["missing"][:2]))
+                except Exception as _exc:
+                    missing.append(f"WearAct-480p недоступен: {_exc}")
+            if t["id"] in ("char_swap_openjutsu_default", "char_swap_viggle_fallback", "char_swap_preprocessor_map_multi"):
+                try:
+                    import sys as _sys
+                    from pathlib import Path as _Path
+                    _td = str(_Path(__file__).resolve().parents[1] / "tools")
+                    if _td not in _sys.path:
+                        _sys.path.insert(0, _td)
+                    import char_swap_runner as _csr
+                    _sid = {
+                        "char_swap_openjutsu_default": "openjutsu_grey_mannequin",
+                        "char_swap_viggle_fallback": "viggle_remake_fro",
+                        "char_swap_preprocessor_map_multi": "alisson_preprocessor_map",
+                    }[t["id"]]
+                    _sh = _csr.check_swap_systems_health()
+                    for _s in _sh["systems"]:
+                        if _s["id"] == _sid and not _s["ready"]:
+                            missing.append(f"{_sid}: " + ", ".join(_Path(m).name for m in _s["missing"][:2]))
+                except Exception:
+                    pass
         items.append({
             "id": t["id"],
             "title": t["title"],

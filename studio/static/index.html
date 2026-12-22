@@ -1044,6 +1044,41 @@
 
     <!-- ===== BEGINNER: SWAP ===== -->
     <div id="b-swap" class="stack">
+      <div id="bSwapSuiteMount">
+      <div class="card" id="swapSuitePresetCard" style="border-color:rgba(22,163,74,.45);background:rgba(20,83,45,.08);">
+        <div class="step-hd" style="margin-bottom:6px;">
+          <div class="step-t"><span class="badge b-green">Suite</span>Пресеты замены персонажа и одежды</div>
+          <div style="display:flex;gap:6px;">
+            <a class="btn btn-sm" href="/api/swap/kb-matrix" target="_blank">Таблица тестов (HTML)</a>
+            <a class="btn btn-sm" href="/flow" target="_blank">Tela Flow</a>
+          </div>
+        </div>
+        <div class="g2" style="gap:8px;">
+          <div>
+            <div class="lbl">Выбор системы</div>
+            <select id="swapSuiteSel" onchange="onSwapSuiteChange()">
+              <option value="openjutsu_grey_mannequin">OpenJutsu Grey Mannequin + base_25 (основной)</option>
+              <option value="viggle_remake_fro">Viggle Remake FRO 0.98 (запасной, 6 ш.)</option>
+              <option value="alisson_preprocessor_map">Alissonerdx Preprocessor Map v1.0 (2+ людей)</option>
+              <option value="akatz_v15">Akatz v1.5 Pro (8 ш., ≤124f)</option>
+              <option value="kobe_v1">Kobe202455 v1 (25 ш., мягкий VHS-свет)</option>
+              <option value="alisson_v11">Alissonerdx v1.1 FRO (8 ш., body_swap)</option>
+              <option value="base_25_soft">Base 25 soft (без манекена, CFG 2.5)</option>
+              <option value="wearact_tryon">WearAct-480p · Замена одежды</option>
+            </select>
+          </div>
+          <div>
+            <div class="lbl">Маска SAM3 (track_text или .npz)</div>
+            <input type="text" id="swapSuiteTrack" value="" placeholder="напр. person, man holding gun или путь .npz" />
+          </div>
+        </div>
+        <div id="swapSuiteHint" class="sub" style="margin-top:6px;">Загрузка статуса систем...</div>
+        <div style="display:flex;gap:8px;margin-top:8px;align-items:center;">
+          <button type="button" class="btn btn-sm btn-blue" onclick="launchSwapSuitePreset()">Запустить выбранный пресет</button>
+          <span id="swapSuiteStatus" class="sub"></span>
+        </div>
+      </div>
+      </div>
       <div class="card">
         <div class="step-hd"><div class="step-t"><span class="step-n">1</span>选模式并上传素材</div></div>
         <div class="seg" id="bSwapEngineSeg" style="margin-bottom:10px;">
@@ -2191,6 +2226,7 @@
 
     <!-- ==================== PRO: SWAP ==================== -->
     <div id="p-swap" class="stack">
+      <div id="pSwapSuiteMount"></div>
       <section class="card" id="ps-1">
         <div class="pipe-hd">
           <div class="step-t"><span class="pipe-tag mono">01</span>换人 / 编辑引擎与底座</div>
@@ -4384,6 +4420,7 @@ function setMode(m, persist = false) {
   document.getElementById('beginnerView').classList.toggle('hidden', m !== 'beginner');
   document.getElementById('proView').classList.toggle('hidden', m !== 'pro');
   mountStage();
+  if (typeof mountSwapSuiteCard === 'function') mountSwapSuiteCard();
   if (m === 'pro') { renderProRail(); renderRecipePills(); drawSig(); resetSteps(task); }
   syncBeginnerRecipeSelect();
   updateBeginnerSyncBanner();
@@ -4409,6 +4446,7 @@ function setTask(t) {
   document.getElementById('bCta').textContent = ctas[t];
   document.getElementById('pCta').textContent = ctas[t];
   mountStage();
+  if (typeof mountSwapSuiteCard === 'function') mountSwapSuiteCard();
   if (mode === 'pro') { renderProRail(); resetSteps(t); }
   syncBatchUiFromState();
   updateBeginnerSyncBanner();
@@ -9398,11 +9436,85 @@ window.addEventListener('DOMContentLoaded', async () => {
   });
   bindDropZones();
   await Promise.all([loadStatus(), loadRecipes(), loadPromptBank(), loadGallery()]);
+  loadSwapSuiteSystems();
   setInterval(() => { refreshWarmServer({ silent: true }); }, 5000);
   if (appStatus?.config?.auto_check_update !== false) {
     checkStudioUpdate(false, { silent: true });
   }
 });
+
+let _swapSuiteMeta = [];
+function mountSwapSuiteCard() {
+  const card = document.getElementById('swapSuitePresetCard');
+  const host = document.getElementById(mode === 'pro' ? 'pSwapSuiteMount' : 'bSwapSuiteMount');
+  if (card && host && card.parentElement !== host) host.appendChild(card);
+}
+async function loadSwapSuiteSystems() {
+  try {
+    const r = await fetch('/api/swap/systems');
+    if (!r.ok) return;
+    const d = await r.json();
+    _swapSuiteMeta = d.systems || [];
+    const sel = document.getElementById('swapSuiteSel');
+    if (sel && _swapSuiteMeta.length) {
+      sel.innerHTML = _swapSuiteMeta.map(s => `<option value="${s.id}">${s.ready ? '● ' : '○ '}${s.title}</option>`).join('');
+      sel.value = d.default_system || 'openjutsu_grey_mannequin';
+      onSwapSuiteChange();
+    }
+    mountSwapSuiteCard();
+  } catch {}
+}
+function onSwapSuiteChange() {
+  const sel = document.getElementById('swapSuiteSel');
+  const hint = document.getElementById('swapSuiteHint');
+  const trk = document.getElementById('swapSuiteTrack');
+  if (!sel || !hint) return;
+  const s = _swapSuiteMeta.find(x => x.id === sel.value);
+  if (!s) return;
+  if (trk) trk.disabled = !s.needs_mask;
+  hint.textContent = `${s.ready ? 'Готово' : 'Нет файлов: ' + (s.missing || []).join(', ')} · ${s.best_for} (${s.benchmark_summary})`;
+}
+async function launchSwapSuitePreset() {
+  const sel = document.getElementById('swapSuiteSel');
+  const st = document.getElementById('swapSuiteStatus');
+  if (!sel || !st) return;
+  const sid = sel.value;
+  if (!state.swap.vidPath || !state.swap.rolePath) {
+    st.textContent = 'Загрузите видео и фото персонажа/одежды ниже.';
+    return;
+  }
+  st.textContent = 'Запуск...';
+  try {
+    const isWear = sid === 'wearact_tryon';
+    const promptTxt = (document.getElementById('pSwapCustomPrompt')?.value || document.getElementById('bSwapEditPrompt')?.value || state.swap.customPrompt || '').trim();
+    const trkVal = (document.getElementById('swapSuiteTrack')?.value || '').trim();
+    const isNpz = trkVal.toLowerCase().endsWith('.npz');
+    const resp = await fetch(isWear ? '/api/generate/wearact' : '/api/generate/char-swap', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(isWear ? {
+        input_video: state.swap.vidPath,
+        garment_image: state.swap.rolePath,
+        prompt: promptTxt,
+        save_compare: true,
+        keep_audio: true,
+      } : {
+        system: sid,
+        guide_video: state.swap.vidPath,
+        role_image: state.swap.rolePath,
+        extra_ref_images: state.swap.extraPaths || [],
+        prompt: promptTxt,
+        masks_npz: isNpz ? trkVal : '',
+        track_text: isNpz ? '' : trkVal,
+      }),
+    });
+    const out = await resp.json();
+    if (!resp.ok) throw new Error(out.detail || resp.statusText);
+    st.textContent = `Запущено (PID ${out.pid}) -> ${out.output_video}`;
+  } catch (err) {
+    st.textContent = `Ошибка: ${err.message}`;
+  }
+}
 </script>
 </body>
 </html>

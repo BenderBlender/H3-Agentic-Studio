@@ -777,6 +777,139 @@ class TesseraIOAndEndToEndTests(unittest.TestCase):
         txt_novid = tess.build_tile_safe_prompt("Summer seascape.", 1, use_video_guide=False)
         self.assertNotIn("<Video 1>", txt_novid)
 
+    def test_hq_recipes_decode_cmd_upscaler_arch_and_pixel_weights(self):
+        # 1. HQ recipes stay Spark OFF with expected schedules
+        self.assertEqual(tess.RECIPES["tessera_lms_hq6"]["knots"], (0.90, 0.74, 0.58, 0.40, 0.20, 0.0))
+        self.assertFalse(tess.RECIPES["tessera_lms_hq6"]["default_spark"])
+        self.assertEqual(tess.RECIPES["tessera_refvsr_hq"]["knots"], (0.50, 0.32, 0.16, 0.0))
+        self.assertFalse(tess.RECIPES["tessera_refvsr_hq"]["default_spark"])
+
+        # 2. resolve_recipe_paths switches to FP16 decoder or custom override
+        with _temp_dir() as tmp:
+            root = Path(tmp)
+            models, bins, _, _, _ = _create_dummy_assets(root)
+            custom_mt = root / "minimax_h3_video_vae_mt_fp16.safetensors"
+            custom_mt.write_bytes(b"stub-mt")
+            cfg = tess.resolve_recipe_config(SimpleNamespace(
+                recipe="tessera_lms_hq6", model=None, sampler=None, knots=None, shift=None,
+                lora=[], video_ref_crop="auto", spark="auto",
+                hero_knots="", hero_lora=[], hero_sampler="",
+            ))
+            p_fp16 = tess.resolve_recipe_paths(models, cfg, vae_decode="fp16")
+            self.assertEqual(p_fp16["video_decode_quant"], "fp16")
+            self.assertIn("fp16", p_fp16["video_decoder"].name.lower())
+
+            p_mt = tess.resolve_recipe_paths(models, cfg, vae_decode="auto", video_vae_override=custom_mt)
+            self.assertEqual(p_mt["video_decode_quant"], "fp16")
+            self.assertEqual(p_mt["video_decoder"], custom_mt)
+
+            # 3. Direct `tela decode` command builder (PR #500)
+            lat = root / "merged.safetensors"
+            out = root / "decoded.mp4"
+            cmd = tess.build_tela_decode_cmd(
+                tla=bins / "tela.exe",
+                models=models,
+                paths=p_mt,
+                device=0,
+                latent_path=lat,
+                output_path=out,
+                extra_video_args=["--crf", "0", "--pix-fmt", "yuv444p"],
+            )
+            self.assertEqual(cmd[:3], [str(bins / "tela.exe"), "decode", str(lat)])
+            self.assertIn("--quant", cmd)
+            self.assertIn("vae-video-dec=fp16", cmd)
+            self.assertEqual(cmd[-6:], ["-o", str(out), "--crf", "0", "--pix-fmt", "yuv444p"])
+
+        # 4. Latent upscaler architecture detection
+        from tools import h3_latent_upscale as lu  # noqa: E402
+        self.assertEqual(lu.detect_arch({"resizer.conv_in.weight": None}), "2d_conv_v1")
+        self.assertEqual(lu.detect_arch({"spatial_residual.depthwise.weight": None}), "taomate_refvsr_3d")
+        self.assertEqual(lu.detect_arch({"conv_in.weight": None}), "3d_conv_v1")
+
+        # 5. Pixel composite weights normalize cleanly across overlaps
+        plan = tess.build_tile_plan(2560, 1440, 992, 832, 96, order="raster")
+        grown, _, _, _ = tess.apply_seam_regen(plan["tiles"], 4, plan["lw"], plan["lh"])
+        wt_sum = np.zeros((1440, 2560), dtype=np.float32)
+        for t in grown:
+            wt = tess._tile_pixel_weight(t, 64, 2560, 1440)
+            ax0 = int(t["x"] + t["mx0"]) * tess.CELL
+            ay0 = int(t["y"] + t["my0"]) * tess.CELL
+            wt_sum[ay0:ay0 + wt.shape[0], ax0:ax0 + wt.shape[1]] += wt
+        self.assertTrue(np.all(wt_sum > 0.0))
+        self.assertTrue(np.all(np.isfinite(wt_sum)))
+
+    def test_promoted_hq6_mt_vae_refvsr_and_env_defaults(self):
+        parser = tess.build_arg_parser()
+        args = parser.parse_args([
+            "--input", "d.mp4", "--prompt-file", "p.txt", "--output", "o.mp4",
+        ])
+        self.assertEqual(args.recipe, "tessera_lms_hq6")
+        self.assertEqual(args.seam_overlap, 96)
+        self.assertEqual(args.upscaler_tier, 3)
+
+        with _temp_dir() as tmp:
+            root = Path(tmp)
+            models, bins, draft_mp4, prompt_txt, out_dir = _create_dummy_assets(root)
+            out_dir.mkdir()
+            # Without mt_fp16 in isolated temp dir, auto stays on stub INT8 decoder (no host leak)
+            cfg = tess.resolve_recipe_config(SimpleNamespace(
+                recipe="tessera_lms_hq6", model=None, sampler=None, knots=None, shift=None,
+                lora=[], video_ref_crop="auto", spark="auto",
+                hero_knots="", hero_lora=[], hero_sampler="",
+            ))
+            p_fallback = tess.resolve_recipe_paths(models, cfg, vae_decode="auto")
+            self.assertEqual(p_fallback["video_decode_quant"], "int8:bf16")
+
+            # Placing H3-VAE-MT FP16 inside models/vae/ auto-selects it as FP16 decoder
+            mt_file = models / tess.VIDEO_VAE_MT_FP16
+            mt_file.parent.mkdir(parents=True, exist_ok=True)
+            mt_file.write_bytes(b"stub-mt-fp16")
+            p_auto_mt = tess.resolve_recipe_paths(models, cfg, vae_decode="auto")
+            self.assertEqual(p_auto_mt["video_decode_quant"], "fp16")
+            self.assertEqual(p_auto_mt["video_decoder"], mt_file)
+
+            # _build_env defaults to 18gb / 80 when unset
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("TELA_VRAM_BUDGET", None)
+                os.environ.pop("TELA_GPU_LIMIT", None)
+                built_env = tess._build_env(root)
+            self.assertEqual(built_env["TELA_VRAM_BUDGET"], "18gb")
+            self.assertEqual(built_env["TELA_GPU_LIMIT"], "80")
+
+            # Standalone TaoMate-RefVSR #452 plan-only emits non-2x warning without needing --latent
+            refvsr_up = models / tess.REFVSR_UPSAMPLER_FP32
+            refvsr_up.parent.mkdir(parents=True, exist_ok=True)
+            refvsr_up.write_bytes(b"stub-refvsr-up")
+            refvsr_lora = models / tess.REFVSR_R128_LORA
+            refvsr_lora.parent.mkdir(parents=True, exist_ok=True)
+            refvsr_lora.write_bytes(b"stub-refvsr-lora")
+            with patch.object(tess, "probe", return_value={
+                "streams": [{"codec_type": "video", "width": 1344, "height": 768, "nb_frames": "22", "r_frame_rate": "24/1"}]
+            }):
+                plan_r = tess.refine(argparse.Namespace(
+                    models=models, bin=bins, input=draft_mp4, latent=None, canvas=None,
+                    prompt_file=prompt_txt, output=out_dir / "refvsr.mp4", size=(2560, 1440),
+                    device=0, seed=123, recipe="taomate_refvsr", model=None, sampler=None,
+                    knots=None, shift=None, lora=[], spark="auto",
+                    spatial_tile="high_vram", tile_width=1024, tile_height=672,
+                    context_border=96, seam_overlap=96, order="serpentine",
+                    placement="even", anchor_x=-1, anchor_y=-1, video_ref_crop="auto",
+                    hero_rect="", hero_mask=None, hero_fit="median", hero_pad=64, hero_min=896,
+                    hero_knots="", hero_lora=[], hero_sampler="", dc_match="frame",
+                    frame_match="dc_transient", seed_mode="global", temporal_mode="native",
+                    window_frames=124, window_overlap=22, window_blend="auto",
+                    decode_mode="single", composite="latent", vae_decode="auto",
+                    video_vae=None, upscaler_checkpoint=None, upscaler_tier=3,
+                    export_crf=15, export_preset="fast", flat_skip=0.0, prompt_mode="auto",
+                    no_enhance_prompt=False, inband_guide=False, guide_release=0.8,
+                    motion_adapt=False, motion_release_floor=0.0, full_qwen=False,
+                    save_latent=None, save_plan=None, plan_only=True, dry_run=False,
+                    ref=[], ref_image_size="comfy_max", ref_size=[],
+                ))
+            self.assertTrue(plan_r["standalone_refvsr"])
+            self.assertEqual(plan_r["grid"], "1x1")
+            self.assertTrue(any("center-crops" in w for w in plan_r["warnings"]), plan_r["warnings"])
+
 
 if __name__ == "__main__":
     unittest.main()

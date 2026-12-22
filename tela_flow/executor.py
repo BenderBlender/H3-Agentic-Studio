@@ -149,6 +149,10 @@ class ExecutionContext:
             TELA_FLOW_RECORD="1",
             TELA_OUTPUT_DIR=str(self.outputs_dir),
         )
+        if not str(env.get("TELA_VRAM_BUDGET") or "").strip():
+            env["TELA_VRAM_BUDGET"] = "18gb"
+        if not str(env.get("TELA_GPU_LIMIT") or "").strip():
+            env["TELA_GPU_LIMIT"] = "80"
         env.update(self.recorder.child_env(self.node_id))
         env.update(self.thermal_env)
         if extra:

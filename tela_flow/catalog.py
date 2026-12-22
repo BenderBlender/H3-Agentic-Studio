@@ -305,7 +305,10 @@ def _inspect_cached(path: Path, kind: str, root_tag: str, root_path: Path) -> di
             entry["precision"] = str(info.get("precision") or ("int8" if "int8" in name_low else hdr_prec))
             entry["compatible"] = bool(info.get("valid", True))
             if entry["precision"] == "fp16":
-                entry["reason"] = "Рекомендуемый FP16 VAE-энкодер для детерминизма"
+                if "vae_mt" in name_low or "_mt_" in name_low:
+                    entry["reason"] = "H3-VAE-MT FP16 (4-round multi-turn видео VAE без 16×16 сетки)"
+                else:
+                    entry["reason"] = "Рекомендуемый FP16 VAE-энкодер для детерминизма"
             else:
                 entry["reason"] = "Видео-декодер INT8 (быстрый)"
         elif "relayvsr" in name_low:
@@ -332,7 +335,27 @@ def _inspect_cached(path: Path, kind: str, root_tag: str, root_path: Path) -> di
 
     elif kind == "latent_upscaler":
         entry["precision"] = _infer_header_float_precision(path, "bf16")
-        if "h3" in name_low or "minimax" in name_low or "selflift" in name_low:
+        hdr: dict[str, Any] | None = None
+        if _read_safetensors_header is not None:
+            try:
+                parsed, _ = _read_safetensors_header(path)
+                if isinstance(parsed, dict):
+                    hdr = parsed
+            except Exception:
+                hdr = None
+        if (hdr is not None and any(k.startswith("resizer.") for k in hdr)) or "2d_conv" in name_low:
+            entry["role"] = "tessera_2d"
+            entry["special_adapter"] = True
+            entry["compatible"] = False
+            entry["reason"] = "LBH 2D_Conv_v1 латентный апскейлер для Tessera Stage 2 (--upscaler-checkpoint, не C++ SelfLift)"
+        elif (hdr is not None and any(k.startswith("spatial_residual.") for k in hdr)) or "refvsr" in name_low:
+            entry["role"] = "refvsr"
+            entry["special_adapter"] = True
+            entry["compatible"] = False
+            entry["reason"] = "TaoMate-RefVSR апсемплер (Stage 2 RefVSR / Tessera, не split SelfLift)"
+        elif (hdr is not None and "conv_in.weight" in hdr) or (
+            hdr is None and ("h3" in name_low or "minimax" in name_low or "selflift" in name_low)
+        ):
             entry["role"] = "selflift"
             entry["compatible"] = True
             entry["reason"] = "SelfLift 3D Латентный апскейлер для MiniMax H3"
