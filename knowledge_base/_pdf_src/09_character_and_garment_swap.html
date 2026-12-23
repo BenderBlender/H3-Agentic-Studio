@@ -36,7 +36,7 @@
 <body>
 
 <div class="hero">
-  <div class="kicker">Knowledge Base · Skill #09 · v1.0 · 2026-12-22</div>
+  <div class="kicker">Knowledge Base · Skill #09 · v1.0 · 2026-12-23</div>
   <h1>Замена персонажа и виртуальная примерка одежды</h1>
   <p>Единая таблица выбора на полном бенчмарке <code>Dead Heat 15s (362/362f, 640×480, 24 fps, 6 склеек)</code> и одиночном плане <code>s1 (124f)</code> на одной RTX 4090 (24 GB). Все <code>.mp4</code> и веса хранятся на <code>V:</code>.</p>
 </div>
@@ -50,10 +50,10 @@
     </ul>
   </div>
   <div class="card blue">
-    <h3>👔 Замена только одежды (сохраняя лицо)</h3>
+    <h3>👔 Замена только одежды (эталон v3.2, универсальный)</h3>
     <ul>
-      <li><strong><code>WearAct-480p</code> (<code>Wan2.2-5B</code> + выгрузка <code>T5</code>):</strong> <strong><code>58.8 s</code> (<code>6.16 fps</code>)</strong> на все <code>362f</code>, <code>16.22 GiB</code> alloc, точные склейки и кружево на <code>f000–f249</code>.</li>
-      <li><strong>Ограничения:</strong> без маски на тёмной спине (<code>f306</code>) и безликом крупном плане (<code>f352</code>) оставляет исходную куртку.</li>
+      <li><strong><code>Universal Garment Try-On v3.2</code>:</strong> 6 стадий + 2-проходный подоконный Stage 5.5 — чистый реф (<code>L_bg=101</code>), <strong>гладкий серый манекен</strong> (без <code>CLAHE/DoG</code>, нативный <code>--canvas</code>), криволин. воротник (<code>k=5</code> + L2-рампа), ретрай <code>s01..02</code> + <code>s07</code> (p2=0 флагов).</li>
+      <li><strong>QA <code>362/362f</code>:</strong> <code>0/305 low_sat</code>, <code>0</code> флагов <code>20f</code>, фикс <code>0:02 f063</code> (<code>mad 15.67→21.69</code>), воротник <code>s4</code> без ореола (<code>shear 0.772</code>), <code>f168 MAD=2.16</code>, <code>s5</code> без лямки.</li>
     </ul>
   </div>
 </div>
@@ -91,13 +91,22 @@
       <td>Чисто без куртки и швов, но хуже ориентация рук (<code>f62/83</code>).</td>
     </tr>
     <tr class="wear">
-      <td><strong>WearAct-480p</strong><br>(только одежда)</td>
+      <td><strong>Universal Try-On v3.2</strong><br>(<code>Smooth GM + 2-Pass</code>)</td>
+      <td>Чистый реф, криволин. воротник, гладкий манекен + 2-прох. <code>Stage 5.5</code></td>
+      <td>25 / 1.0<br>+ retry 1.8</td>
+      <td><code>1088.5s</code> + <code>s01..02 590s</code><br>+ <code>s07 483s</code></td>
+      <td>19.75 / 19.80<br>GiB</td>
+      <td><strong>12/12</strong><br><code>f168: 2.16</code></td>
+      <td><strong>#1 Одежда v3.2.</strong> <code>0/305 low_sat</code>, <code>0</code> флагов <code>20f</code>, фикс <code>0:02</code>, <code>s4 shear 0.772</code>, <code>s5</code> без лямки.</td>
+    </tr>
+    <tr>
+      <td>WearAct-480p<br>(быстрый проход)</td>
       <td><strong>Без маски</strong>, каузальн. <code>4→2</code> ш., T5 offload</td>
       <td>4→2 / 1.0</td>
       <td><strong>135.1 s</strong><br>stream <strong>58.8 s</strong></td>
       <td><strong>16.22 GiB</strong><br>alloc</td>
       <td><strong>12/12</strong><br>100%</td>
-      <td><strong>#1 Пресет одежды.</strong> Бархат, кружево и лицо 1:1 (<code>f000–249</code>); <code>f306/352</code> темнее.</td>
+      <td>Быстрое превью; <code>f000–297</code> отлично, <code>f299–361</code> темнее.</td>
     </tr>
     <tr>
       <td>Ref2V Tv4 (6 сегм.)</td>
@@ -179,29 +188,33 @@
   <figcaption>Единая матрица всех 13 дорожек (<code>362/362f</code> каждая): отчётливо видно 1:1 фиксацию склеек у <code>OJ GreyM + B25</code> и <code>WearAct Coat 15s</code> против дрейфа всех 5 безмасковых LoRA с <code>f139+</code>.</figcaption>
 </figure>
 <div class="card" style="margin-top:8px">
-  <h3>Встроено в Tela CLI, Tela Flow и Studio (8/8 систем ready)</h3>
+  <h3>Встроено в Tela CLI, Tela Flow и Studio (9/9 систем ready)</h3>
   <ul>
     <li><strong><code>tools/h3_sam3_crop_stitch.py</code>:</strong> встроены <code>--replace-mode grey_mannequin</code>, <code>--full-frame</code>, <code>--detail-contrast -0.2</code>, <code>--cfg</code>/<code>--prompt-neg</code>; исправлены оба бага (<code>detect_hard_cut_at</code> блокирует <code>CTX=9f</code> через склейку, удалён <code>-shortest</code>).</li>
-    <li><strong>Единый раннер и одежда:</strong> <code>tools/char_swap_runner.py</code> (основной: <code>openjutsu_grey_mannequin</code>, запасной: <code>viggle_remake_fro</code>) и <code>tools/wearact_tryon.py</code> (<code>WearAct-480p</code>, <code>V:\WearAct\weights</code> — <code>22.54 GiB</code>).</li>
-    <li><strong>Tela Flow (<code>13</code> паков / <code>34</code> ноды / <code>32</code> шаблона):</strong> новый пак <code>char_swap</code> (<code>char.swap</code>, <code>wearact.tryon</code>), обновлён <code>h3.sam3_refine</code> (<code>flat_grey</code>, <code>work_size</code>, <code>upscale_composite</code>, <code>reverse_shot_auto</code>), добавлен <code>object_swap_openjutsu_hybrid_15s</code> для авто/объектов (все <code>ready: true</code>).</li>
-    <li><strong>Studio и архив:</strong> <code>/api/swap/systems</code>, <code>/api/generate/char-swap</code>, <code>/api/generate/wearact</code>, <code>/api/swap/kb-matrix</code>; 32 видео/листа (<code>109.54 МБ</code>) и интерактивная HTML-таблица лежат в <code>V:\Tela_Output\Knowledge_Base_Demos\09_character_and_garment_swap\Compare_All_Systems.html</code>.</li>
+    <li><strong>Раннер и примерка v3.2:</strong> <code>tools/char_swap_runner.py</code> (основной: <code>openjutsu_grey_mannequin</code>, запасной: <code>viggle_remake_fro</code>, одежда v3.2: <code>wearact_openjutsu_hybrid</code>) + <code>tools/garment_tryon_hybrid.py</code> (6 стадий + криволин. воротник + 2-проходный подоконный Stage 5.5) и <code>tools/wearact_tryon.py</code>.</li>
+    <li><strong>Tela Flow (<code>13</code> паков / <code>35</code> нод / <code>33</code> шаблона):</strong> пак <code>char_swap</code> (<code>char.swap</code>, <code>wearact.tryon</code> v3.2 с превью маски), обновлён <code>h3.sam3_refine</code> (<code>flat_grey</code>, <code>work_size</code>, <code>upscale_composite</code>, <code>reverse_shot_auto</code>), <code>object_swap_openjutsu_hybrid_15s</code>.</li>
+    <li><strong>Studio и архив:</strong> <code>/api/swap/systems</code>, <code>/api/generate/char-swap</code>, <code>/api/generate/wearact</code>, <code>/api/swap/kb-matrix</code>; архив видео/листов и интерактивная HTML-таблица лежат в <code>V:\Tela_Output\Knowledge_Base_Demos\09_character_and_garment_swap\Compare_All_Systems.html</code>.</li>
   </ul>
 </div>
 
 <h2 class="page-break">2. Короткий план <code>s1 (124f)</code>, <code>Preprocessor Map</code> и диагностика <code>base_25</code></h2>
-<div class="grid2">
-  <figure><img src="../09_character_and_garment_swap/examples/02_s1_single_shot_7systems.jpg" alt="s1 7 systems"><figcaption>На одиночном плане <code>s1 (124f)</code> работают все безмасковые LoRA; лидер по чистоте — <code>OpenJutsu GM</code>, по скорости — <code>Viggle FRO</code> (<code>DiT 28.6s</code>).</figcaption></figure>
-  <figure><img src="../09_character_and_garment_swap/examples/05_base25_denoise_cfg_diag.jpg" alt="denoise cfg diagnostic"><figcaption>Диагностика <code>base_25</code> на <code>v4_soft</code>: только <code>denoise=1.0</code> полностью убирает остаточную чёрную куртку на <code>f62/f83</code>.</figcaption></figure>
+<div class="grid2" style="gap:5px;margin-bottom:4px">
+  <figure><img style="max-height:54mm;width:auto;max-width:100%;margin:0 auto" src="../09_character_and_garment_swap/examples/02_s1_single_shot_7systems.jpg" alt="s1 7 systems"><figcaption>На одиночном плане <code>s1 (124f)</code> работают все безмасковые LoRA; лидер по чистоте — <code>OpenJutsu GM</code>, по скорости — <code>Viggle FRO</code> (<code>DiT 28.6s</code>).</figcaption></figure>
+  <figure><img style="max-height:54mm;width:auto;max-width:100%;margin:0 auto" src="../09_character_and_garment_swap/examples/05_base25_denoise_cfg_diag.jpg" alt="denoise cfg diagnostic"><figcaption>Диагностика <code>base_25</code> на <code>v4_soft</code>: только <code>denoise=1.0</code> полностью убирает остаточную чёрную куртку на <code>f62/f83</code>.</figcaption></figure>
 </div>
-<div class="grid2">
-  <figure><img src="../09_character_and_garment_swap/examples/04_preprocessor_map_guide.jpg" alt="Normal map guide"><figcaption>Красный normal-гид (<code>Depth-Anything-V2-Large</code> → <code>hybrid_tint</code> на силуэте <code>v2</code>) точно выделяет стрелка, оставляя зомби и SMG нетронутыми.</figcaption></figure>
-  <figure><img src="../09_character_and_garment_swap/examples/04b_preprocessor_map_result.jpg" alt="Preprocessor Map result"><figcaption><code>Preprocessor Map v1.0 FRO 0.99</code>: 0 подмен зомби, чистый рендер без красного следа, но с <code>f139+</code> сдвигает тайминг склеек.</figcaption></figure>
+<div class="grid2" style="gap:5px;margin-bottom:4px">
+  <figure><img style="max-height:50mm;width:auto;max-width:100%;margin:0 auto" src="../09_character_and_garment_swap/examples/04_preprocessor_map_guide.jpg" alt="Normal map guide"><figcaption>Красный normal-гид (<code>Depth-Anything-V2-Large</code> → <code>hybrid_tint</code> на силуэте <code>v2</code>) точно выделяет стрелка, оставляя зомби и SMG нетронутыми.</figcaption></figure>
+  <figure><img style="max-height:50mm;width:auto;max-width:100%;margin:0 auto" src="../09_character_and_garment_swap/examples/04b_preprocessor_map_result.jpg" alt="Preprocessor Map result"><figcaption><code>Preprocessor Map v1.0 FRO 0.99</code>: 0 подмен зомби, чистый рендер без красного следа, но с <code>f139+</code> сдвигает тайминг склеек.</figcaption></figure>
 </div>
 
-<h2>3. Тест виртуальной примерки одежды <code>WearAct-480p</code> (сложный исторический костюм)</h2>
-<div class="gridRef">
-  <figure><img src="../09_character_and_garment_swap/examples/03b_wearact_costume_ref.jpg" alt="Met Museum costume"><figcaption>The Met Museum CC0 (1740–1760): изумрудный бархатный камзол с золотым кружевом, жилет с вышивкой, пуговицы и жабо.</figcaption></figure>
-  <figure><img src="../09_character_and_garment_swap/examples/03_wearact_emerald_suit_hires.jpg" alt="WearAct emerald suit result"><figcaption><code>ORIG</code> vs <code>WearAct-480p</code> (<strong>58.8 s, 6.16 fps, 16.22 GiB alloc</strong>): на <code>f000–f249</code> сохранены лицо, руки, оружие, вспышки, зомби и все склейки, а полы камзола и золотое кружево естественно гнутся в приседе и рывке. На спине в контровом свете (<code>f306</code>) и крупном плане без лица (<code>f352</code>) куртка осталась тёмной.</figcaption></figure>
+<h2 style="margin:6px 0 3px 0">3. Примерка одежды v3.2: <code>Smooth GM + 2-Pass SubWindow</code> (фикс <code>0:02</code> + воротник)</h2>
+<div class="gridRef" style="gap:5px;margin-bottom:3px">
+  <figure><img style="max-height:46mm;width:auto;max-width:100%;margin:0 auto" src="../09_character_and_garment_swap/examples/wearact_v3_clean_ref.jpg" alt="Clean garment ref"><figcaption>Очищ. реф (<code>L_bg=101</code> + soft-knee): 0 белого фона.</figcaption></figure>
+  <figure><img style="max-height:46mm;width:auto;max-width:100%;margin:0 auto" src="../09_character_and_garment_swap/examples/wearact_v3_fix_comparison.jpg" alt="Universal v3.2 fix comparison"><figcaption><strong><code>SRC</code> | <code>Prev v2</code> | <code>Universal v3.2</code>:</strong> <code>f063 (0:02)</code>, <code>f140</code> без белого пятна, <code>f168 (0:07)</code> без призрака (<code>MAD 2.16</code>), <code>s2 f195</code>, <code>s4 f320</code> воротник без ореола, <code>s5 f352</code> без лямки.</figcaption></figure>
+</div>
+<div class="grid2" style="gap:5px;margin-top:2px">
+  <figure><img style="max-height:56mm;width:auto;max-width:100%;margin:0 auto" src="../09_character_and_garment_swap/examples/wearact_v32_02s_fix.jpg" alt="0:02 fix v3.1 vs v3.2"><figcaption><strong>Фикс <code>0:02</code> (<code>SRC</code> / <code>v3.1</code> / <code>v3.2</code>, <code>f038..f140</code>):</strong> гладкий серый манекен без <code>CLAHE/DoG</code> + нативный <code>--canvas</code> вернули полный камзол на <code>f048..f105</code> (<code>f063 mad 15.67→21.69, hue 0.31→0.50</code>, <code>f105→106 21.06→10.49</code>).</figcaption></figure>
+  <figure><img style="max-height:56mm;width:auto;max-width:100%;margin:0 auto" src="../09_character_and_garment_swap/examples/wearact_v2_clothes_mask.jpg" alt="Mask preview v3.2"><figcaption><strong>Превью маски v3.2 (<code>0..361f</code>):</strong> <code>CYAN</code> = одежда, <code>RED</code> = лицо/руки/SMG, <code>ORANGE</code> = щит, перебивки = пусто; <code>s4 shear 0.772</code>, <code>0/305 low_sat</code>, <code>0</code> флагов <code>20f</code>.</figcaption></figure>
 </div>
 
 </body>

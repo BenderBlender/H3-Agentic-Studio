@@ -419,7 +419,12 @@ def compile_graph(
                     resolved_inputs[port_name] = vals[0] if vals else None
                     input_fingerprints[port_name] = keys[0] if keys else None
 
-            node_ctx = {**ctx, "raw_params": raw_params, "node_id": nid}
+            node_ctx = {
+                **ctx,
+                "raw_params": raw_params,
+                "node_id": nid,
+                "downstream_types": sorted({resolved_specs[d].type_id for d in rev_deps.get(nid, ()) if d in resolved_specs}),
+            }
             compiled_info: dict[str, Any] = {"effective": dict(coerced_params), "models": [], "worker_fingerprint": ""}
             if spec.available and spec.compile is not None:
                 try:

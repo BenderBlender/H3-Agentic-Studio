@@ -5041,6 +5041,25 @@ def _compile_regenerate_plan(
                 and (ROOT_DIR / "tools/h3_draft_x2.py").is_file(), "draft_x2_runtime",
                 "X2 Detail requires the X2 Python runtime and MiniMax H3 VAE Decode (fast).")
 
+    try:
+        lms_mode = regenerate.normalize_draft_lms_mode(req.draft_lms_enhance)
+    except ValueError as exc:
+        require(False, "draft_lms_mode", str(exc))
+        lms_mode = regenerate.DEFAULT_DRAFT_LMS_ENHANCE
+    try:
+        lms_preset = regenerate.normalize_draft_lms_preset(req.draft_lms_preset)
+    except ValueError as exc:
+        require(False, "draft_lms_preset", str(exc))
+        lms_preset = regenerate.DEFAULT_DRAFT_LMS_PRESET
+    lms_assets = regenerate.find_lms_enhance_assets(roots, preset=lms_preset)
+    eff_lms = regenerate.resolve_draft_lms_enhance(lms_mode, draft_only=False, has_assets=(lms_assets is not None))
+    if lms_mode == "on":
+        require(
+            lms_assets is not None,
+            "draft_lms_weights",
+            "Install Ref2VA INT8, TaoMate-H3, and minimax_h3_lms_v1.0_r64 LoRAs for Draft LMS Enhance 1x.",
+        )
+
     refine_steps = regenerate.REFINE_STEPS_BY_PIPELINE[req.video_pipeline]
     require(-1 <= req.seed < 2**63, "regenerate_seed", "Use -1 for a random seed or a nonnegative signed 64-bit seed.")
     seed = req.seed if req.seed >= 0 else (0 if is_preview else secrets.randbits(32))
@@ -5060,6 +5079,12 @@ def _compile_regenerate_plan(
         cmd.extend(("--draft-x2", str(x2_vae or "<x2_vae>")))
     cmd.append("--draft-sigma-refiner" if req.draft_sigma_refiner else "--no-draft-sigma-refiner")
     cmd.append("--draft-distance-attention" if req.draft_distance_attention else "--no-draft-distance-attention")
+    if lms_mode == "on":
+        cmd.extend(("--draft-lms-enhance", "on"))
+    elif lms_mode == "off":
+        cmd.extend(("--draft-lms-enhance", "off"))
+    if lms_preset != regenerate.DEFAULT_DRAFT_LMS_PRESET:
+        cmd.extend(("--draft-lms-preset", lms_preset))
     if relay:
         cmd.append("--prompt-by-window")
     if req.regenerate_spatial_tiles:
@@ -5087,6 +5112,9 @@ def _compile_regenerate_plan(
             "draft_spark": regenerate.DRAFT_SPARK, "refine_spark": regenerate.REFINE_SPARK,
             "draft_sigma_refiner": req.draft_sigma_refiner,
             "draft_distance_attention": req.draft_distance_attention,
+            "draft_lms_mode": lms_mode,
+            "draft_lms_preset": lms_preset,
+            "draft_lms_enhance": eff_lms,
             "draft_x2": req.draft_x2, "draft_x2_size": "x".join(str(2 * int(n)) for n in draft_size.split("x")) if req.draft_x2 else None,
             "regenerate_spatial_tiles": req.regenerate_spatial_tiles,
             "regenerate_tail_frames": [end for end, _ in tail],
@@ -7335,6 +7363,8 @@ class VideoGenReq(BaseModel):
     draft_profile: regenerate.StudioDraft = regenerate.DEFAULT_DRAFT_PROFILE
     draft_sigma_refiner: bool = regenerate.DEFAULT_DRAFT_SIGMA_REFINER
     draft_distance_attention: bool = regenerate.DEFAULT_DRAFT_DISTANCE_ATTENTION
+    draft_lms_enhance: regenerate.DraftLmsMode = regenerate.DEFAULT_DRAFT_LMS_ENHANCE
+    draft_lms_preset: regenerate.DraftLmsPreset = regenerate.DEFAULT_DRAFT_LMS_PRESET
     draft_x2: bool = False
     regenerate_spatial_tiles: bool = False
     regenerate_start_sigma: float | None = None
@@ -7454,6 +7484,12 @@ class WearActTryonReq(BaseModel):
     input_video: str
     garment_image: str
     prompt: str = ""
+    tryon_mode: str = "hybrid"  # hybrid | openjutsu_full | wearact_only
+    track_text: str = ""
+    masks_npz: str = ""
+    exclude_prompts: str = "head,hair,face,hand,submachine gun,gun"
+    repair_mad_threshold: float = 11.0
+    detail_contrast: float = 0.0
     width: int = 0
     height: int = 0
     save_compare: bool = True
@@ -10304,6 +10340,9 @@ def _worker_gen_video(req: VideoGenReq, cfg: dict[str, Any], doc: dict[str, Any]
             "draft_spark": eff["draft_spark"], "refine_spark": eff["refine_spark"],
             "draft_sigma_refiner": eff["draft_sigma_refiner"],
             "draft_distance_attention": eff["draft_distance_attention"],
+            "draft_lms_mode": eff.get("draft_lms_mode", regenerate.DEFAULT_DRAFT_LMS_ENHANCE),
+            "draft_lms_preset": eff.get("draft_lms_preset", regenerate.DEFAULT_DRAFT_LMS_PRESET),
+            "draft_lms_enhance": bool(eff.get("draft_lms_enhance", False)),
             "draft_x2": eff["draft_x2"],
             "draft_x2_preview": f"{out_path.stem}_draft_x2.mp4" if eff["draft_x2"] else None,
             "regenerate_spatial_tiles": eff["regenerate_spatial_tiles"],
@@ -10725,7 +10764,7 @@ def api_gen_char_swap(req: SwapSuiteReq) -> dict[str, Any]:
 
 @app.post("/api/generate/wearact")
 def api_gen_wearact(req: WearActTryonReq) -> dict[str, Any]:
-    """Launch WearAct-480p virtual garment try-on preset directly from Studio."""
+    """Launch Universal Garment Try-On v3.2 (`hybrid` default / `openjutsu_full` / fast `wearact_only`) from Studio."""
     csr, wt = _load_char_swap_tools()
     wh = wt.check_wearact_health()
     if not wh["ok"]:
@@ -10747,25 +10786,49 @@ def api_gen_wearact(req: WearActTryonReq) -> dict[str, Any]:
     work_dir.mkdir(parents=True, exist_ok=True)
     prompt_file = work_dir / "prompt.txt"
     prompt_file.write_text((req.prompt.strip() or "Replace the person's outfit with the garment in [image1], preserving face, hair, hands, motion, and cuts.") + "\n", encoding="utf-8")
-    py = str(csr.DEFAULT_COMFY_PY if csr.DEFAULT_COMFY_PY.is_file() else sys.executable)
-    cmd = [
-        py, "-B", "-u", str(Path(__file__).resolve().parents[1] / "tools" / "wearact_tryon.py"),
-        "--input-video", str(in_mp4), "--reference-image", str(gar_img),
-        "--prompt-file", str(prompt_file), "--output-video", str(out_mp4),
-        "--width", str(req.width), "--height", str(req.height), "--seed", str(req.seed),
-    ]
-    if cmp_mp4 is not None:
-        cmd.extend(["--compare-video", str(cmp_mp4)])
-    if not req.keep_audio:
-        cmd.append("--no-audio")
+    use_hybrid = req.tryon_mode in ("hybrid", "openjutsu_full")
+    if use_hybrid:
+        py = str(csr.DEFAULT_COMFY_PY if csr.DEFAULT_COMFY_PY.is_file() else sys.executable)
+        cmd = [
+            py, "-B", "-u", "-X", "utf8", str(Path(__file__).resolve().parents[1] / "tools" / "garment_tryon_hybrid.py"),
+            "--mode", req.tryon_mode,
+            "--input-video", str(in_mp4), "--reference-image", str(gar_img),
+            "--prompt", req.prompt.strip() or "Replace the person's outfit with the garment in [image1], preserving face, hair, hands, motion, held objects, and cuts.",
+            "--output-video", str(out_mp4),
+            "--work-dir", str(work_dir),
+            "--exclude-prompts", req.exclude_prompts,
+            "--repair-mad-threshold", str(req.repair_mad_threshold),
+            "--detail-contrast", str(req.detail_contrast),
+            "--seed", str(req.seed),
+        ]
+        if req.masks_npz.strip():
+            cmd.extend(["--masks-npz", req.masks_npz.strip()])
+        else:
+            cmd.extend(["--track-text", req.track_text.strip() or "person"])
+        if cmp_mp4 is not None:
+            cmd.extend(["--compare-video", str(cmp_mp4)])
+        sys_label = "wearact_openjutsu_hybrid" if req.tryon_mode == "hybrid" else "openjutsu_garment_full"
+    else:
+        py = str(csr.DEFAULT_COMFY_PY if csr.DEFAULT_COMFY_PY.is_file() else sys.executable)
+        cmd = [
+            py, "-B", "-u", str(Path(__file__).resolve().parents[1] / "tools" / "wearact_tryon.py"),
+            "--input-video", str(in_mp4), "--reference-image", str(gar_img),
+            "--prompt-file", str(prompt_file), "--output-video", str(out_mp4),
+            "--width", str(req.width), "--height", str(req.height), "--seed", str(req.seed),
+        ]
+        if cmp_mp4 is not None:
+            cmd.extend(["--compare-video", str(cmp_mp4)])
+        if not req.keep_audio:
+            cmd.append("--no-audio")
+        sys_label = "wearact_tryon"
     env = dict(os.environ)
-    env.update({"TEMP": r"V:\Tela_Cache\tmp", "TMP": r"V:\Tela_Cache\tmp", "TMPDIR": r"V:\Tela_Cache\tmp"})
+    env.update({"TEMP": r"V:\Tela_Cache\tmp", "TMP": r"V:\Tela_Cache\tmp", "TMPDIR": r"V:\Tela_Cache\tmp", "TELA_CACHE": r"V:\Tela_Cache", "TELA_MODELS": r"V:\Tela_Models", "TELA_VRAM_BUDGET": "18gb", "TELA_GPU_LIMIT": "80"})
     log_path = work_dir / "run.log"
     fh = open(log_path, "w", encoding="utf-8")
     proc = subprocess.Popen(cmd, cwd=str(Path(__file__).resolve().parents[1]), env=env, stdout=fh, stderr=subprocess.STDOUT)
     return {
         "ok": True,
-        "system": "wearact_tryon",
+        "system": sys_label,
         "pid": proc.pid,
         "output_video": str(out_mp4),
         "compare_video": str(cmp_mp4) if cmp_mp4 else "",
@@ -10999,6 +11062,8 @@ def _build_mcp_bridge() -> McpBridge:
             **({"draft_profile": args["draft_profile"]} if args.get("draft_profile") else {}),
             draft_sigma_refiner=args.get("draft_sigma_refiner", regenerate.DEFAULT_DRAFT_SIGMA_REFINER),
             draft_distance_attention=args.get("draft_distance_attention", regenerate.DEFAULT_DRAFT_DISTANCE_ATTENTION),
+            draft_lms_enhance=args.get("draft_lms_enhance", regenerate.DEFAULT_DRAFT_LMS_ENHANCE),
+            draft_lms_preset=args.get("draft_lms_preset", regenerate.DEFAULT_DRAFT_LMS_PRESET),
             draft_x2=args.get("draft_x2", False),
             regenerate_spatial_tiles=args.get("regenerate_spatial_tiles", False),
             regenerate_start_sigma=args.get("regenerate_start_sigma"),

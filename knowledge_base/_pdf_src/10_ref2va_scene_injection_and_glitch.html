@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Скилл 10 · Внедрение персонажа в живое видео (Ref2VA), ночной грейд и глитч</title>
+<style>
+  @page { size: A4; margin: 9mm 10mm 9mm 10mm; }
+  * { box-sizing: border-box; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; background: #fff; font-size: 8.1pt; line-height: 1.32; margin: 0; }
+  .hero { background: linear-gradient(135deg, #0f172a 0%, #3b0764 55%, #1e293b 100%); color: #f8fafc; padding: 10px 14px; border-radius: 9px; margin-bottom: 7px; }
+  .hero .kicker { font-size: 7.3pt; letter-spacing: 1.2px; text-transform: uppercase; color: #d8b4fe; font-weight: 700; margin-bottom: 2px; }
+  .hero h1 { margin: 0 0 3px 0; font-size: 13.4pt; font-weight: 700; }
+  .hero p { margin: 0; color: #e2e8f0; font-size: 8.1pt; }
+  code { font-family: 'Consolas', monospace; font-size: 7.2pt; background: #f1f5f9; padding: 1px 3px; border-radius: 3px; overflow-wrap: anywhere; }
+  .hero code { background: rgba(255,255,255,0.18); color: #fff; }
+  h2 { font-size: 9.8pt; color: #3b0764; border-bottom: 2px solid #cbd5e1; padding-bottom: 2px; margin: 8px 0 4px 0; page-break-after: avoid; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-bottom: 6px; }
+  .gridRefs { display: grid; grid-template-columns: 0.9fr 2.1fr; gap: 7px; align-items: start; margin-bottom: 5px; }
+  .card { border: 1px solid #cbd5e1; border-radius: 7px; padding: 6px 8px; background: #f8fafc; break-inside: avoid; }
+  .card.accent { border-color: #7c3aed; background: #f5f3ff; }
+  .card.warn { border-color: #d97706; background: #fffbeb; }
+  .card h3 { margin: 0 0 2px 0; font-size: 8.5pt; color: #0f172a; }
+  ul, ol { margin: 2px 0 2px 0; padding-left: 15px; }
+  li { margin-bottom: 1.5px; }
+  table { width: 100%; border-collapse: collapse; margin: 4px 0 6px 0; font-size: 7.3pt; break-inside: avoid; }
+  th, td { border: 1px solid #cbd5e1; padding: 3px 5px; text-align: left; vertical-align: top; }
+  th { background: #e2e8f0; font-weight: 700; }
+  figure { margin: 2px 0; break-inside: avoid; }
+  figure img { width: 100%; border: 1px solid #cbd5e1; border-radius: 5px; display: block; }
+  figcaption { font-size: 6.9pt; color: #475569; margin-top: 2px; }
+  .page-break { break-before: page; margin-top: 0; }
+  .mono-box { font-family: 'Consolas', monospace; font-size: 6.8pt; background: #0f172a; color: #e2e8f0; padding: 7px 9px; border-radius: 6px; line-height: 1.32; white-space: pre-wrap; break-inside: avoid; }
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <div class="kicker">Knowledge Base · Skill #10 · v1.0 · 2026-12-22</div>
+  <h1>Внедрение персонажа в живое видео (<code>Ref2VA</code>), ночной грейд и глитч-финал</h1>
+  <p>Проверенный пайплайн на кейсе <code>leaf_zombie_ambush</code> (<code>45.0–50.04s</code>, <code>1024×576</code>, <code>121f @ 24 fps</code>, RTX 4090). Тяжёлые <code>.mp4</code> хранятся на <code>V:\Tela_Output\Knowledge_Base_Demos\10_ref2va_scene_injection_and_glitch\</code>.</p>
+</div>
+
+<div class="grid2">
+  <div class="card accent">
+    <h3>Когда применять этот скилл (без маски)</h3>
+    <ul>
+      <li>Нужно <strong>добавить нового героя/монстра</strong> из укрытия (листва, вода, туман, дверь) с разлётом частиц, вспышками и реакцией массовки.</li>
+      <li>Для <strong>замены существующего актёра 1:1</strong> на длинном монтаже берите <code>09_character_and_garment_swap</code> (<code>OpenJutsu GM</code>).</li>
+    </ul>
+  </div>
+  <div class="card warn">
+    <h3>2 ключевых правила качества</h3>
+    <ul>
+      <li>Передавайте немой <code>&lt;Video 1&gt;</code> + <code>--audio generate</code>, если в исходнике спокойная речь — иначе голос наложится на стрельбу и крики.</li>
+      <li>Обязательно проверяйте <strong>сырой выход</strong> и прогоняйте пост-грейд + V/H/S-глитч: H3 перенасыщает героя и рисует плоские красные заливки.</li>
+    </ul>
+  </div>
+</div>
+
+<h2>1. Входные референсы и исходный фрагмент (<code>45.0s–50.04s</code>)</h2>
+<div class="gridRefs">
+  <figure>
+    <img src="../10_ref2va_scene_injection_and_glitch/examples/00_zombie_refs.jpg" alt="Референсы зомби">
+    <figcaption><code>&lt;Picture 1/2&gt;</code>: <code>1024×1024</code> <code>:max</code> (студийный 3D-рендер на подставке).</figcaption>
+  </figure>
+  <figure>
+    <img src="../10_ref2va_scene_injection_and_glitch/examples/01_source_beams_sheet.jpg" alt="Исходник">
+    <figcaption><code>&lt;Video 1&gt;</code>: ночной лес в тумане, лучи фонарей прямо в объектив и опавшая листва внизу кадра (<code>121f @ 24 fps</code>, mute).</figcaption>
+  </figure>
+</div>
+
+<h2>2. Параметры эталонного прогона <code>leaf_zombie_ambush</code></h2>
+<table>
+  <thead>
+    <tr><th style="width:20%">Блок</th><th style="width:48%">Точное значение</th><th style="width:32%">Факт / телеметрия</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>Модель и LoRA</strong></td><td><code>minimax_h3_ref2va_pruned_int8_convrot</code> · <code>LoRA=none</code> · <code>H3-VAE-MT FP16</code></td><td><code>qkv_chunk=ON quant_norm=ON attn_gate=ON mlp_gate=ON swiglu_quant=ON</code></td></tr>
+    <tr><td><strong>Сэмплирование</strong></td><td><code>euler</code>, <code>25</code> шагов, <code>shift=6/6</code>, <code>cfg=2.5</code>, <code>seed=20262201</code>, <code>1024×576</code>, <code>121f</code></td><td><code>enc=282.99s</code> · <code>dit=711.86s</code> · <code>vae=12.68s</code> · <strong><code>total=1264.02s</code></strong> (21.1 мин)</td></tr>
+    <tr><td><strong>Защита / VRAM</strong></td><td><code>Spark=OFF</code>, <code>--ref-tokens full</code>, <code>18gb</code>, <code>gpu-limit=80%</code></td><td><code>resident=39/50</code>, <code>streamed=11/50</code>, <strong><code>peak_vram=19.69 GiB</code></strong>, <code>EXIT=0</code></td></tr>
+    <tr><td><strong>Аудио</strong></td><td><code>--audio generate</code> + треск и тихий шум глитча на <code>4.04s+</code></td><td>Взрыв листвы → затвор → очередь → панический крик (<code>-1.0 dBTP</code>)</td></tr>
+  </tbody>
+</table>
+
+<h2>3. Контакт-листы: сырой выход H3 vs финал после грейда и V/H/S-глитча</h2>
+<div class="grid2">
+  <figure>
+    <img src="../10_ref2va_scene_injection_and_glitch/examples/02_raw_base25_sheet.jpg" alt="Сырой выход Ref2VA">
+    <figcaption><strong>RAW <code>base_25</code>:</strong> отличный прыжок с листьями на каске (<code>0.5–1.0s</code>) и очередь (<code>3.25–3.75s</code>), но перенасыщение (<code>sat=61.2, R−B=+5.1</code>) и плоский красный глитч (<code>4.25/4.75s</code>) с возвратом чистого кадра (<code>4.50s</code>).</figcaption>
+  </figure>
+  <figure>
+    <img src="../10_ref2va_scene_injection_and_glitch/examples/03_final_graded_glitch_sheet.jpg" alt="Финальный результат">
+    <figcaption><strong>FINAL (<code>night_grade_and_glitch.py</code>):</strong> холодная дымка, галяция фонарей и зерно <code>ISO-6400</code> (<code>luma=67.4, R−B=−8.6</code>) + трёхфазный срыв сигнала до темноты (<code>4.04–5.17s</code>), остаются только вопли.</figcaption>
+  </figure>
+</div>
+<div class="card" style="margin-top:6px">
+  <h3>Ключевые цифры кейса <code>leaf_zombie_ambush</code></h3>
+  <ul>
+    <li><strong>Исходник:</strong> <code>45.0–50.04s</code> из <code>fFF1qedvNWcSTkhp.mp4</code> (<code>SRC: luma=64.9, std=42.7, sat=24.6, R−B=−4.5</code>; турецкая реплика отключена).</li>
+    <li><strong>Выход:</strong> <code>1024×576</code>, <code>24 fps</code>, <code>124f / 5.17s</code> (<code>CRF 16</code>, AAC <code>192k</code>, <code>16.77 MB</code> финал · <code>4.59 MB</code> 3-в-1 сравнение · <code>3.82 MB</code> сырой MP4).</li>
+    <li><strong>Архив на <code>V:</code>:</strong> <code>V:\Tela_Output\Knowledge_Base_Demos\10_ref2va_scene_injection_and_glitch\</code> (8 файлов, <code>35.95 MB</code>, <code>0</code> hardlink, <code>0</code> <code>.mp4</code> на <code>M:</code>).</li>
+  </ul>
+</div>
+
+<div class="page-break"></div>
+
+<h2>4. Крупные кадры результата и сравнение цветокора</h2>
+<div class="grid2">
+  <figure>
+    <img src="../10_ref2va_scene_injection_and_glitch/examples/04_final_ambush_1_8s.jpg" alt="Выпрыгивание 1.8s">
+    <figcaption><strong>1.8 s — Засада:</strong> мокрая листва осела на каске и плечах, контровой свет фонарей обогнул силуэт.</figcaption>
+  </figure>
+  <figure>
+    <img src="../10_ref2va_scene_injection_and_glitch/examples/05_final_gun_3_0s.jpg" alt="Пулемёт 3.0s">
+    <figcaption><strong>3.0 s — Оружие в тумане:</strong> рубашка приглушена под ночь, слева в жилете бежит паникующий поисковик.</figcaption>
+  </figure>
+  <figure>
+    <img src="../10_ref2va_scene_injection_and_glitch/examples/06_glitch_impact_4_12s.jpg" alt="Удар глитча 4.12s">
+    <figcaption><strong>4.12 s — Удар глитча:</strong> разрывы строк и RGB-сдвиг прямо поверх дульной вспышки и кричащего человека.</figcaption>
+  </figure>
+  <figure>
+    <img src="../10_ref2va_scene_injection_and_glitch/examples/07_glitch_collapse_4_50s.jpg" alt="Распад сигнала 4.50s">
+    <figcaption><strong>4.50 s — Распад сигнала:</strong> макроблоки, сканлайны и затемнение полностью скрывают сцену под вопль.</figcaption>
+  </figure>
+</div>
+<figure style="margin-top:3px">
+  <img style="max-height:46mm;object-fit:contain;margin:0 auto" src="../10_ref2va_scene_injection_and_glitch/examples/08_raw_vs_graded_3_0s.jpg" alt="RAW vs FINAL">
+  <figcaption><strong>Сравнение цвета на <code>3.0s</code>:</strong> слева сырой H3 (<code>sat=61.2, R−B=+5.1</code>), справа ночной грейд (<code>luma=67.4, R−B=−8.6</code>) с сохранением тёплых дульных вспышек.</figcaption>
+</figure>
+
+<h2 style="margin-top:6px">5. Пошаговый чек-лист воспроизведения</h2>
+<ol style="font-size:7.6pt">
+  <li><strong>Выбрать <code>5 s</code> окно без склеек</strong> по <code>1 fps / 2 fps</code> листам и прослушать <code>.wav</code>. Вырезать <code>1024×576</code>, <code>24 fps</code>, <code>121f</code>, <code>-an</code>.</li>
+  <li><strong>Собрать 6-секционный <code>Ref2VA</code> промпт</strong> из <code>templates/ref2va_ambush_glitch_template.txt</code>: перечислить узнаваемые черты героя, но жёстко потребовать <em>practical silicone prosthetic makeup, mud, fog, crushed blacks, cool backlight, zero studio sheen</em> + анти-CGI <code>--prompt-neg</code>.</li>
+  <li><strong>Вывести pre-flight сводку</strong> и запустить <code>templates/run_ref2va_injection.ps1</code> (<code>base_25 INT8</code>, <code>cfg=2.5</code>, <code>Spark=OFF</code>, <code>--ref-tokens full</code>, <code>18gb</code>).</li>
+  <li><strong>Осмотреть сырой выход (<code>4 fps</code> + <code>.wav</code>)</strong> и найти покадрово <code>R/G/B</code> последний чистый кадр до плоского глитча H3 (в примере <code>f096</code> → <code>--glitch-start-frame 97</code>).</li>
+  <li><strong>Запустить пост-проход (CPU, ~10–15 с)</strong> — он выпустит <code>final.mp4</code> и 3-в-1 сравнение:</li>
+</ol>
+<div class="mono-box" style="font-size:6.4pt;padding:5px 8px">C:\Python310\python.exe -X utf8 knowledge_base\10_ref2va_scene_injection_and_glitch\reference_code\night_grade_and_glitch.py `
+  --raw V:\Tela_Output\Sessions\...\out\raw.mp4 --src V:\Tela_Output\Sessions\...\inputs\src_576p_mute.mp4 `
+  --out V:\Tela_Output\Sessions\...\out\final_graded_glitch.mp4 --compare V:\Tela_Output\Sessions\...\out\compare_3way.mp4 `
+  --glitch-start-frame 97 --pool-frames 84,86,88,90,92,94,96,98,100,102</div>
+
+<h2 style="margin-top:6px">6. Честные ограничения и варианты развития</h2>
+<div class="card" style="font-size:7.6pt;padding:5px 8px">
+  <ul>
+    <li><strong>Ускорение тайминга:</strong> H3 начал прыжок на <code>~0.5s</code> вместо <code>1.4s</code>. Для более долгого вступления фонарей делайте <code>145–169f</code> или вклеивайте <code>1.0–1.5s</code> чистого исходника в начало.</li>
+    <li><strong>Пропорции референса:</strong> грейд, дымка и зерно отлично «сажают» героя в ночное видео, но гротескная анатомия 3D-фигурки в стоп-кадре остаётся стилизованнее живых актёров.</li>
+    <li><strong>Апскейл 1080p/2K:</strong> при необходимости прогоните финал через <code>RelayVSR ×2</code> (или <code>Tessera HQ6</code> до глитч-фазы).</li>
+  </ul>
+</div>
+
+</body>
+</html>

@@ -1,6 +1,6 @@
 # Инструкция для агентов по работе с Tela Flow
 
-**Версия экосистемы:** Tela `0.5.26` (ABI `5`, базовый справочник написан на `0.5.20`) · Workflow v10 (`Open H3 #10`) · RTX 4090 · **Обновлено:** `2026-12-22`  
+**Версия экосистемы:** Tela `0.5.26` (ABI `5`, базовый справочник написан на `0.5.20`) · Workflow v10 (`Open H3 #10`) · RTX 4090 · **Обновлено:** `2026-12-23`  
 **Расположение:** [`tela_flow/`](../tela_flow/) · **Интерактивный запуск:** [`start_tela_flow.bat`](../start_tela_flow.bat)
 
 > **Tela Flow** — нодовая среда сборки, валидации (`plan`), кэшированного запуска (`run`), пошаговой телеметрии и воспроизводимости для нативного движка `bin/tela.exe`, конвейера Open H3 Regenerate 2K, апскейлеров, замены персонажа/одежды и медиа-утилит. Вся конфигурация графа сохраняется в [`V:\Tela_Output\Sessions`](file:///V:/Tela_Output/Sessions) и вшивается без потерь внутрь итоговых MP4. Накопленные проектные пайплайны и роли агентов хранятся в **[`../knowledge_base/INDEX.md`](../knowledge_base/INDEX.md)** (3D-превиз: [`01_previz_blocking_animation`](../knowledge_base/01_previz_blocking_animation/SKILL.md), замена персонажа/одежды: [`09_character_and_garment_swap`](../knowledge_base/09_character_and_garment_swap/SKILL.md)).
@@ -34,7 +34,7 @@
 3. **Не трогайте эталонные/пользовательские сессии:** для автотестов и экспериментов создавайте отдельные временные сессии и удаляйте их по завершении (если владелец не просил оставить). Исторические запуски в UI/API открываются только на чтение — не перезаписывайте их.
 4. **Обязательный пайплайн агента (5 шагов):**
    1. **Интроспекция:** `GET /api/flow/engine` и `GET /api/flow/catalog` (узнайте доступные чекпоинты, LoRA, VAE, SelfLift, ControlNet и новые флаги CLI).
-   2. **Шаблон / сборка:** создайте сессию из одного из 31 готового шаблона или соберите граф схемы `tela.flow.graph/1`.
+   2. **Шаблон / сборка:** создайте сессию из одного из 33 готовых шаблонов или соберите граф схемы `tela.flow.graph/1`.
    *Для 3D-превиза / блокинга (стандарт по умолчанию — **`v4fl_marked`** `1/4` Ref-VAE `336×144` + `FL2VA` + `Turbo v4`, с выбором `cubes_color`/`cubes`/`detailed`, `v4ref`, `base25` и классической альтернативы `:prompt` + Depth ControlNet **A–D**) обязательно прочтите **[docs/BLOCKING_WORKFLOW_GUIDE.md](BLOCKING_WORKFLOW_GUIDE.md)**.*
    3. **Сухая компиляция (`plan`):** вызовите `POST /api/flow/plan` — проверьте `plan["ok"]`, `errors`, `warnings`, `cache_key` и статус фич до траты времени GPU.
    4. **Выполнение (`run`):** запускайте `POST /api/flow/run` (весь граф или точечную ветку `targets: ["draft"]`) или автономно через `python -m tela_flow run`.
@@ -48,9 +48,10 @@
 
 | Задача | ID шаблона (`template_id`) | Как устроен и почему это оптимально |
 |---|---|---|
-| **Главный эталон 2K (по умолч., `B4p`, `σ=0.90→0`, Spark OFF)** (Tessera 2D Tiles) | `h3.tessera_refine` (`tessera_lms`) | **Draft `#10`** (`turbo_8step_dynamic_cfg`: FL2VA INT8, Turbo 8step 80%, 8 Euler, DynCFG `1.1`, Spark **OFF**) → **Tessera 2D Tiles `tessera_lms`** (`Ref2VA INT8`, сетка `3×2`, `TaoMate 1.0 + LMS 0.85`, Euler `0.90→0.65→0.35→0.0`, Spark **OFF**, `prompt_mode=scene`, `dc_match=frame`, кроп видео-рефа по тайлам, `:max` фото-рефы; спокойный `0.75,0.50,0.25,0.0` `B4o` доступен через `knots`). Рядом пресет **`HQ 5-step` (`tessera_lms_hq5`, Spark OFF, `B4m`)**. Прежний дефолт **`open_h3_ic_up4_nosharp` (`B2`)** и `open_h3_ic_hf8` остаются доступны в шаблонах. |
+| **Главный эталон 2K (по умолч., `Tessera HQ6`, `σ=0.90→0`, Spark OFF)** (Tessera 2D Tiles) | `h3.tessera_refine` (`tessera_lms_hq6`) | **Draft `#10`** (`turbo_8step_dynamic_cfg`, `Draft LMS 1×` `auto` ON) → **Tessera 2D Tiles `tessera_lms_hq6`** (`Ref2VA INT8`, сетка `3×2`, `TaoMate 1.0 + LMS 0.85`, 5 ш. Euler `0.90→0.74→0.58→0.40→0.20→0.0`, `seam=96`, Spark **OFF**, **`tile_ref_filter="auto"`** через `Qwen3-VL-8B`, `H3-VAE-MT FP16`, кроп видео-рефа по тайлам, `:max` фото-рефы; опц. `input_grain=6` для микрорельефа). Рядом пресеты `tessera_lms` (`B4p`), `tessera_lms_hq5` (`B4m`) и быстрый `taomate_refvsr` (`#452`). |
 | **Сравнить IC `hf8` vs Classic 5-step** на одном черновике | `ab_branch_compare` | Один `h3.draft` разветвляется на `h3.regenerate_ic` (`hf8`) и `h3.regenerate_classic` (5 шагов, σ `0.48`) → `media.compare` (шторка A/B без перекодирования). |
 | **Точный контроль финала / длинные клипы / Spatial Tiles** | `classic_tail_tiles` | Профиль **Draft `#09`** (`turbo_8step`, CFG `1` — обязателен для многооконных черновиков и Prompt Relay) → `h3.regenerate_classic` со Spatial Tiles и якорными кадрами Tail First/Last. |
+| **Восстановление резкости 1× (в т.ч. перед 2K / `RelayVSR ×2`)** | `lms_author_restore_1x` | `upscale.lms_restore` (`recommended`, по умолч. `ours_taomate_ref`: `canvas+ref`, `TaoMate 1.0 + LMS 0.85`, `σ=0.90→0`, `H3-VAE-MT FP16`, `+40.6% lap_var`; исправленные `author_lms`/`author_lms_13`: `canvas+AddGuide`, `audio=generate`, `TaoMate 1.0 + LMS 1.0/1.3`, `s0=0.85`, `shift=6/6`, сохраняют колористику/вспышки исходника, `+38.4%/+54.6% lap_var`). ⚠ `+4..12 мин`; 1-кадровые VHS/глитчи накладывать после LMS. |
 | **Эталон 2K + мягкий апскейл 2×** | `ic_plus_relayvsr` | `h3.draft` → `h3.regenerate_ic` (`hf8`) → `upscale.relayvsr` (x2 INT8 Flash VAE) → `media.export`. |
 | **Быстрый однопроходный рендер (черновики, тесты)** | `tela_native_single` | Прямой запуск `tela.video` (Tela `0.5.20`) в нужном разрешении и пропорциях без второго прохода; поддерживает до 2 LoRA. |
 | **Быстрый однопроходный Ref2VA с ускорением** | `tela_codecopsd_turbo` | `tela.engine_config` (`Attn=f16`/`fp8`, `StepCache=tea`) + `tela.adapters` (`DnA Ref Cache`, `CodecOPSD` оставлен опционально и **выключен по умолчанию (`ref_tokens="full"`)**, т.к. снижает качество деталей по итогам A/B-тестов владельца) → `tela.video`. |
@@ -70,10 +71,11 @@
 | **Локальный Inpaint + восстановление лиц** | `tela_inpaint_facefix` | Видео/фото `Canvas` + `Mask` → `tela.inpaint` (`denoise`, `diff_diffusion`, `facefix=True`) → `tela.video`. |
 | **Постоянный адаптер персонажа/объекта (`.safetensors`)** | `tela_refmod_pipeline` | `tela.refmod_build` собирает переиспользуемый RefMod в `V:\Tela_Models\refmods\` и подаёт на мульти-вход `tela.adapters.refmod*` → `tela.video`. |
 | **Финальный апскейл готового MP4 + сравнение** | `seedvr2_upscale_existing` | Готовый MP4 параллельно прогоняется через `upscale.seedvr2` и `upscale.relayvsr` → `media.compare` + `media.export`. |
+| **Замена автомобиля/крупного объекта (15s)** | `object_swap_openjutsu_hybrid_15s` | `h3.sam3_refine` (`replace_mode="flat_grey"`, `work_size="1344x576"`, `upscale_composite="relayvsr_x2"`, `10r+10o`, `dd_soft=0.55`): единый проход без шва `f115→f116`, `RelayVSR ×2` + мягкий композит возвращают `98.3%` нативного фона; мелкие сегменты `<160 px` — зум + `--reverse-shot-auto`. |
 | **Замена персонажа (по умолч., 15s / multi-cut)** | `char_swap_openjutsu_default` | `char.swap` (`openjutsu_grey_mannequin`, **`recommended`**): `Grey Mannequin + base_25`, `--full-frame --detail-contrast -0.2 --cfg 1.0`, `12/12` склеек сохранены. |
 | **Замена персонажа (запасной, `≤124f`)** | `char_swap_viggle_fallback` | `char.swap` (`viggle_remake_fro`, **`recommended`**): `Viggle Remake FRO 0.98`, `minimax-h3-fl2va-int4.safetensors` (`w4a8`, `spark=off`, 6 шагов). |
 | **Замена персонажа (2+ людей, `≤124f`)** | `char_swap_preprocessor_map_multi` | `char.swap` (`alisson_preprocessor_map`): normal-map гид + красный тинт на выбранном актёре (`Depth-Anything-V2-Large` → Sobel → `hybrid_tint`), не трогает второго персонажа. |
-| **Замена одежды (лицо сохраняется, `WearAct-480p`)** | `wearact_garment_tryon` | `wearact.tryon` (**`recommended`**): `Wan2.2-5B` causal `4→2` с T5 offload (`V:\WearAct\weights`, `~58.8s / 15s`), отдаёт `video` и `compare_video`. |
+| **Замена одежды (основной v3.2 / быстрый `58.8s`)** | `wearact_garment_tryon` | `wearact.tryon` (**`recommended`**, по умолч. `tryon_mode="hybrid"` → `tools/garment_tryon_hybrid.py` **Universal Garment Try-On v3.2**: `L_bg` реф, гладкий манекен без `CLAHE`/`DoG`, нативный `--canvas`, криволин. воротник, 2-проходный `20f` Stage 5.5, `0/305 low_sat`; рядом `openjutsu_full` и быстрый `wearact_only` `~58.8s`). |
 
 ### 5 проверенных приёмов экономии GPU-времени для агентов
 1. **Сначала ищите дубль на `targets: ["draft"]`:** при `open_h3_ic_up4_nosharp` (или `open_h3_ic_hf8`) прогоните только черновик (`targets: ["draft"]`), оцените композицию, затем зафиксируйте удачный сид и запустите `targets: ["export"]` — черновик мгновенно возьмётся из кэша, пересчитается только второй проход IC.
@@ -84,7 +86,7 @@
 
 ---
 
-## 3. Полный справочник паков и нод (13 паков · 34 ноды · 31 шаблон)
+## 3. Полный справочник паков и нод (13 паков · 35 нод · 33 шаблона)
 
 Символ `*` у входного порта означает `multiple=True` (принимает несколько проводов в массив).
 
@@ -107,16 +109,16 @@
 | `tela_native` | `tela.video` | Главный однопроходный рендер видео Tela `0.5.20` | `prompt*`, `references`, `videos`, `audio`, `control`, `first_frame`, `last_frame`, `engine_cfg`, `sampler_cfg`, `adapters`, `inpaint`, `expert` | `video: VIDEO` | `gpu` |
 | `tela_image` | `tela.image` | Генерация / редактирование фото (`H3 Image INT4`) | `prompt*`, `references`, `inpaint`, `engine_cfg`, `sampler_cfg`, `adapters`, `expert` | `image: IMAGE` | `gpu` |
 | `tela_image` | `tela.refmod_build` | Сборка `.safetensors` через `tela refmod` | `references*`, `mask` | `refmod: REFMOD` | `gpu` |
-| `h3_draft` | `h3.draft` | Этап 1 Open H3 (`#10`/`#09`/Turbo v4/`pdd_8step`/`base_25`) | `prompt*`, `references` | `bundle: DRAFT_BUNDLE`, `video: VIDEO` | `gpu` |
+| `h3_draft` | `h3.draft` | Этап 1 Open H3 (`#10`/`#09`/Turbo v4/`pdd_8step`/`base_25`, дефолт `lms_enhance="auto"`: ВКЛ всегда при наличии весов, включая перед `Tessera HQ6` / `IC 2K` / `Classic 2K` / `RelayVSR ×2`, `+7..24%` деталей в `Tessera HQ6`; ⚠ `+4..12 мин`, VHS-глитчи после LMS) | `prompt*`, `references` | `bundle: DRAFT_BUNDLE`, `video: VIDEO` | `gpu` |
 | `h3_regenerate` | `h3.regenerate_ic` | Этап 2 2K IC (`up4_nosharp`/`hf8`/`up4`/`up3`/`up3_full`) | `bundle: DRAFT_BUNDLE*` | `video: VIDEO` | `gpu` |
 | `h3_regenerate` | `h3.regenerate_classic` | Этап 2 2K Classic (5/4/3 шага, Tiles, Tail) | `bundle: DRAFT_BUNDLE*`, `tail_first`, `tail_last` | `video: VIDEO` | `gpu` |
-| `h3_regenerate` | `h3.tessera_refine` | Этап 2 2K/4K Tessera 2D Tiles (`tessera_lms` `B4p`, `hq5`, `tessera_split`, `prompt_mode=tile_safe`, Hero-окно) | `bundle: DRAFT_BUNDLE*`, `hero_mask` | `video: VIDEO` | `gpu` |
-| `sam3_refine` | `h3.sam3_refine` | Пост-обработка SAM3 плавающая маска (`refine_face`/`refine_object`/`replace`/`remove`; выбор `replace_mode={standard,grey_mannequin}`, `full_frame`, `detail_contrast`, `detail_contrast_sigma`, `cfg`, `prompt_neg`; `lora_preset` по умолч. `taomate_lms` → эскалация `base_25`/`ref2v_turbo_v4` → `ref2v_turbo8` + `akatz_v15`/`kobe_v1`/`alisson_v11`/`alisson_prep_map`, `lora_strength`, своя `lora_file`/`lora_mode`; дефолты `RUN B`: `round` + `outward` + `dd=on (soft=0.2)` + `tok32=on` + `stitch=0/5/0`, `causal_overlap_frames=9` с пропуском `CTX=0` через жёсткие склейки и без `-shortest`, `mask_cleanup_method={shrink_grow,components}`, `crop_planner={ema,lp_tracked,combined}`, `crop_upscale_mp`, `crop_resize_method`, `reverse_shot`, обязательный `mask_preview_mp4`/`jpg` до запуска через `👁 Превью маски` и после через `Видео / Маска / ↗ MP4`) | `video: VIDEO`, `prompt: PROMPT`, `references: IMAGES` | `video: VIDEO` | `gpu` |
+| `h3_regenerate` | `h3.tessera_refine` | Этап 2 2K/4K Tessera 2D Tiles (по умолч. `tessera_lms_hq6`, **`tile_ref_filter="auto"`** через `Qwen3-VL-8B`, опц. `input_grain`, `prompt_mode=tile_safe`, Hero-окно, `H3-VAE-MT FP16`) | `bundle: DRAFT_BUNDLE*`, `hero_mask` | `video: VIDEO` | `gpu` |
+| `sam3_refine` | `h3.sam3_refine` | Пост-обработка SAM3 плавающая маска (`refine_face`/`refine_object`/`replace`/`remove`; выбор `replace_mode={standard,grey_mannequin,flat_grey}`, `full_frame`, `work_size`, `upscale_composite={off,lanczos,relayvsr_x2,seedvr2_3b,seedvr2_7b_sharp}`, `reverse_shot_auto`, `detail_contrast`, `detail_contrast_sigma`, `cfg`, `prompt_neg`; `lora_preset` по умолч. `taomate_lms` → эскалация `base_25`/`ref2v_turbo_v4` → `ref2v_turbo8` + `akatz_v15`/`kobe_v1`/`alisson_v11`/`alisson_prep_map`, `lora_strength`, своя `lora_file`/`lora_mode`; дефолты `RUN B`: `round` + `outward` + `dd=on (soft=0.2)` + `tok32=on` + `stitch=0/5/0`, `causal_overlap_frames=9` с пропуском `CTX=0` через жёсткие склейки и без `-shortest`, `mask_cleanup_method={shrink_grow,components}`, `crop_planner={ema,lp_tracked,combined}`, `crop_upscale_mp`, `crop_resize_method`, `reverse_shot`, обязательный `mask_preview_mp4`/`jpg` до запуска через `👁 Превью маски` и после через `Видео / Маска / ↗ MP4`) | `video: VIDEO`, `prompt: PROMPT`, `references: IMAGES` | `video: VIDEO` | `gpu` |
 | `sam3_refine` | `h3.frame_range_mask` | Генератор `.npz` масок по диапазонам кадров (`0:24, 40, 100:end, 0::2`) | `—` | `mask: ANY` | `cpu` |
 | `sam3_refine` | `h3.mask_token_preview` | Визуализатор сетки `32×32` DiT-токенов поверх видео из `.npz` (`MP4 + JPG`) | `video: VIDEO` | `video: VIDEO` | `cpu` |
 | `sam3_refine` | `h3.subject_uncrop` | Вклейка обработанного кропа обратно в видео по `.npz` (+ `mask_preview_mp4`) | `video: VIDEO`, `crop_video: VIDEO` | `video: VIDEO` | `cpu` |
 | `char_swap` | `char.swap` | Единая обёртка замены персонажа (`tools/char_swap_runner.py`: по умолч. `openjutsu_grey_mannequin`, запасной `viggle_remake_fro`, варианты `alisson_preprocessor_map`, `akatz_v15`, `kobe_v1`, `alisson_v11`, `base_25_soft`) | `video: VIDEO`, `prompt: PROMPT`, `references: IMAGES` | `video: VIDEO` | `gpu` |
-| `char_swap` | `wearact.tryon` | Переодевание `WearAct-480p` (`tools/wearact_tryon.py`, `V:\WearAct\weights`, T5 offload, без `-shortest`, A/B-сравнение) | `video: VIDEO`, `garment: IMAGE`, `prompt: PROMPT` | `video: VIDEO`, `compare_video: VIDEO` | `gpu` |
+| `char_swap` | `wearact.tryon` | **Universal Garment Try-On v3.2** (`tools/garment_tryon_hybrid.py`: по умолч. `tryon_mode="hybrid"` — `L_bg`, гладкий манекен, нативный `--canvas`, криволин. воротник, 2-проходный Stage 5.5 + `openjutsu_full`) и быстрый `wearact_only` (`tools/wearact_tryon.py`, `V:\WearAct\weights`, T5 offload, `~58.8s`), отдаёт `video`, `compare_video` и `mask_preview_mp4` | `video: VIDEO`, `garment: IMAGE`, `prompt: PROMPT` | `video: VIDEO`, `compare_video: VIDEO` | `gpu` |
 | `x2_detail` | `h3.x2_detail` | Быстрый 2× декодер из латента (опционально) | `bundle: DRAFT_BUNDLE*` | `video: VIDEO` | `gpu` |
 | `upscalers` | `upscale.relayvsr` | Пост-апскейл RelayVSR ×2 / ×4 (INT8/BF16 Flash VAE) | `video: VIDEO*` | `video: VIDEO` | `gpu` |
 | `upscalers` | `upscale.seedvr2` | Пост-апскейл SeedVR2 3B INT8 ×2 | `video: VIDEO*` | `video: VIDEO` | `gpu` |
@@ -166,7 +168,7 @@
 |---|---|
 | `GET /api/flow/engine` | Интроспекция `tela.exe` (версия, GPU, workers, presets, `mapped_flags`, `unmapped_flags`, `capabilities`). |
 | `GET /api/flow/catalog` · `POST /api/flow/catalog/refresh` | Список всех 185 моделей с отпечатками, корнями и блоком `engine`. |
-| `GET /api/flow/nodes` · `GET /api/flow/templates` | Спецификации всех активных нод (34) и шаблонов (31) со статусом `ready`. |
+| `GET /api/flow/nodes` · `GET /api/flow/templates` | Спецификации всех активных нод (35) и шаблонов (33) со статусом `ready`. |
 | `GET /api/flow/packs` · `POST /api/flow/packs/{id}/toggle` · `POST /api/flow/packs/reload` | Состояние паков, включение/отключение и горячая перезагрузка с диска. |
 | `GET /api/flow/sessions` · `POST /api/flow/sessions` · `GET /api/flow/sessions/{day}/{folder}` | Список сессий по датам, создание (`template_id` или проверенный `graph`), чтение. |
 | `PUT /api/flow/sessions/{day}/{folder}/workflow` | Сохранение графа `workflow.json` с валидацией структуры. |
@@ -317,7 +319,7 @@ C:\Python310\python.exe -m unittest studio_tests.test_tela_flow -v
 # 2. Все 13 операционных наборов тестов Studio + Workflow + Thermal + MCP + Flow
 C:\Python310\python.exe -m unittest studio_tests.test_tela_flow studio_tests.test_open_h3_regenerate studio_tests.test_thermal studio_tests.test_mcp_server studio_tests.test_task_queue studio_tests.test_structure_controls studio_tests.test_ref_image_size studio_tests.test_text_encoder_and_x2_vae studio_tests.test_accelerators studio_tests.test_hud_and_gallery studio_tests.test_motion_prompt studio_tests.test_chat_compat studio_tests.test_warm_server
 
-# 3. Загрузка всех 13 паков, 34 нод и 31 шаблона в Python 3.12 (воркер Regenerate)
+# 3. Загрузка всех 13 паков, 35 нод и 33 шаблонов в Python 3.12 (воркер Regenerate)
 .\work\regenerate\python\python.exe -c "import sys; sys.path.insert(0, r'M:\Neyrosety\Tela_MiniMax-H3'); from tela_flow.registry import FlowRegistry; from tela_flow.templates import list_templates; r=FlowRegistry(); print('PACKS=', len(r.list_packs()), 'NODES=', len(r.list_nodes()), 'TEMPLATES=', len(list_templates(r)), 'ERRS=', r._load_errors)"
 
 # 4. Проверка JS-синтаксиса, отсутствия динамического innerHTML и целостности хранилища

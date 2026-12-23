@@ -1064,6 +1064,7 @@
               <option value="kobe_v1">Kobe202455 v1 (25 ш., мягкий VHS-свет)</option>
               <option value="alisson_v11">Alissonerdx v1.1 FRO (8 ш., body_swap)</option>
               <option value="base_25_soft">Base 25 soft (без манекена, CFG 2.5)</option>
+              <option value="wearact_openjutsu_hybrid">Universal Garment Try-On v3.2: WearAct + OpenJutsu (одежда, осн.)</option>
               <option value="wearact_tryon">WearAct-480p · Замена одежды</option>
             </select>
           </div>
@@ -1303,6 +1304,21 @@
           <div class="field-hint" id="bDraftDistanceHint" data-i18n-key="Off by default. Applies only to the first two draft steps. Regenerate 2K stays unchanged.">Off by default. Applies only to the first two draft steps. Regenerate 2K stays unchanged.</div>
           <label class="chk"><input id="bDraftX2" type="checkbox" onchange="setDraftX2(this.checked)" aria-describedby="bDraftX2Hint" /><span data-i18n-key="Save X2 Detail VAE preview">Save X2 Detail VAE preview</span></label>
           <div class="field-hint" id="bDraftX2Hint" data-i18n-key="Decodes the same draft latent at twice the resolution. Saves a separate MP4 and keeps Regenerate 2K unchanged.">Decodes the same draft latent at twice the resolution. Saves a separate MP4 and keeps Regenerate 2K unchanged.</div>
+          <label class="lbl"><span data-i18n-key="Draft LMS Enhance 1×">Draft LMS Enhance 1×</span>
+            <select id="bDraftLmsEnhance" onchange="setDraftLmsEnhance(this.value)">
+              <option value="auto" selected data-i18n-key="Auto · ON for drafts & before 2K (default)">Auto · ON for drafts &amp; before 2K (default)</option>
+              <option value="on" data-i18n-key="Always ON · require LMS weights">Always ON · require LMS weights</option>
+              <option value="off" data-i18n-key="Off · raw Stage 1 draft">Off · raw Stage 1 draft</option>
+            </select>
+          </label>
+          <label class="lbl"><span data-i18n-key="Draft LMS Preset">Draft LMS Preset</span>
+            <select id="bDraftLmsPreset" onchange="setDraftLmsPreset(this.value)">
+              <option value="ours_taomate_ref" selected data-i18n-key="Ours · canvas+ref (TaoMate + LMS 0.85)">Ours · canvas+ref (TaoMate + LMS 0.85)</option>
+              <option value="author_lms" data-i18n-key="Author Fixed · AddGuide (LMS 1.0, source color)">Author Fixed · AddGuide (LMS 1.0, source color)</option>
+              <option value="author_lms_13" data-i18n-key="Author Fixed · AddGuide (LMS 1.3, max sharp)">Author Fixed · AddGuide (LMS 1.3, max sharp)</option>
+            </select>
+          </label>
+          <div class="field-hint" data-i18n-key="⚠ ON by default (+7–24% 2K detail, +4–12 min). Blends 1-frame VHS/glitch flashes — apply glitches after LMS, pick Author Fixed for color flashes, or set Off.">⚠ ON by default (+7–24% 2K detail, +4–12 min). Blends 1-frame VHS/glitch flashes — apply glitches after LMS, pick Author Fixed for color flashes, or set Off.</div>
         </div>
         <div id="bRelayHint" class="field-hint hidden" data-i18n-key="Separate two or three draft prompt segments with ||. Repeat any shared subject and style details in each segment.">Separate two or three draft prompt segments with ||. Repeat any shared subject and style details in each segment.</div>
         <div id="bIcHint" class="field-hint hidden" data-i18n-key="IC keeps the draft as a video reference. Up3 and up4 start with the enlarged draft. Hf8 starts from noise.">IC keeps the draft as a video reference. Up3 and up4 start with the enlarged draft. Hf8 starts from noise.</div>
@@ -1741,6 +1757,21 @@
           <div class="field-hint" id="pDraftDistanceHint" data-i18n-key="Off by default. Applies only to the first two draft steps. Regenerate 2K stays unchanged.">Off by default. Applies only to the first two draft steps. Regenerate 2K stays unchanged.</div>
           <label class="chk"><input id="pDraftX2" type="checkbox" onchange="setDraftX2(this.checked)" aria-describedby="pDraftX2Hint" /><span data-i18n-key="Save X2 Detail VAE preview">Save X2 Detail VAE preview</span></label>
           <div class="field-hint" id="pDraftX2Hint" data-i18n-key="Decodes the same draft latent at twice the resolution. Saves a separate MP4 and keeps Regenerate 2K unchanged.">Decodes the same draft latent at twice the resolution. Saves a separate MP4 and keeps Regenerate 2K unchanged.</div>
+          <label class="lbl"><span data-i18n-key="Draft LMS Enhance 1×">Draft LMS Enhance 1×</span>
+            <select id="pDraftLmsEnhance" onchange="setDraftLmsEnhance(this.value)">
+              <option value="auto" selected data-i18n-key="Auto · ON for drafts & before 2K (default)">Auto · ON for drafts &amp; before 2K (default)</option>
+              <option value="on" data-i18n-key="Always ON · require LMS weights">Always ON · require LMS weights</option>
+              <option value="off" data-i18n-key="Off · raw Stage 1 draft">Off · raw Stage 1 draft</option>
+            </select>
+          </label>
+          <label class="lbl"><span data-i18n-key="Draft LMS Preset">Draft LMS Preset</span>
+            <select id="pDraftLmsPreset" onchange="setDraftLmsPreset(this.value)">
+              <option value="ours_taomate_ref" selected data-i18n-key="Ours · canvas+ref (TaoMate + LMS 0.85)">Ours · canvas+ref (TaoMate + LMS 0.85)</option>
+              <option value="author_lms" data-i18n-key="Author Fixed · AddGuide (LMS 1.0, source color)">Author Fixed · AddGuide (LMS 1.0, source color)</option>
+              <option value="author_lms_13" data-i18n-key="Author Fixed · AddGuide (LMS 1.3, max sharp)">Author Fixed · AddGuide (LMS 1.3, max sharp)</option>
+            </select>
+          </label>
+          <div class="field-hint" data-i18n-key="⚠ ON by default (+7–24% 2K detail, +4–12 min). Blends 1-frame VHS/glitch flashes — apply glitches after LMS, pick Author Fixed for color flashes, or set Off.">⚠ ON by default (+7–24% 2K detail, +4–12 min). Blends 1-frame VHS/glitch flashes — apply glitches after LMS, pick Author Fixed for color flashes, or set Off.</div>
         </div>
         <div id="pRelayHint" class="field-hint hidden" data-i18n-key="Separate two or three draft prompt segments with ||. Repeat any shared subject and style details in each segment.">Separate two or three draft prompt segments with ||. Repeat any shared subject and style details in each segment.</div>
         <div id="pIcHint" class="field-hint hidden" data-i18n-key="IC keeps the draft as a video reference. Up3 and up4 start with the enlarged draft. Hf8 starts from noise.">IC keeps the draft as a video reference. Up3 and up4 start with the enlarged draft. Hf8 starts from noise.</div>
@@ -3600,7 +3631,7 @@ const state = {
     shots: [{ prompt: '', seconds: 5, chain: true }, { prompt: '', seconds: 5, chain: true }],
     prompt: '', aspect: '16:9', mp: '0.98', seconds: 5,
     pipeline: 'open_h3_regenerate_ic_up4_nosharp', regenerateAspect: '16:9', draftProfile: 'turbo_8step_dynamic_cfg', draftSigmaRefiner: true,
-    draftDistanceAttention: false, draftX2: false, regenerateRefImageSize: 'comfy_max',
+    draftDistanceAttention: false, draftLmsEnhance: 'auto', draftLmsPreset: 'ours_taomate_ref', draftX2: false, regenerateRefImageSize: 'comfy_max',
     regenerateTiles: false, regenerateStartSigma: 0.48, tailFirst: null, tailLast: null,
     audioMode: 'generate', lora: 'auto', loraStr: 1.0, textEnc: '', videoVae: 'default', x2DetailRef: false, x2DetailStr: 1.0, refImageSize: 'comfy_match',
     proCustomized: false,
@@ -4832,6 +4863,26 @@ function setDraftX2(enabled) {
 function setDraftDistanceAttention(enabled) {
   state.video.draftDistanceAttention = enabled;
   for (const prefix of ['b', 'p']) document.getElementById(prefix + 'RegenerateDraftDistance').checked = enabled;
+  schedulePreview(true);
+}
+
+function setDraftLmsEnhance(mode) {
+  const value = ['auto', 'on', 'off'].includes(mode) ? mode : 'auto';
+  state.video.draftLmsEnhance = value;
+  for (const prefix of ['b', 'p']) {
+    const el = document.getElementById(prefix + 'DraftLmsEnhance');
+    if (el) el.value = value;
+  }
+  schedulePreview(true);
+}
+
+function setDraftLmsPreset(preset) {
+  const value = ['ours_taomate_ref', 'author_lms', 'author_lms_13'].includes(preset) ? preset : 'ours_taomate_ref';
+  state.video.draftLmsPreset = value;
+  for (const prefix of ['b', 'p']) {
+    const el = document.getElementById(prefix + 'DraftLmsPreset');
+    if (el) el.value = value;
+  }
   schedulePreview(true);
 }
 
@@ -6768,6 +6819,8 @@ function buildTaskPayload(forSubmit = false) {
         draft_profile: effectiveDraftProfile(),
         draft_sigma_refiner: state.video.draftSigmaRefiner,
         draft_distance_attention: state.video.draftDistanceAttention,
+        draft_lms_enhance: state.video.draftLmsEnhance || 'auto',
+        draft_lms_preset: state.video.draftLmsPreset || 'ours_taomate_ref',
         draft_x2: state.video.draftX2,
         ref_image_size: state.video.regenerateRefImageSize || 'comfy_max',
         ...(state.video.pipeline.startsWith('open_h3_regenerate_ic_') ? {} : {
@@ -7696,6 +7749,8 @@ function applyMetaParamsToWorkspace(kind, p) {
       setDraftProfile(p.draft_profile || 'turbo_v4');
       setDraftSigmaRefiner(p.draft_sigma_refiner ?? (p.draft_profile !== 'turbo_8step_dynamic_cfg'));
       setDraftDistanceAttention(p.draft_distance_attention ?? false);
+      setDraftLmsEnhance(p.draft_lms_enhance || 'auto');
+      setDraftLmsPreset(p.draft_lms_preset || 'ours_taomate_ref');
       setDraftX2(p.draft_x2 ?? false);
       setRegenerateTiles(!!p.regenerate_spatial_tiles);
       setRegenerateStartSigma(p.regenerate_start_sigma ?? 0.48);
@@ -9471,7 +9526,10 @@ function onSwapSuiteChange() {
   if (!sel || !hint) return;
   const s = _swapSuiteMeta.find(x => x.id === sel.value);
   if (!s) return;
-  if (trk) trk.disabled = !s.needs_mask;
+  if (trk) {
+    trk.disabled = !s.needs_mask;
+    trk.placeholder = (s.id === 'wearact_openjutsu_hybrid') ? 'авто: person (или укажите уточнение / .npz)' : 'напр. person, man holding gun или путь .npz';
+  }
   hint.textContent = `${s.ready ? 'Готово' : 'Нет файлов: ' + (s.missing || []).join(', ')} · ${s.best_for} (${s.benchmark_summary})`;
 }
 async function launchSwapSuitePreset() {
@@ -9485,7 +9543,7 @@ async function launchSwapSuitePreset() {
   }
   st.textContent = 'Запуск...';
   try {
-    const isWear = sid === 'wearact_tryon';
+    const isWear = sid === 'wearact_tryon' || sid === 'wearact_openjutsu_hybrid';
     const promptTxt = (document.getElementById('pSwapCustomPrompt')?.value || document.getElementById('bSwapEditPrompt')?.value || state.swap.customPrompt || '').trim();
     const trkVal = (document.getElementById('swapSuiteTrack')?.value || '').trim();
     const isNpz = trkVal.toLowerCase().endsWith('.npz');
@@ -9496,6 +9554,9 @@ async function launchSwapSuitePreset() {
         input_video: state.swap.vidPath,
         garment_image: state.swap.rolePath,
         prompt: promptTxt,
+        tryon_mode: sid === 'wearact_openjutsu_hybrid' ? 'hybrid' : 'wearact_only',
+        masks_npz: isNpz ? trkVal : '',
+        track_text: isNpz ? '' : (trkVal || (sid === 'wearact_openjutsu_hybrid' ? 'person' : '')),
         save_compare: true,
         keep_audio: true,
       } : {

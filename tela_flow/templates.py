@@ -1257,9 +1257,9 @@ TEMPLATES: dict[str, dict[str, Any]] = {
         "title": "Previz 2K: Turbo v4 + Motion_Repair 0.5 → Tessera HQ6 + VAE-MT (Spark OFF)",
         "category": "Рекомендуемые",
         "recommended": True,
-        "description": "Качественный цикл 2K: Draft Turbo v4 + Motion_Repair 0.5:branch (⚠ слегка меняет траекторию камеры!) -> Tessera HQ6 (5 ш., σ=0.90→0, seam=96, H3-VAE-MT FP16, Spark OFF) -> Экспорт.",
-        "purpose": "Максимальная детализация на превизе (+47% MR, +91.5% HQ6 vs B4p). ⚠ Перед запуском обязательно спросите пользователя, нужен ли Motion_Repair (слегка смещает камеру относительно видео-референса). Для широких планов с пустым небом/водой выберите prompt_mode='tile_safe'.",
-        "systems": ["Turbo v4 + MR 0.5", "Tessera HQ6 σ=0.90", "H3-VAE-MT FP16", "Spark OFF"],
+        "description": "Качественный цикл 2K: Draft Turbo v4 + Motion_Repair 0.5:branch (⚠ слегка меняет траекторию камеры!) -> Tessera HQ6 (5 ш., σ=0.90→0, seam=96, H3-VAE-MT FP16, AutoTileRefs Qwen3-VL-8B, Spark OFF) -> Экспорт.",
+        "purpose": "Максимальная детализация на превизе (+47% MR, +91.5% HQ6 vs B4p). ⚠ Перед запуском обязательно спросите пользователя, нужен ли Motion_Repair (слегка смещает камеру относительно видео-референса). По умолчанию включён AutoTileRefs (Qwen3-VL-8B) для отсева лишних <Picture N> по тайлам.",
+        "systems": ["Turbo v4 + MR 0.5", "Tessera HQ6 σ=0.90", "AutoTileRefs (Qwen3-VL-8B)", "H3-VAE-MT FP16", "Spark OFF"],
         "requirements": ["h3_draft", "h3_regenerate", "core_inputs", "media_tools"],
         "load": "Высокая (2 прохода)",
         "speed": "Средняя (~55–60 мин на 15s)",
@@ -1301,6 +1301,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                         "dc_match": "frame",
                         "frame_match": "dc_transient",
                         "prompt_mode": "scene",
+                        "tile_ref_filter": "auto",
                         "vae_decode": "auto",
                     },
                     "inputs": {"bundle": "draft.bundle"},
@@ -1321,9 +1322,9 @@ TEMPLATES: dict[str, dict[str, Any]] = {
         "title": "Tessera HQ6 + VAE-MT 2K (Tile-Safe, защита от дубликатов)",
         "category": "Рекомендуемые",
         "recommended": True,
-        "description": "Двухпроходный 2K для общих планов с пустым небом/водой (урок 001_robbie_dream): Draft #10 -> Tessera HQ6 (5 ш., σ=0.90→0, seam=96, H3-VAE-MT FP16, Spark OFF, prompt_mode=tile_safe).",
+        "description": "Двухпроходный 2K для общих планов с пустым небом/водой (урок 001_robbie_dream): Draft #10 -> Tessera HQ6 (5 ш., σ=0.90→0, seam=96, H3-VAE-MT FP16, AutoTileRefs Qwen3-VL-8B, Spark OFF, prompt_mode=tile_safe).",
         "purpose": "Защищает от клонирования лишних персонажей/котов из полнокадрового <Picture N> в пустые тайлы при высокой σ.",
-        "systems": ["Draft #10", "Tessera HQ6", "H3-VAE-MT FP16", "Tile-Safe Prompt"],
+        "systems": ["Draft #10", "Tessera HQ6", "AutoTileRefs (Qwen3-VL-8B)", "H3-VAE-MT FP16", "Tile-Safe Prompt"],
         "requirements": ["h3_draft", "h3_regenerate", "core_inputs", "media_tools"],
         "load": "Высокая (2 прохода)",
         "speed": "Средняя (~45–55 мин на 15s)",
@@ -1363,6 +1364,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                         "dc_match": "frame",
                         "frame_match": "dc_transient",
                         "prompt_mode": "tile_safe",
+                        "tile_ref_filter": "auto",
                         "vae_decode": "auto",
                     },
                     "inputs": {"bundle": "draft.bundle"},
@@ -1383,9 +1385,9 @@ TEMPLATES: dict[str, dict[str, Any]] = {
         "title": "Tessera HQ6 (2K, VAE-MT) + RelayVSR ×2 (4K)",
         "category": "Рекомендуемые",
         "recommended": True,
-        "description": "Флагманский 4K-пайплайн качества: Draft #10 -> Tessera HQ6 (5 ш., σ=0.90→0, seam=96, H3-VAE-MT FP16, Spark OFF) -> RelayVSR ×2 (естественный цвет/фактура) -> Экспорт.",
+        "description": "Флагманский 4K-пайплайн качества: Draft #10 -> Tessera HQ6 (5 ш., σ=0.90→0, seam=96, H3-VAE-MT FP16, AutoTileRefs Qwen3-VL-8B, Spark OFF) -> RelayVSR ×2 (естественный цвет/фактура) -> Экспорт.",
         "purpose": "Максимальное качество MiniMax-H3 на RTX 4090 (18gb / 80% лимит).",
-        "systems": ["Draft #10", "Tessera HQ6", "H3-VAE-MT FP16", "RelayVSR x2"],
+        "systems": ["Draft #10", "Tessera HQ6", "AutoTileRefs (Qwen3-VL-8B)", "H3-VAE-MT FP16", "RelayVSR x2"],
         "requirements": ["h3_draft", "h3_regenerate", "upscalers", "core_inputs", "media_tools"],
         "load": "Высокая (3 прохода)",
         "speed": "Долгая (2K + быстрый ×2 финиш)",
@@ -1425,6 +1427,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                         "dc_match": "frame",
                         "frame_match": "dc_transient",
                         "prompt_mode": "auto",
+                        "tile_ref_filter": "auto",
                         "vae_decode": "auto",
                     },
                     "inputs": {"bundle": "draft.bundle"},
@@ -1485,6 +1488,48 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                     "xy": [850, 160],
                     "params": {"filename": "", "subfolder": "exports"},
                     "inputs": {"video": "sam3.video"},
+                },
+            },
+            "targets": ["export"],
+        },
+    },
+    "lms_author_restore_1x": {
+        "id": "lms_author_restore_1x",
+        "title": "LMS Sharpness 1× (TaoMate + LMS · по умолч.)",
+        "category": "Постобработка",
+        "recommended": True,
+        "description": "Повышение резкости и микродетализации готового видео 1:1 по проверенному эталону ours_taomate_ref (Ref2VA + TaoMate 1.0 + LMS 0.85, --canvas + --ref, σ=0.90→0, +35.9% lap_var, точное кадрирование). Пресеты AddGuide автора (author_lms / author_lms_13) доступны в селекторе. ⚠ +4..12 мин; не ставить перед Tessera HQ6 / IC 2K; VHS/глитчи накладывать ПОСЛЕ LMS.",
+        "purpose": "Восстановление четкости мягкого черновика или готового видео без апскейла в 2K (или перед быстрым RelayVSR ×2). Сохраняет исходную аудиодорожку и точное число кадров.",
+        "systems": ["TaoMate 1.0 + LMS 0.85", "canvas+ref (1:1)", "σ=0.90→0 (5 ш., 6/6)", "H3-VAE-MT FP16"],
+        "requirements": ["upscalers", "core_inputs", "media_tools"],
+        "load": "Средняя (~18 GiB)",
+        "speed": "Средняя (~4–12 мин на 124f)",
+        "graph": {
+            "schema": GRAPH_SCHEMA,
+            "id": "tpl_lms_author_restore_1x",
+            "title": "LMS Sharpness 1× (TaoMate + LMS)",
+            "revision": 1,
+            "nodes": {
+                "video": {"type": "input.load_video", "version": 1, "xy": [40, 160], "params": {"file": ""}, "inputs": {}},
+                "lms": {
+                    "type": "upscale.lms_restore",
+                    "version": 1,
+                    "xy": [440, 140],
+                    "params": {
+                        "preset": "ours_taomate_ref",
+                        "lms_strength": -1.0,
+                        "size_mode": "match_1x",
+                        "vae_decode": "auto",
+                        "seed": "42",
+                    },
+                    "inputs": {"video": "video.video"},
+                },
+                "export": {
+                    "type": "media.export",
+                    "version": 1,
+                    "xy": [850, 160],
+                    "params": {"filename": "", "subfolder": "exports"},
+                    "inputs": {"video": "lms.video"},
                 },
             },
             "targets": ["export"],
@@ -1659,19 +1704,19 @@ TEMPLATES: dict[str, dict[str, Any]] = {
     },
     "wearact_garment_tryon": {
         "id": "wearact_garment_tryon",
-        "title": "Замена одежды: WearAct-480p (лицо сохраняется, 58.8s / 15s)",
+        "title": "Замена одежды: Universal Try-On v3.2 (WearAct + OpenJutsu Hybrid / 59s fast)",
         "category": "Замена персонажа и одежды",
         "recommended": True,
-        "description": "Быстрый каузальный перенос сложного костюма/вышивки/кружева (Wan2.2-5B + T5 offload) с полным сохранением лица, рук, оружия и склеек.",
-        "purpose": "Примерка одежды без маски в 6.16 fps (16.2 GiB alloc). Также сохраняет синхронное 3-панельное сравнение [Исходник | Одежда | Результат].",
-        "systems": ["WearAct-480p", "Wan2.2-5B Causal 4->2", "T5 Offload", "PyTorch SDPA"],
+        "description": "Универсальная 6-стадийная примерка сложного костюма v3.2 (чистый L_bg реф, поплановый SAM3, посадка воротника, гладкий серый манекен без CLAHE/DoG, 2-проходный Stage 5.5) + режим быстрого превью WearAct-480p (58.8s).",
+        "purpose": "По умолчанию tryon_mode=hybrid (0/305 low_sat, 0 флагов 20f, точные перебивки и воротник, авто-VHS, сохраняет mask_preview_mp4 и 3-панельное сравнение). Для быстрого теста переключите режим на wearact_only (~59s).",
+        "systems": ["Universal Try-On v3.2", "Smooth GM + Ref2VA base_25", "2-Pass SubWindow Stage 5.5", "WearAct-480p T5 Offload"],
         "requirements": ["char_swap", "core_inputs", "media_tools"],
-        "load": "Средняя (16.2 GiB alloc)",
-        "speed": "Очень быстрая (~59s стрим на 362f)",
+        "load": "Высокая (~19.8 GiB hybrid / 16.2 GiB fast)",
+        "speed": "Эталон (~25–35 мин hybrid) / ~59s fast",
         "graph": {
             "schema": GRAPH_SCHEMA,
             "id": "tpl_wearact_garment_tryon",
-            "title": "Замена одежды · WearAct-480p",
+            "title": "Замена одежды · Universal Garment Try-On v3.2",
             "revision": 1,
             "nodes": {
                 "video": {"type": "input.load_video", "version": 1, "xy": [40, 80], "params": {"file": ""}, "inputs": {}},
@@ -1681,7 +1726,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                     "type": "wearact.tryon",
                     "version": 1,
                     "xy": [450, 170],
-                    "params": {"width": 0, "height": 0, "save_compare": True, "keep_audio": True, "seed": "202622"},
+                    "params": {"tryon_mode": "hybrid", "track_text": "person", "width": 0, "height": 0, "save_compare": True, "keep_audio": True, "seed": "202622"},
                     "inputs": {"video": "video.video", "garment": "garment.image", "prompt": "prompt.text"},
                 },
                 "export": {"type": "media.export", "version": 1, "xy": [860, 170], "params": {"filename": "", "subfolder": "exports"}, "inputs": {"video": "wearact.video"}},
@@ -1759,12 +1804,18 @@ def list_templates(registry: Any = None) -> list[dict[str, Any]]:
                     _td = str(_Path(__file__).resolve().parents[1] / "tools")
                     if _td not in _sys.path:
                         _sys.path.insert(0, _td)
-                    import wearact_tryon as _wt
-                    _wh = _wt.check_wearact_health()
-                    if not _wh["ok"]:
-                        missing.append("WearAct-480p: " + ", ".join(_Path(m).name for m in _wh["missing"][:2]))
+                    import char_swap_runner as _csr
+                    _sh = _csr.check_swap_systems_health()
+                    _hyb = next((_s for _s in _sh["systems"] if _s["id"] == "wearact_openjutsu_hybrid"), None)
+                    if _hyb is not None and not _hyb["ready"]:
+                        missing.append("Universal Try-On v3.2: " + ", ".join(_Path(m).name for m in _hyb["missing"][:2]))
+                    elif _hyb is None:
+                        import wearact_tryon as _wt
+                        _wh = _wt.check_wearact_health()
+                        if not _wh["ok"]:
+                            missing.append("WearAct-480p: " + ", ".join(_Path(m).name for m in _wh["missing"][:2]))
                 except Exception as _exc:
-                    missing.append(f"WearAct-480p недоступен: {_exc}")
+                    missing.append(f"Universal Try-On v3.2 недоступен: {_exc}")
             if t["id"] in ("char_swap_openjutsu_default", "char_swap_viggle_fallback", "char_swap_preprocessor_map_multi"):
                 try:
                     import sys as _sys

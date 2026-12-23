@@ -3314,5 +3314,14 @@
   "锐利": "锐利",
   "须以": "须以",
   "不包含权重": "不包含权重",
-  "空伴随": "空伴随"
+  "空伴随": "空伴随",
+  "Draft LMS Enhance 1×": "草稿 LMS 1× 锐化增强",
+  "Auto · ON for drafts & before 2K (default)": "自动 · 草稿及 2K 前均开启（默认）",
+  "Always ON · require LMS weights": "始终开启 · 严格检查 LMS 权重",
+  "Off · raw Stage 1 draft": "关闭 · 保留原始 Stage 1 草稿",
+  "⚠ ON by default (+7–24% 2K detail, +4–12 min). Blends 1-frame VHS/glitch flashes — apply glitches after LMS, pick Author Fixed for color flashes, or set Off.": "⚠ 默认开启（2K 细节 +7–24%，耗时 +4–12 分钟）。会平滑单帧 VHS/故障闪烁——请在 LMS 后叠加故障特效，保留色彩闪烁可选 Author Fixed，或设为关闭。",
+  "Draft LMS Preset": "草稿 LMS 预设",
+  "Ours · canvas+ref (TaoMate + LMS 0.85)": "Ours · canvas+ref（TaoMate + LMS 0.85）",
+  "Author Fixed · AddGuide (LMS 1.0, source color)": "Author Fixed · AddGuide（LMS 1.0，保留原色）",
+  "Author Fixed · AddGuide (LMS 1.3, max sharp)": "Author Fixed · AddGuide（LMS 1.3，最强锐化）"
 }

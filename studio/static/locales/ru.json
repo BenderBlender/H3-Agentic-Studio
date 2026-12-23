@@ -3408,5 +3408,14 @@
   "锐利": "чёткий",
   "须以": "должен монтироваться в",
   "不包含权重": "не содержит весов",
-  "空伴随": "пустой парный файл"
+  "空伴随": "пустой парный файл",
+  "Draft LMS Enhance 1×": "Усиление резкости черновика LMS 1×",
+  "Auto · ON for drafts & before 2K (default)": "Авто · ВКЛ для черновиков и перед 2K (по умолчанию)",
+  "Always ON · require LMS weights": "Всегда ВКЛ · требовать веса LMS",
+  "Off · raw Stage 1 draft": "Выкл · сырой черновик Stage 1",
+  "⚠ ON by default (+7–24% 2K detail, +4–12 min). Blends 1-frame VHS/glitch flashes — apply glitches after LMS, pick Author Fixed for color flashes, or set Off.": "⚠ ВКЛ по умолчанию (+7–24% деталей в 2K, +4–12 мин). Сглаживает 1-кадровые VHS/глитч-вспышки — накладывайте глитчи после LMS, выбирайте Author Fixed для цветовых флешей или выключайте.",
+  "Draft LMS Preset": "Пресет LMS 1×",
+  "Ours · canvas+ref (TaoMate + LMS 0.85)": "Ours · canvas+ref (TaoMate + LMS 0.85)",
+  "Author Fixed · AddGuide (LMS 1.0, source color)": "Author Fixed · AddGuide (LMS 1.0, цвет исходника)",
+  "Author Fixed · AddGuide (LMS 1.3, max sharp)": "Author Fixed · AddGuide (LMS 1.3, макс. резкость)"
 }

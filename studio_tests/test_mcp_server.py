@@ -499,6 +499,9 @@ class McpHttpAndJsonRpcTests(unittest.TestCase):
         self.assertEqual(preset["enum"], ["turbo_8step_dynamic_cfg", "turbo_8step", "turbo_v4"])
         self.assertEqual(preset["default"], "turbo_8step_dynamic_cfg")
         self.assertIs(video["inputSchema"]["properties"]["draft_sigma_refiner"]["default"], True)
+        lms_prop = video["inputSchema"]["properties"]["draft_lms_enhance"]
+        self.assertEqual(lms_prop["enum"], ["auto", "on", "off"])
+        self.assertEqual(lms_prop["default"], "auto")
         names = [t["name"] for t in tools]
         self.assertEqual(len(tools), 10)
         self.assertEqual(

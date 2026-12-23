@@ -8,7 +8,8 @@
 | Stage 2 `B4p` по умолчанию (`σ=0.90→0`, Spark OFF) | `h3_tessera_refine.py --recipe tessera_lms` | MCP / CLI | `h3.tessera_refine` (`recipe="tessera_lms"`) |
 | Stage 2 спокойный fallback `B4o` (`σ=0.75→0`) | `--recipe tessera_lms --knots 0.75,0.50,0.25,0.0` | — | `h3.tessera_refine` → `knots="0.75,0.50,0.25,0.0"` |
 | Stage 2 `HQ 5-step` (`B4m`, Spark OFF) | `--recipe tessera_lms_hq5` | — | `h3.tessera_refine` (`recipe="tessera_lms_hq5"`) |
-| Защита от дубликатов на общих планах (`001_robbie_dream`) | `--prompt-mode tile_safe` | — | `h3.tessera_refine` → `prompt_mode="tile_safe"` / шаблон **`tessera_b4p_tile_safe`** |
+| Защита от дубликатов на тайлах (`001_robbie_dream`, Sofia `#10`) | `--tile-ref-filter auto` *(по умолч.; опц. `on`/`off`)* + `--prompt-mode tile_safe` | — | `h3.tessera_refine` → `tile_ref_filter="auto"` *(по умолч.)* / шаблон **`tessera_b4p_tile_safe`** |
+| Входной яркостной микро-шум (микрорельеф металла/камня) | `--input-grain 6` *(0=выкл, `std≈1.9/255`)* | — | `h3.tessera_refine` → `input_grain=6` |
 | `SAM3` плавающая маска (рефайн / замена / удаление) | `tools/h3_sam3_crop_stitch.py run ...` | — | Пак **`sam3_refine`** → нода **`h3.sam3_refine`** / шаблон **`sam3_floating_refine`** |
 
 ## 2. Ключевые флаги `h3_sam3_crop_stitch.py`
@@ -21,10 +22,9 @@
 - **Новые команды/ноды `MaskVidExperiments`:** `frame-mask` (`h3.frame_range_mask`, синтаксис `0:24, 40, 100:end`), `token-preview` (`h3.mask_token_preview`, сетка `32×32`), `uncrop` (`h3.subject_uncrop`, вклейка кропа + обязательный `mask_preview_mp4`), а также флаги `--mask-cleanup-method {shrink_grow,components}`, `--mask-cleanup-min-area`, `--crop-planner {ema,lp_tracked,combined}`, `--crop-upscale-mp` и `--crop-resize-method {auto,lanczos,bicubic}`. *(Для аудио-маски `MVEx Audio Mask To Latent` в `bin\tela.exe 0.5.20` пока нет флага `--audio-mask`.)*
 - **Маски и Python:** используется встроенный Python ComfyUI (`M:\ComfyUI-Easy-Install_9_work_1\ComfyUI-Easy-Install\python_embeded\python.exe`), `M:\Models\sam3\sam3.pt`, `comfyui-easy-sam3` (без запуска сервера ComfyUI).
 
-## 3. Проблема `tile_safe` и предупреждения в `h3_tessera_refine.py`
+## 3. Авто-фильтр `<Picture N>` (`--tile-ref-filter auto`), `tile_safe` и предупреждения
 
-При `prompt_mode="scene"`, `knots[0] >= 0.85`, наличии полнокадровых `<Picture N>` и `tile_count > 1` `h3_tessera_refine.py` и Tela Flow автоматически выводят предупреждение `HIGH DUPLICATION RISK (001_robbie_dream lesson)`. Переключение в **`--prompt-mode tile_safe`** оборачивает описание стиля/фона в жёсткое правило:
-> `<Video 1>` is the sole source of shapes, positions, object count, and movement in every frame. `<Picture 1..N>` are palette, texture, lighting, and brushwork samples only. Do not reproduce the full scene or insert any characters or objects absent from `<Video 1>`.
+По умолчанию (`--tile-ref-filter auto`, локальный `Qwen3-VL-8B` на кадрах черновика) `h3_tessera_refine.py` и `h3.tessera_refine` передают в каждый тайл только реально видимые `<Picture N>` (перенумеровывая их и вырезая предложения об отсутствующих `<Subject>`). Если фильтр выключен (`off` или нет локального VLM) при `prompt_mode="scene"`, `knots[0] >= 0.85`, наличии `<Picture N>` и `tile_count > 1`, автоматически выводится `HIGH DUPLICATION RISK (001_robbie_dream lesson)`. На тесте Sofia `#10` 2K (`σ=0.90`) текстового `tile_safe` одного оказалось недостаточно (вторая голова Бендера осталась в лобовом стекле), а **`tile_ref_filter="auto"`** полностью убрал её и ускорил рендер на `5.0 мин` (для чистоты фона также убирайте лишних пилотов из коллажей техники вроде `reference_01.jpg`).
 
 ## 4. Гигиена `ref_02_sofia_portrait.png`
 

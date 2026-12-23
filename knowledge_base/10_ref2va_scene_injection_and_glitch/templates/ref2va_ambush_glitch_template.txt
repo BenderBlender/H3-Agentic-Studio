@@ -1,0 +1,24 @@
+subject_definitions:
+<Subject 1> is the [CHARACTER_DESCRIPTION] based on <Picture 1> and <Picture 2>, completely transformed into a photorealistic live-action human actor wearing movie-grade practical silicone prosthetic makeup, real weathered clothing, and heavy environment grime matching <Video 1>: [EXACT_RECOGNIZABLE_TRAITS_AND_COSTUME_MUTED_COLORS]. [PROP_OR_WEAPON_DESCRIPTION].
+<Video 1> is the source handheld [ENVIRONMENT_TIME_WEATHER] video featuring [KEY_SCENE_ELEMENTS_LIGHTING_AND_BACKGROUND_PEOPLE], and [HIDING_SURFACE_E_G_FALLEN_LEAVES_OR_WATER].
+
+summary:
+[video editing + reference generation] The target video is an edited version of <Video 1>. It begins matching the exact [ENVIRONMENT_AND_LIGHTING] of <Video 1>. Around 1.4 seconds in, <Subject 1> violently bursts out of [HIDING_SURFACE] [WITH_PROP_AND_ACTION], and then at 3.4 seconds a brutal digital/VHS video glitch erupts and obscures the screen into tearing static and dark corruption, leaving only terrified human screams echoing out.
+
+retention_analysis:
+<Subject 1> (appears in [Shot 1]): attribute_transfer - the character's exact silhouette, face, and costume details from <Picture 1> and <Picture 2> are preserved faithfully, while completely stripping away the studio lighting, clean pedestal, and crisp 3D-render finish so they look 100% like a real flesh-and-blood practical-effects actor filmed inside <Video 1>'s dark, grainy low-light camera footage.
+<Video 1> (used throughout [Shot 1]): partially_preserved - the environment, background people, lighting sources, heavy ISO sensor grain, muted desaturated color grade, and jittery handheld camera physics of <Video 1> are faithfully preserved as the live scene before being torn apart by the glitch ending.
+
+detailed_description:
+The target video uses a raw, gritty, found-footage 35mm live-action style with crushed dark blacks, heavy low-light ISO sensor grain, matching ambient shadows, damp wet surfaces, slight motion blur, lens halation, and zero studio gloss or CGI sheen.
+[Shot 1] Continuous handheld medium-wide shot matching <Video 1>.
+From 0.0 to 1.4 seconds, the frame closely follows <Video 1>: [INITIAL_BEAT_AND_SUBTLE_FORESHADOWING].
+From 1.4 to 2.4 seconds, [HIDING_SURFACE_EXPLODES_UPWARD_WITH_DEBRIS]. <Subject 1> bursts into frame coated with wet debris clinging to hair, shoulders, and clothing. Harsh backlight from <Video 1>'s light sources flares around the silhouette so <Subject 1> blends seamlessly into the exact lighting, exposure, soft focus, crushed blacks, and muted color palette of <Video 1>.
+From 2.4 to 3.4 seconds, [PEAK_ACTION_E_G_AUTOMATIC_FIRE_WITH_STROBING_MUZZLE_FLASHES_SMOKE_SHELL_CASINGS_AND_PANICKED_BACKGROUND_PEOPLE_REACTION] as the handheld camera jolts sharply backward from shock.
+From 3.4 to 5.04 seconds, a violent analog-and-digital video signal glitch overtakes the footage! Harsh jagged horizontal tearing, RGB chromatic separation, corrupted macroblock smears, erratic white-noise static snow, rolling black sync bars, and flickering blackout strips rip across the image, aggressively swallowing and concealing the scene until only dark corrupted static remains.
+
+overall_soundscape:
+From 0.0 to 1.4 seconds, [QUIET_AMBIENCE_MATCHING_VIDEO_1]. At 1.4 seconds, a sudden explosive burst of [DEBRIS_FOLEY_AND_VOCAL_STING]. From 2.4 to 3.4 seconds, [LOUD_ACTION_FOLEY_E_G_HEAVY_GUNFIRE_AND_SHELL_CLATTER] with panicked shouting breaking out. From 3.4 to 5.04 seconds, harsh crackling digital static distortion, violent signal buzzing, and raw terrified overlapping human screams, shrieks, and desperate panicked wails ringing out clearly over the corrupted blackness while the visuals are hidden by glitch.
+
+non_diegetic_music:
+N/A

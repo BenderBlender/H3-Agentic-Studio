@@ -1216,7 +1216,7 @@ class TelaFlowCoreTests(unittest.TestCase):
 
         reg = FlowRegistry()
         self.assertEqual(len(reg.list_packs()), 13)
-        self.assertEqual(len(reg.list_nodes()), 34)
+        self.assertEqual(len(reg.list_nodes()), 35)
         self.assertEqual(reg._load_errors, {})
 
         # Verify new MaskVidExperiments standalone CPU nodes compile cleanly
@@ -1241,11 +1241,21 @@ class TelaFlowCoreTests(unittest.TestCase):
         self.assertEqual(unc["errors"], [])
 
         tpls = list_templates(reg)
-        self.assertEqual(len(tpls), 32)
+        self.assertEqual(len(tpls), 33)
         obj_tpl = next(t for t in tpls if t["id"] == "object_swap_openjutsu_hybrid_15s")
         self.assertEqual(obj_tpl["graph"]["nodes"]["sam3"]["params"]["replace_mode"], "flat_grey")
         self.assertEqual(obj_tpl["graph"]["nodes"]["sam3"]["params"]["work_size"], "1344x576")
         self.assertEqual(obj_tpl["graph"]["nodes"]["sam3"]["params"]["upscale_composite"], "relayvsr_x2")
+        gar_tpl = next(t for t in tpls if t["id"] == "wearact_garment_tryon")
+        self.assertEqual(gar_tpl["graph"]["nodes"]["wearact"]["params"]["tryon_mode"], "hybrid")
+        self.assertEqual(gar_tpl["graph"]["nodes"]["wearact"]["params"]["track_text"], "person")
+        wt_c = reg.get_node("wearact.tryon").compile(
+            {"tryon_mode": "hybrid", "track_text": ""},
+            {"video": {"pending": True}, "garment": {"pending": True}}, {},
+        )
+        self.assertEqual(wt_c["errors"], [])
+        self.assertEqual(wt_c["worker_fingerprint"], "wearact_tryon:v3.2:hybrid")
+        self.assertEqual(wt_c["effective"]["track_text"], "person")
         self.assertEqual(tpls[0]["id"], "open_h3_ic_up4_nosharp")
         self.assertEqual(tpls[0]["graph"]["nodes"]["ic_up4_nosharp"]["params"]["sampler"], "up4_nosharp")
         for tpl in tpls:
@@ -2149,6 +2159,12 @@ class TelaFlowCoreTests(unittest.TestCase):
         self.assertIn("prompt_mode", w_map)
         self.assertEqual(w_map["prompt_mode"].default, "auto")
         self.assertTrue(bool(w_map["prompt_mode"].help))
+        self.assertIn("tile_ref_filter", w_map)
+        self.assertEqual(w_map["tile_ref_filter"].default, "auto")
+        self.assertIn("input_grain", w_map)
+        self.assertEqual(w_map["input_grain"].default, 0)
+        self.assertIn("guide_soften", w_map)
+        self.assertEqual(w_map["guide_soften"].default, 0.0)
 
         # Check promoted RelayVSR / SeedVR2 defaults
         relay_w = {w.name: w for w in reg.get_node("upscale.relayvsr").widgets}
@@ -2182,6 +2198,8 @@ class TelaFlowCoreTests(unittest.TestCase):
             else:
                 self.assertEqual(feats["tile_plan"]["label"], "3×2 (6t, 1024×672)")
             self.assertEqual(feats["hero"]["state"], "off")
+            self.assertIn("tile_ref_filter", feats)
+            self.assertEqual(feats["tile_ref_filter"]["state"], "off")  # no image refs wired yet
             self.assertEqual(node_pl["compiled"]["effective"]["recipe"], recipe)
             warns = node_pl.get("warnings", [])
             if recipe == "tessera_split":
@@ -2274,6 +2292,8 @@ class TelaFlowCoreTests(unittest.TestCase):
             self.assertEqual(argv[argv.index("--knots") + 1], "0.85,0.65,0.4,0.0")
             self.assertIn("--prompt-mode", argv)
             self.assertEqual(argv[argv.index("--prompt-mode") + 1], "auto")
+            self.assertIn("--tile-ref-filter", argv)
+            self.assertEqual(argv[argv.index("--tile-ref-filter") + 1], "auto")
             self.assertIn("--vae-decode", argv)
             self.assertTrue(Path(exec_res["outputs"]["video"]["path"]).is_file())
 
@@ -2319,6 +2339,35 @@ class TelaFlowCoreTests(unittest.TestCase):
             feats_h = {f["id"]: f for f in pl_hero["nodes"]["t"]["compiled"]["features"]}
             self.assertEqual(feats_h["hero"]["state"], "on")
 
+            # Verify tile_ref_filter feature flips ON with refs + VLM runtime and OFF when explicitly disabled
+            ref_png = Path(tmp) / "ref.png"
+            ref_png.write_bytes(b"png-ref-stub")
+            g_refs = {
+                "schema": GRAPH_SCHEMA,
+                "id": "tess_refs_filter",
+                "revision": 1,
+                "nodes": {
+                    "p": {"type": "input.prompt", "version": 1, "xy": [0, 0], "params": {"text": "Riviera chase"}, "inputs": {}},
+                    "r": {"type": "input.references", "version": 1, "xy": [0, 180], "params": {"files": [str(ref_png)]}, "inputs": {}},
+                    "d": {"type": "h3.draft", "version": 1, "xy": [180, 0], "params": {"aspect": "21:9", "seed": "24107"}, "inputs": {"prompt": "p.text", "references": "r.images"}},
+                    "t": {"type": "h3.tessera_refine", "version": 1, "xy": [420, 0], "params": {"recipe": "tessera_lms_hq6"}, "inputs": {"bundle": "d.bundle"}},
+                },
+                "targets": ["t"],
+            }
+            with patch("tools.h3_tessera_refine._has_vlm_grounding_runtime", return_value=True):
+                pl_on = compile_graph(g_refs, reg, fast_preview=True, runtime_ctx={"restrict_media_roots": False})
+            self.assertTrue(pl_on["ok"], pl_on["errors"])
+            self.assertEqual({f["id"]: f for f in pl_on["nodes"]["t"]["compiled"]["features"]}["tile_ref_filter"]["state"], "on")
+            self.assertFalse(any("Риск дубликатов" in w for w in pl_on["nodes"]["t"]["warnings"]))
+            g_refs_off = json.loads(json.dumps(g_refs))
+            g_refs_off["id"] = "tess_refs_filter_off"
+            g_refs_off["nodes"]["t"]["params"]["tile_ref_filter"] = "off"
+            with patch("tools.h3_tessera_refine._has_vlm_grounding_runtime", return_value=True):
+                pl_off = compile_graph(g_refs_off, reg, fast_preview=True, runtime_ctx={"restrict_media_roots": False})
+            self.assertTrue(pl_off["ok"], pl_off["errors"])
+            self.assertEqual({f["id"]: f for f in pl_off["nodes"]["t"]["compiled"]["features"]}["tile_ref_filter"]["state"], "off")
+            self.assertTrue(any("Риск дубликатов" in w for w in pl_off["nodes"]["t"]["warnings"]))
+
         # Reject unaligned context_border (48) and invalid hero_rect ("100,100,50,50")
         g_bad_border = {
             "schema": GRAPH_SCHEMA,
@@ -2361,6 +2410,27 @@ class TelaFlowCoreTests(unittest.TestCase):
         pl_bad_h = compile_graph(g_bad_hero, reg, fast_preview=True)
         self.assertFalse(pl_bad_h["ok"])
         self.assertTrue(any("hero_rect" in e for e in pl_bad_h["errors"]), pl_bad_h["errors"])
+
+        g_bad_soft = {
+            "schema": GRAPH_SCHEMA,
+            "id": "tess_bad_soft",
+            "revision": 1,
+            "nodes": {
+                "p": {"type": "input.prompt", "version": 1, "xy": [0, 0], "params": {"text": "x"}, "inputs": {}},
+                "d": {"type": "h3.draft", "version": 1, "xy": [180, 0], "params": {"aspect": "21:9", "seed": "1"}, "inputs": {"prompt": "p.text"}},
+                "t": {
+                    "type": "h3.tessera_refine",
+                    "version": 1,
+                    "xy": [420, 0],
+                    "params": {"guide_soften": 1.5},
+                    "inputs": {"bundle": "d.bundle"},
+                },
+            },
+            "targets": ["t"],
+        }
+        pl_bad_s = compile_graph(g_bad_soft, reg, fast_preview=True)
+        self.assertFalse(pl_bad_s["ok"])
+        self.assertTrue(any("guide_soften" in e for e in pl_bad_s["errors"]), pl_bad_s["errors"])
 
     def test_audio_mask_sampler_config_and_cli_flags(self):
         from tela_flow.contracts import GRAPH_SCHEMA
@@ -2412,6 +2482,69 @@ class TelaFlowCoreTests(unittest.TestCase):
                 fast_preview=True,
             )
             self.assertFalse(pl_bad["ok"], f"{label} should fail")
+
+    def test_h3_draft_lms_enhance_auto_stays_on_before_stage2_2k(self):
+        reg = FlowRegistry()
+        base_nodes = {
+            "p": {"type": "input.prompt", "version": 1, "xy": [0, 0], "params": {"text": "Chase"}, "inputs": {}},
+            "d": {"type": "h3.draft", "version": 1, "xy": [280, 0], "params": {}, "inputs": {"prompt": "p.text"}},
+        }
+        pl_standalone = compile_graph(
+            {"schema": GRAPH_SCHEMA, "id": "lms_standalone", "revision": 1, "nodes": base_nodes, "targets": ["d"]},
+            reg, fast_preview=True,
+        )
+        d_standalone = pl_standalone["nodes"]["d"]
+        self.assertEqual(d_standalone["compiled"]["effective"]["lms_enhance_mode"], "auto")
+        self.assertIs(d_standalone["compiled"]["effective"]["draft_lms_enhance"], True)
+        self.assertTrue(any("LMS Enhance 1×" in w for w in d_standalone["warnings"]))
+
+        g_tessera = {
+            "schema": GRAPH_SCHEMA,
+            "id": "lms_with_tessera",
+            "revision": 1,
+            "nodes": {
+                **base_nodes,
+                "t": {"type": "h3.tessera_refine", "version": 1, "xy": [580, 0], "params": {}, "inputs": {"bundle": "d.bundle"}},
+            },
+            "targets": ["t"],
+        }
+        pl_tessera = compile_graph(g_tessera, reg, fast_preview=True)
+        d_tessera = pl_tessera["nodes"]["d"]
+        self.assertIs(d_tessera["compiled"]["effective"]["draft_lms_enhance"], True)
+        self.assertTrue(any("LMS Enhance 1×" in w for w in d_tessera["warnings"]))
+
+        g_ic = {
+            "schema": GRAPH_SCHEMA,
+            "id": "lms_with_ic",
+            "revision": 1,
+            "nodes": {
+                **base_nodes,
+                "ic": {"type": "h3.regenerate_ic", "version": 1, "xy": [580, 0], "params": {}, "inputs": {"bundle": "d.bundle"}},
+            },
+            "targets": ["ic"],
+        }
+        pl_ic = compile_graph(g_ic, reg, fast_preview=True)
+        self.assertIs(pl_ic["nodes"]["d"]["compiled"]["effective"]["draft_lms_enhance"], True)
+
+        g_off = {
+            "schema": GRAPH_SCHEMA,
+            "id": "lms_off_tessera",
+            "revision": 1,
+            "nodes": {
+                "p": base_nodes["p"],
+                "d": {"type": "h3.draft", "version": 1, "xy": [280, 0], "params": {"lms_enhance": "off"}, "inputs": {"prompt": "p.text"}},
+                "t": {"type": "h3.tessera_refine", "version": 1, "xy": [580, 0], "params": {}, "inputs": {"bundle": "d.bundle"}},
+            },
+            "targets": ["t"],
+        }
+        pl_off = compile_graph(g_off, reg, fast_preview=True)
+        d_off = pl_off["nodes"]["d"]
+        self.assertIs(d_off["compiled"]["effective"]["draft_lms_enhance"], False)
+        self.assertNotEqual(d_tessera["cache_key"], d_off["cache_key"])
+
+        upscaler_spec = reg.get_node("upscale.lms_restore")
+        preset_widget = next(w for w in upscaler_spec.widgets if w.name == "preset")
+        self.assertEqual(preset_widget.default, "ours_taomate_ref")
 
 
 if __name__ == "__main__":

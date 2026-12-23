@@ -592,6 +592,17 @@ def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
     prompt_mode = str(params.get("prompt_mode") or "auto").strip().lower()
     if prompt_mode not in ("auto", "tessera_minimal", "scene", "tile_safe"):
         errs.append(f"Неизвестный режим prompt_mode: {prompt_mode!r}")
+    tile_ref_filter = str(params.get("tile_ref_filter") or "auto").strip().lower()
+    if tile_ref_filter not in ("auto", "on", "off"):
+        errs.append(f"Неизвестный режим tile_ref_filter: {tile_ref_filter!r}")
+    raw_input_grain = params.get("input_grain")
+    input_grain = int(raw_input_grain) if raw_input_grain not in (None, "") else 0
+    if not (0 <= input_grain <= 25):
+        errs.append(f"input_grain должен быть в диапазоне 0..25: {input_grain}")
+    raw_guide_soften = params.get("guide_soften")
+    guide_soften = float(raw_guide_soften) if raw_guide_soften not in (None, "") else 0.0
+    if not (0.0 <= guide_soften <= 1.0):
+        errs.append(f"guide_soften должен быть в диапазоне 0..1: {guide_soften}")
     decode_mode = str(params.get("decode_mode") or "single").strip().lower()
     if decode_mode not in ("single", "tiled"):
         errs.append(f"Неизвестный режим decode_mode: {decode_mode!r}")
@@ -678,6 +689,8 @@ def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
     recipe_reason = ""
     vae_dec_label = "VAE: auto"
     is_standalone_refvsr = False
+    vlm_ok = tess._has_vlm_grounding_runtime(base_models)
+    eff_ref_filter = False
     if recipe in _TESSERA_RECIPES and knots_valid:
         rcfg = tess.resolve_recipe_config(SimpleNamespace(
             recipe=recipe,
@@ -716,10 +729,20 @@ def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
                 "При старте с σ=1.0 общий шум между тайлами отключается "
                 "(чтобы сохранить синхронный шум, задайте knots со стартом < 1, напр. 0.85,0.65,0.4,0.0)."
             )
-        if not is_standalone_refvsr and prompt_mode in ("auto", "scene") and recipe != "tessera_split" and rcfg["knots"][0] >= 0.85 and ref_count > 0 and (plan is None or plan["count"] > 1):
+        tile_cnt_eff = 1 if is_standalone_refvsr else (plan["count"] if plan is not None else 6)
+        eff_ref_filter = (
+            tess.resolve_tile_ref_filter_active(
+                tile_ref_filter, has_runtime=vlm_ok, ref_count=ref_count, tile_count=tile_cnt_eff,
+            )
+            if tile_ref_filter in ("auto", "on", "off")
+            else False
+        )
+        if tile_ref_filter == "on" and not vlm_ok:
+            errs.append("Для tile_ref_filter='on' требуется локальный Qwen3-VL-8B и ComfyUI CUDA Python.")
+        if not is_standalone_refvsr and rcfg["knots"][0] >= 0.85 and prompt_mode in ("auto", "scene") and recipe != "tessera_split" and not eff_ref_filter and ref_count > 0 and (plan is None or plan["count"] > 1):
             warns.append(
                 "Риск дубликатов (урок 001_robbie_dream): полный промпт сцены на σ≥0.85 с <Picture N> "
-                "в пустых тайлах неба/воды может клонировать лишних персонажей/котов. Для общих планов выберите prompt_mode='tile_safe'."
+                "в пустых тайлах неба/воды может клонировать лишних персонажей/котов. Для общих планов выберите tile_ref_filter='auto'/'on' (и/или prompt_mode='tile_safe')."
             )
         rpaths = tess.resolve_recipe_paths(base_models, rcfg, vae_decode=vae_decode if vae_decode in ("auto", "fp16", "int8") else "auto")
         dec_name = rpaths["video_decoder"].name.lower()
@@ -763,6 +786,11 @@ def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
             "on" if has_refs else "off",
         ),
         make_feature("video_ref", f"Видео-реф: {eff_vref}", "on" if eff_vref != "off" else "off"),
+        make_feature(
+            "tile_ref_filter",
+            "Авто-фильтр рефов: ON" if eff_ref_filter else "Авто-фильтр рефов: OFF",
+            "missing" if (tile_ref_filter == "on" and not vlm_ok) else ("on" if eff_ref_filter else "off"),
+        ),
         make_feature("hero", "Hero: ON" if (hero_rect_px is not None or has_hero_mask) else "Hero: OFF",
                      "on" if (hero_rect_px is not None or has_hero_mask) else "off"),
         make_feature("cfg", "CFG 1 (Regenerate)", "on", locked=True),
@@ -786,6 +814,10 @@ def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
         "frame_match": frame_match,
         "seed_mode": seed_mode,
         "prompt_mode": prompt_mode,
+        "tile_ref_filter": tile_ref_filter,
+        "tile_ref_filter_active": eff_ref_filter,
+        "input_grain": input_grain,
+        "guide_soften": guide_soften,
         "decode_mode": decode_mode,
         "vae_decode": vae_decode,
         "size_mode": str(params.get("size_mode") or "auto"),
@@ -860,6 +892,9 @@ def _execute_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -
         "--frame-match", eff["frame_match"],
         "--seed-mode", eff["seed_mode"],
         "--prompt-mode", eff.get("prompt_mode", "auto"),
+        "--tile-ref-filter", eff.get("tile_ref_filter", "auto"),
+        "--input-grain", str(eff.get("input_grain", 0)),
+        "--guide-soften", f"{float(eff.get('guide_soften', 0.0)):g}",
         "--window-frames", str(eff["window_frames"]),
         "--decode-mode", eff["decode_mode"],
         "--vae-decode", eff.get("vae_decode", "auto"),
@@ -1220,6 +1255,41 @@ PACK = PackManifest(
                     ),
                     section="advanced",
                     help="Как передавать текст в каждый тайл. Полный сюжетный промпт сцены на высокой σ может рисовать «мини-героев» в пустых углах (коллаж). Нейтральный промпт Tessera просит лишь резко восстановить <Video 1> без добавления лишних объектов (и автоматически убирает <Video 1>, если видео-реф выключен).",
+                ),
+                WidgetSpec(
+                    "tile_ref_filter",
+                    "select",
+                    "Фильтр <Picture N> по тайлам",
+                    default="auto",
+                    options=(
+                        {"value": "auto", "label": "Авто — вкл при наличии Qwen3-VL-8B (по умолч.)"},
+                        {"value": "on", "label": "Вкл (строгая проверка Qwen3-VL-8B)"},
+                        {"value": "off", "label": "Выкл (все <Picture N> в каждый тайл)"},
+                    ),
+                    section="advanced",
+                    help="На старте 2-го прохода Qwen3-VL-8B находит 2D-боксы героев на черновике и не передаёт отсутствующие <Picture N> и их предложения в чужие/фоновые тайлы (защита от клонирования на σ=0.90 и ~5 мин быстрее). Выкл — отправляет все рефы в каждый тайл.",
+                ),
+                WidgetSpec(
+                    "input_grain",
+                    "int",
+                    "Входной микро-шум (luma)",
+                    default=0,
+                    min=0,
+                    max=25,
+                    step=1,
+                    section="advanced",
+                    help="Лёгкий яркостной (Y) шум перед кропом тайлов (FFmpeg noise c0s; 0=выкл, 6≈std 1.9/255) для стимуляции микрофактуры металла/камня.",
+                ),
+                WidgetSpec(
+                    "guide_soften",
+                    "float",
+                    "Смягчение ВЧ гида <Video 1> (OpenJutsu Soft)",
+                    default=0.0,
+                    min=0.0,
+                    max=1.0,
+                    step=0.05,
+                    section="advanced",
+                    help="Ослабляет попиксельную привязку к ВЧ-контурам 1× черновика в <Video 1> с сохранением 100% цветов и чёрного неба (0=выкл, 0.75=свобода 2K микродетализации без серой пелены).",
                 ),
                 WidgetSpec(
                     "seed_mode",

@@ -42,7 +42,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 import uvicorn
 
 from tools.h3_regenerate_workflow import (
-    DEFAULT_DRAFT_DISTANCE_ATTENTION, DEFAULT_DRAFT_PROFILE, DEFAULT_DRAFT_SIGMA_REFINER, DEFAULT_VIDEO_PIPELINE,
+    DEFAULT_DRAFT_DISTANCE_ATTENTION, DEFAULT_DRAFT_LMS_ENHANCE, DEFAULT_DRAFT_LMS_PRESET, DEFAULT_DRAFT_PROFILE,
+    DEFAULT_DRAFT_SIGMA_REFINER, DEFAULT_VIDEO_PIPELINE, DRAFT_LMS_PRESETS, DraftLmsMode,
     IC_PIPELINES, SCHEDULES, StudioDraft, VideoPipeline, default_video_pipeline,
 )
 
@@ -611,6 +612,18 @@ MCP_TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "type": "boolean", "default": DEFAULT_DRAFT_DISTANCE_ATTENTION,
                     "description": "Enable Distance Attention for the first two Turbo draft steps. Off by default. The 2K pass always runs without it.",
                 },
+                "draft_lms_enhance": {
+                    "type": "string",
+                    "enum": list(get_args(DraftLmsMode)),
+                    "default": DEFAULT_DRAFT_LMS_ENHANCE,
+                    "description": "1x draft sharpness pass via h3_lms_restore.py. auto (default): ON for both standalone drafts and 2K Stage 2 workflows (+7..24% Tessera HQ6 detail). Set 'off' for faster raw drafts or pre-glitched 1-frame VHS footage (+4..12 min runtime).",
+                },
+                "draft_lms_preset": {
+                    "type": "string",
+                    "enum": list(DRAFT_LMS_PRESETS),
+                    "default": DEFAULT_DRAFT_LMS_PRESET,
+                    "description": "1x draft LMS preset: ours_taomate_ref (default, canvas+ref), author_lms (fixed canvas+AddGuide, TaoMate 1.0 + LMS 1.0, best color/flash fidelity, +38% lap_var), or author_lms_13 (canvas+AddGuide, TaoMate 1.0 + LMS 1.3, max sharpness +55% lap_var).",
+                },
                 "regenerate_start_sigma": {"type": "number", "enum": sorted(SCHEDULES),
                                             "description": "Standard Regenerate only (default 0.48). Lower preserves more of the draft. Omit for IC."},
                 "regenerate_spatial_tiles": {"type": "boolean", "description": "Reduce Regenerate working memory with spatial strips. Off by default."},
@@ -1157,6 +1170,12 @@ def _handle_submit_video(bridge: McpBridge, args: dict[str, Any]) -> dict[str, A
         if start_sigma not in SCHEDULES:
             raise ValueError("Unsupported Regenerate starting sigma")
         payload["regenerate_start_sigma"] = start_sigma
+    draft_lms_enhance = _optional_enum(args, "draft_lms_enhance", get_args(DraftLmsMode))
+    if draft_lms_enhance is not None:
+        payload["draft_lms_enhance"] = draft_lms_enhance
+    draft_lms_preset = _optional_enum(args, "draft_lms_preset", DRAFT_LMS_PRESETS)
+    if draft_lms_preset is not None:
+        payload["draft_lms_preset"] = draft_lms_preset
     for key in ("draft_sigma_refiner", "draft_distance_attention", "draft_x2", "regenerate_spatial_tiles"):
         value = _optional_bool(args, key)
         if value is not None:
@@ -1529,6 +1548,11 @@ def create_mcp_app(
                     "instructions": (
                         "Project Knowledge Base (reusable animation/workflow skills and experiment logs): "
                         "M:\\Neyrosety\\Tela_MiniMax-H3\\knowledge_base\\INDEX.md. "
+                        "Always follow root AGENTS.md. "
+                        "For character/object/garment swap (OpenJutsu GM, FlatGrey+RelayVSR x2, Universal Garment Try-On v3.2), read "
+                        "knowledge_base\\09_character_and_garment_swap\\SKILL.md. "
+                        "For maskless scene injection & VHS horror glitch, read "
+                        "knowledge_base\\10_ref2va_scene_injection_and_glitch\\SKILL.md. "
                         "To create a new skill folder, follow knowledge_base\\HOW_TO_ADD_SKILL.md. "
                         "For Studio & prompt guides, read studio\\AGENTS.md, studio\\PROMPT_GUIDES.md, "
                         "and docs\\TELA_FLOW_AGENT_GUIDE.md."

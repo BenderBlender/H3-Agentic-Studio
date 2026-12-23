@@ -37,10 +37,12 @@ from tela_flow.status import make_feature
 
 
 ensure_tools_on_path()
+import h3_lms_restore as lms_r  # noqa: E402
 import h3_regenerate_workflow as wf  # noqa: E402
 
 
 _DRAFT_STEP_RE = re.compile(r"\[open-h3\]\s+Draft step\s+(\d+)/(\d+)")
+_STAGE2_2K_NODE_TYPES = frozenset({"h3.tessera_refine", "h3.regenerate_ic", "h3.regenerate_classic"})
 
 
 def _health_check() -> dict[str, Any]:
@@ -90,6 +92,26 @@ def _compile_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str
     else:
         sigma_refiner = wf.DEFAULT_DRAFT_SIGMA_REFINER and profile != "pdd_8step"
     distance_attn = bool(params.get("distance_attention", wf.DEFAULT_DRAFT_DISTANCE_ATTENTION))
+    try:
+        lms_mode = wf.normalize_draft_lms_mode(params.get("lms_enhance"), default=wf.DEFAULT_DRAFT_LMS_ENHANCE)
+    except ValueError as exc:
+        errs.append(str(exc))
+        lms_mode = wf.DEFAULT_DRAFT_LMS_ENHANCE
+    try:
+        lms_preset = wf.normalize_draft_lms_preset(params.get("lms_preset"), default=wf.DEFAULT_DRAFT_LMS_PRESET)
+    except ValueError as exc:
+        errs.append(str(exc))
+        lms_preset = wf.DEFAULT_DRAFT_LMS_PRESET
+    downstream_types = set(ctx.get("downstream_types") or ())
+    has_stage2_downstream = bool(downstream_types & _STAGE2_2K_NODE_TYPES)
+    base_models = resolve_base_models_root()
+    v_models = resolve_v_models_root()
+    lms_assets = wf.find_lms_enhance_assets([base_models, v_models], preset=lms_preset)
+    eff_lms = wf.resolve_draft_lms_enhance(
+        lms_mode,
+        draft_only=not has_stage2_downstream,
+        has_assets=(lms_assets is not None),
+    )
     prompt_by_window = bool(params.get("prompt_by_window", False))
     win_frames = int(params.get("window_frames") or 0)
     raw_overlap = params.get("window_overlap")
@@ -184,8 +206,31 @@ def _compile_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str
             "но слегка меняет траекторию камеры относительно загруженного видео-референса. "
             "Убедитесь, что пользователь согласен с этим компромиссом."
         )
+    lms_extra_models: list[str] = []
+    if lms_mode == "on" and lms_assets is None:
+        for rel in (wf.MODEL_FILES["curve_base"], wf.TAOMATE_RESTORE_LORA, wf.LMS_RESTORE_LORA):
+            if not any((r / rel).is_file() for r in (base_models, v_models)):
+                errs.append(f"Не найден файл весов для LMS Enhance 1×: {base_models / rel}")
+    if eff_lms:
+        warns.append(lms_r.DRAFT_LMS_WARNING_RU)
+        if lms_assets is not None:
+            lms_extra_models = [str(p) for p in lms_assets.values()]
+    lms_chip_label = (
+        f"LMS 1×: ВКЛ ({lms_preset})"
+        if eff_lms
+        else ("LMS 1×: Выкл (нет весов)" if lms_mode == "auto" else "LMS 1×: Выкл")
+    )
+    lms_chip_state = "on" if eff_lms else "off"
     features = [
         make_feature("profile", profile_label, "on"),
+        make_feature(
+            "lms_enhance",
+            lms_chip_label,
+            lms_chip_state,
+            reason=lms_r.DRAFT_LMS_WARNING_RU if eff_lms else (
+                "Не найдены веса LMS Enhance 1× (Ref2VA/TaoMate/LMS)" if lms_mode == "auto" else "Отключено вручную"
+            ),
+        ),
         make_feature(
             "motion_repair",
             f"Motion_Repair: {mr_strength:g} (⚠ траектория)" if mr_strength > 0.0 else "Motion_Repair: OFF",
@@ -253,6 +298,9 @@ def _compile_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str
         "motion_repair": mr_strength,
         "sigma_refiner": sigma_refiner,
         "distance_attention": distance_attn,
+        "lms_enhance_mode": lms_mode,
+        "lms_preset": lms_preset,
+        "draft_lms_enhance": eff_lms,
         "prompt_by_window": prompt_by_window,
         "window_frames": win_frames,
         "window_overlap": win_overlap,
@@ -266,14 +314,13 @@ def _compile_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str
         "ref_hashes": ref_hashes,
         "ref_prompt_only": ref_prompt_only,
     }
-    base_models = resolve_base_models_root()
-    v_models = resolve_v_models_root()
     models = [
         str(base_models / wf.MODEL_FILES["checkpoint"]),
         str(base_models / wf.MODEL_FILES["text"]),
         str(base_models / wf.MODEL_FILES["vae"]),
         str(base_models / wf.MODEL_FILES["video_decoder"]),
         str(base_models / wf.MODEL_FILES["audio_vae"]),
+        *lms_extra_models,
     ]
     if strength != 0.0 and profile in wf.DRAFT_PROFILES:
         try:
@@ -379,6 +426,8 @@ def _execute_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -> 
         str(getattr(ctx, "gpu_device", 0)),
         "--draft-sigma-refiner" if eff["sigma_refiner"] else "--no-draft-sigma-refiner",
         "--draft-distance-attention" if eff["distance_attention"] else "--no-draft-distance-attention",
+        "--draft-lms-enhance", "on" if eff.get("draft_lms_enhance") else "off",
+        "--draft-lms-preset", str(eff.get("lms_preset") or wf.DEFAULT_DRAFT_LMS_PRESET),
     ]
     if not eff.get("legacy_size_cli", True):
         cmd.extend(["--draft-size", eff["draft_size"], "--size", eff["output_size"]])
@@ -548,6 +597,31 @@ PACK = PackManifest(
                     ),
                     section="advanced",
                     help="Размер реф-картинок (автоматически переводится в точные MP для бинарников 0.5.18; перекрывается выбором на карточках).",
+                ),
+                WidgetSpec(
+                    "lms_enhance",
+                    "select",
+                    "LMS Enhance 1× (резкость черновика)",
+                    default=wf.DEFAULT_DRAFT_LMS_ENHANCE,
+                    options=(
+                        {"value": "auto", "label": "Авто: ВКЛ всегда, включая перед 2K (по умолч.)"},
+                        {"value": "on", "label": "ВКЛ (строго требовать веса LMS)"},
+                        {"value": "off", "label": "Выкл: быстрый сырой черновик (без 2-го прохода)"},
+                    ),
+                    help="Второй проход 1:1 (Ref2VA + TaoMate 1.0 + LMS, H3-VAE-MT FP16). По умолчанию ВКЛ всегда, включая перед Tessera HQ6 / IC 2K / RelayVSR ×2 (+7..24% деталей в Tessera HQ6). ⚠ Учитывайте: (1) +4..12 мин рендера; (2) может сглаживать 1-кадровые VHS/глитч-вспышки — накладывайте их ПОСЛЕ LMS, выбирайте author_lms для сохранения цвета или отключайте (off).",
+                ),
+                WidgetSpec(
+                    "lms_preset",
+                    "select",
+                    "Пресет LMS 1×",
+                    default=wf.DEFAULT_DRAFT_LMS_PRESET,
+                    options=(
+                        {"value": "ours_taomate_ref", "label": "Ours · canvas+ref (TaoMate + LMS 0.85, по умолч.)"},
+                        {"value": "author_lms", "label": "Author Fixed · AddGuide (LMS 1.0, цвет/флеши исходника, +38%)"},
+                        {"value": "author_lms_13", "label": "Author Fixed · AddGuide (LMS 1.3, макс. резкость, +55%)"},
+                    ),
+                    section="advanced",
+                    help="Выбор схемы LMS для черновика: author_lms / author_lms_13 (canvas+AddGuide, audio=generate, s0=0.85, shift=6/6) лучше сохраняют колористику и вспышки исходника.",
                 ),
                 WidgetSpec("sigma_refiner", "bool", "Draft Sigma Refiner", default=wf.DEFAULT_DRAFT_SIGMA_REFINER, section="advanced"),
                 WidgetSpec("distance_attention", "bool", "Distance Attention (Preset B)", default=False, section="advanced"),

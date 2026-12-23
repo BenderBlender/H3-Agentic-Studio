@@ -1,14 +1,15 @@
 """Unified Character & Garment Swap registry and CLI runner (single source of truth for CLI, Tela Flow, and Studio).
 
-Presets (default = OpenJutsu Grey Mannequin + base_25; fallback = Viggle Remake FRO 0.98):
-  - openjutsu_grey_mannequin  [PRIMARY DEFAULT]
-  - viggle_remake_fro         [FALLBACK]
+Presets (9/9; char default = OpenJutsu Grey Mannequin + base_25; char fallback = Viggle Remake FRO 0.98; garment default = Universal Garment Try-On v3.2):
+  - openjutsu_grey_mannequin  [PRIMARY CHARACTER DEFAULT]
+  - viggle_remake_fro         [CHARACTER FALLBACK]
   - alisson_preprocessor_map  (red normal-map guide + --remake on)
   - akatz_v15                 (Ref2VA + turbo8, short clips <=124f)
   - kobe_v1                   (Ref2VA 25-step soft VHS light, <=124f)
   - alisson_v11               (Ref2VA + turbo8, body_swap:, --remake on, <=124f)
   - base_25_soft              (masked 1-pass CFG 2.5 + neg, no mannequin)
-  - wearact_tryon             (WearAct-480p garment-only try-on)
+  - wearact_openjutsu_hybrid  [PRIMARY GARMENT DEFAULT — Universal Garment Try-On v3.2]
+  - wearact_tryon             [FAST GARMENT PREVIEW — WearAct-480p, 58.8s / 362f]
 """
 
 from __future__ import annotations
@@ -173,10 +174,29 @@ SWAP_SYSTEMS: dict[str, dict[str, Any]] = {
         "ckpt_rel": scs.REF2VA_CKPT,
         "benchmark_summary": "15s: 1137.8 s · 18.63 GiB · 12/12 склеек (слабее руки)",
     },
+    "wearact_openjutsu_hybrid": {
+        "id": "wearact_openjutsu_hybrid",
+        "title": "Universal Garment Try-On v3.2: WearAct + OpenJutsu Collar & SubWindow",
+        "short_title": "Hybrid (одежда v3.2)",
+        "role": "garment",
+        "category": "garment",
+        "needs_mask": True,
+        "recommended_max_frames": 1800,
+        "default_steps": 25,
+        "default_shift": "6/6",
+        "default_cfg": 1.0,
+        "default_detail_contrast": 0.0,
+        "default_full_frame": True,
+        "best_for": "Универсальная примерка одежды v3.2 (6 стадий + 2-проходный подоконный Stage 5.5): чистый L_bg реф, поплановый SAM3 с отсевом перебивок, криволинейная посадка воротника, бесшовный сглаженный серый манекен, авто-лечение серых/непереодетых/неверно окрашенных планов и подокон, авто-VHS.",
+        "flow_template_id": "wearact_garment_tryon",
+        "lora_rel": "",
+        "ckpt_rel": scs.REF2VA_CKPT,
+        "benchmark_summary": "15s (362f): v3.2 smooth GM + 2-pass sub-window Stage 5.5 · 0/305 low_sat · 0 subwin flags · f063 mad 15.67->21.69 · s4 shear 0.772 · f168 MAD=2.16 · s5 0 strap",
+    },
     "wearact_tryon": {
         "id": "wearact_tryon",
-        "title": "WearAct-480p · Замена одежды (лицо сохраняется)",
-        "short_title": "WearAct (одежда)",
+        "title": "WearAct-480p · Замена одежды (только быстрый проход 59s)",
+        "short_title": "WearAct (одежда, быстр.)",
         "role": "garment",
         "category": "garment",
         "needs_mask": False,
@@ -219,11 +239,17 @@ def check_swap_systems_health(
     tela_ok = (bin_dir / "tela.exe").is_file()
     for sid, spec in SWAP_SYSTEMS.items():
         missing: list[str] = []
-        if sid == "wearact_tryon":
+        if sid in ("wearact_tryon", "wearact_openjutsu_hybrid"):
             wh = wt.check_wearact_health()
             missing.extend(wh["missing"])
             if not DEFAULT_COMFY_PY.is_file():
                 missing.append(str(DEFAULT_COMFY_PY))
+            if sid == "wearact_openjutsu_hybrid":
+                if not tela_ok:
+                    missing.append(str(bin_dir / "tela.exe"))
+                ckpt_p = models_dir / spec["ckpt_rel"]
+                if not ckpt_p.is_file() and not (tela_models / spec["ckpt_rel"]).is_file():
+                    missing.append(str(ckpt_p))
         else:
             if not tela_ok:
                 missing.append(str(bin_dir / "tela.exe"))
@@ -426,6 +452,28 @@ def main(argv: list[str] | None = None) -> int:
         "TELA_GPU_LIMIT": env.get("TELA_GPU_LIMIT") or "80",
     })
     env.pop("CUDA_VISIBLE_DEVICES", None)
+
+    if args.system == "wearact_openjutsu_hybrid":
+        py = str(DEFAULT_COMFY_PY if DEFAULT_COMFY_PY.is_file() else sys.executable)
+        cmd = [
+            py, "-B", "-u", "-X", "utf8", str(TOOLS_DIR / "garment_tryon_hybrid.py"),
+            "--mode", "hybrid",
+            "--input-video", str(args.input),
+            "--reference-image", str(args.ref[0]),
+            "--prompt", args.prompt_file.read_text(encoding="utf-8").strip(),
+            "--output-video", str(args.output),
+            "--work-dir", str(work_dir),
+            "--detail-contrast", f"{dc:g}",
+            "--seed", str(args.seed),
+        ]
+        if args.masks:
+            cmd.extend(["--masks-npz", str(args.masks)])
+        if args.text:
+            cmd.extend(["--track-text", str(args.text)])
+        if args.compare_video:
+            cmd.extend(["--compare-video", str(args.compare_video)])
+        subprocess.run(cmd, cwd=str(ROOT), env=env, check=True)
+        return 0
 
     if args.system == "wearact_tryon":
         py = str(DEFAULT_COMFY_PY if DEFAULT_COMFY_PY.is_file() else sys.executable)

@@ -72,6 +72,19 @@ MOTION_REPAIR_WARNING = (
     "but slightly alters camera trajectory vs the uploaded video reference. "
     "Confirm with the user whether Motion_Repair should stay ON or be turned OFF."
 )
+DraftLmsMode = Literal["auto", "on", "off"]
+DraftLmsPreset = Literal["ours_taomate_ref", "author_lms", "author_lms_13"]
+DEFAULT_DRAFT_LMS_ENHANCE: DraftLmsMode = "auto"
+DEFAULT_DRAFT_LMS_PRESET: DraftLmsPreset = "ours_taomate_ref"
+DRAFT_LMS_PRESETS: tuple[DraftLmsPreset, ...] = get_args(DraftLmsPreset)
+LMS_RESTORE_LORA = "loras/H3/Minimax-H3-ComfyUI/loras/minimax_h3_lms_v1.0_r64.safetensors"
+TAOMATE_RESTORE_LORA = "loras/H3/TaoMate-H3/KJ/minimax_h3_taomate_3step_lora_avg_rank_19_bf16.safetensors"
+DRAFT_LMS_WARNING = (
+    "NOTE: Draft LMS Enhance 1x (TaoMate 1.0 + LMS 0.85/1.0/1.3) is ON by default "
+    "(including before 2K upscaling, +7..24% Tessera HQ6 detail): adds +4..12 min render time "
+    "and temporally blends 1-frame VHS/glitch flashes (apply post-glitches AFTER LMS, pick "
+    "author_lms to preserve source color flashes, or set off for fast raw drafts)."
+)
 DRAFT_CFG_DLL = "h3_draft_cfg.dll"
 X2_FILENAME = "MiniMax-H3-X2-Detail-v1.safetensors"
 X2_FAST_NODE = "custom_nodes/ComfyUI-MiniMaxH3_LatentUpscaler/vae_decode.py"
@@ -197,6 +210,84 @@ def resolve_motion_repair_strength(profile: str, raw: float | None = None) -> fl
     return val
 
 
+def normalize_draft_lms_mode(raw: str | bool | None, default: str = DEFAULT_DRAFT_LMS_ENHANCE) -> DraftLmsMode:
+    if isinstance(raw, bool):
+        return "on" if raw else "off"
+    text = str(raw if raw is not None else "").strip().lower()
+    if not text:
+        text = str(default).strip().lower()
+    if text not in ("auto", "on", "off"):
+        raise ValueError(f"Unsupported draft LMS enhance mode: {raw!r} (expected auto, on, or off)")
+    return text  # type: ignore[return-value]
+
+
+def normalize_draft_lms_preset(raw: str | None, default: str = DEFAULT_DRAFT_LMS_PRESET) -> DraftLmsPreset:
+    text = str(raw if raw is not None else "").strip().lower()
+    if not text:
+        text = str(default).strip().lower()
+    if text not in DRAFT_LMS_PRESETS:
+        raise ValueError(
+            f"Unsupported draft LMS preset: {raw!r} (expected {', '.join(DRAFT_LMS_PRESETS)})"
+        )
+    return text  # type: ignore[return-value]
+
+
+def resolve_draft_lms_enhance(mode: str | bool | None, *, draft_only: bool = False, has_assets: bool = True) -> bool:
+    eff = normalize_draft_lms_mode(mode)
+    if eff == "on":
+        return True
+    if eff == "off":
+        return False
+    return bool(has_assets)
+
+
+def _expand_lms_model_roots(roots: list[Path]) -> list[Path]:
+    out: list[Path] = []
+    seen: set[Path] = set()
+    host_roots = {Path(r"M:\Models").resolve(), Path(r"V:\Tela_Models").resolve()}
+    add_host_alts = False
+    for r in roots:
+        try:
+            rr = r.resolve()
+        except OSError:
+            rr = r
+        if rr not in seen:
+            seen.add(rr)
+            out.append(r)
+        if rr in host_roots:
+            add_host_alts = True
+    if add_host_alts:
+        for alt in (Path(r"M:\Models"), Path(r"V:\Tela_Models")):
+            try:
+                ar = alt.resolve()
+            except OSError:
+                ar = alt
+            if ar not in seen:
+                seen.add(ar)
+                out.append(alt)
+    return out
+
+
+def find_lms_enhance_assets(roots: list[Path], preset: str = DEFAULT_DRAFT_LMS_PRESET) -> dict[str, Path] | None:
+    _ = normalize_draft_lms_preset(preset)
+    search_roots = _expand_lms_model_roots([r for r in roots if r])
+    rels = {
+        "curve_base": MODEL_FILES["curve_base"],
+        "taomate": TAOMATE_RESTORE_LORA,
+        "lms": LMS_RESTORE_LORA,
+    }
+    found: dict[str, Path] = {}
+    for key, rel in rels.items():
+        for root in search_roots:
+            cand = root / rel
+            if cand.is_file():
+                found[key] = cand
+                break
+        if key not in found:
+            return None
+    return found
+
+
 def format_preflight_summary(
     *,
     stage: str,
@@ -208,6 +299,7 @@ def format_preflight_summary(
     motion_repair: float = 0.0,
     sigma_refiner: bool | None = None,
     distance_attention: str | bool | None = None,
+    draft_lms_enhance: str | None = None,
     spark: str | None = None,
     ref_tokens: str = "full",
     ref_sizes: str | None = None,
@@ -229,6 +321,8 @@ def format_preflight_summary(
     if distance_attention is not None:
         da_txt = ("OFF" if not distance_attention else (str(distance_attention) if isinstance(distance_attention, str) else "ON"))
         lines.append(f"  Distance Attention: {da_txt}")
+    if draft_lms_enhance is not None:
+        lines.append(f"  Draft LMS Enhance 1x: {draft_lms_enhance}")
     if spark is not None:
         lines.append(f"  Spark: {spark}")
     lines.append(f"  CodecOPSD (--ref-tokens): {ref_tokens}")
@@ -600,9 +694,25 @@ def run(args: argparse.Namespace) -> None:
         else [ref_default] * len(args.ref)
     )
     anchors = tail_inputs(args.tail_first, args.tail_last)
+    # Backward-compatibility: raw argparse.Namespace fixtures in legacy unit tests omit draft_lms_enhance.
+    if "draft_lms_enhance" in vars(args):
+        lms_mode = normalize_draft_lms_mode(getattr(args, "draft_lms_enhance", DEFAULT_DRAFT_LMS_ENHANCE))
+    else:
+        lms_mode = "off"
+    lms_preset = normalize_draft_lms_preset(getattr(args, "draft_lms_preset", DEFAULT_DRAFT_LMS_PRESET))
+    lms_roots = [args.models, *((args.draft_lora_dir.parent,) if args.draft_lora_dir else ())]
+    lms_assets = find_lms_enhance_assets(lms_roots, preset=lms_preset)
+    lms_active = resolve_draft_lms_enhance(lms_mode, draft_only=bool(args.draft_only), has_assets=(lms_assets is not None))
+    lms_script = ROOT / "tools" / "h3_lms_restore.py"
     required = [args.prompt_file, *args.ref, *(path for _, path in anchors),
                 *models.values(), *(p for p, _ in active_loras), *(p for p, _, _ in active_extra_loras),
                 *(args.bin / name for name in ("h3.dll", "tela.exe", "ffmpeg.exe", "ffprobe.exe"))]
+    if lms_mode == "on" and lms_assets is None:
+        for rel in (MODEL_FILES["curve_base"], TAOMATE_RESTORE_LORA, LMS_RESTORE_LORA):
+            if not any((r / rel).is_file() for r in _expand_lms_model_roots(lms_roots)):
+                required.append(args.models / rel)
+    if lms_active:
+        required.append(lms_script)
     windowed = bool(args.prompt_by_window or args.draft_window_frames)
     library = draft_library(args.draft_profile, bool(distance), windowed)
     if library != "h3.dll":
@@ -745,6 +855,12 @@ def run(args: argparse.Namespace) -> None:
             else (f"IC {ic} ({IC_STEPS[ic]} steps, σ={sigmas[0]:g}→0, spark={spark_mode(REFINE_SPARK)})"
                   if ic else f"Classic ({args.refine_steps} steps, σ={start:g}→0, spark={spark_mode(REFINE_SPARK)})")
         )
+        lms_label = (
+            f"ON ({lms_preset}, mode={lms_mode})"
+            if lms_active
+            else ("OFF (auto: LMS weights not installed)" if lms_mode == "auto" else "OFF (mode=off)")
+        )
+        lms_warnings: list[str] = [DRAFT_LMS_WARNING] if lms_active else []
         print(format_preflight_summary(
             stage="Open H3 Workflow",
             size=f"{draft_size}" if args.draft_only else f"{draft_size} -> {target_size}",
@@ -755,9 +871,11 @@ def run(args: argparse.Namespace) -> None:
             motion_repair=mr_strength,
             sigma_refiner=bool(args.draft_sigma_refiner),
             distance_attention=distance or False,
+            draft_lms_enhance=lms_label,
             spark=f"draft={spark_mode(settings.spark)}, refine={spark_mode(REFINE_SPARK)}",
             ref_sizes=f"count={len(refs)}, default={ref_default}, per_ref={ref_sizes}, vae_enc={vae_encode or 'n/a'}",
             stage2_summary=stage2_desc,
+            warnings=lms_warnings,
         ), flush=True)
         if vae_encode:
             print(f"[open-h3] Reference VAE encoder={vae_encode}", flush=True)
@@ -798,6 +916,8 @@ def run(args: argparse.Namespace) -> None:
                             "motion_repair": mr_strength,
                             "sigma_refiner": bool(args.draft_sigma_refiner),
                             "distance_attention": bool(distance),
+                            "lms_enhance": lms_mode,
+                            "lms_preset": lms_preset,
                             "ref_image_size": ref_default,
                             "prompt_by_window": bool(args.prompt_by_window),
                             "window_frames": 0 if args.prompt_by_window else int(window[0]),
@@ -860,6 +980,25 @@ def run(args: argparse.Namespace) -> None:
                 ext_rec = None
         try:
             subprocess.run(draft_cmd, check=True, env=env)
+            if lms_active:
+                raw_draft_mp4 = work / "draft_raw.mp4"
+                raw_draft_latent = work / "draft_raw.safetensors"
+                (draft / "draft.mp4").replace(raw_draft_mp4)
+                (draft / "draft.safetensors").replace(raw_draft_latent)
+                lms_cmd = runtime + [
+                    str(lms_script), *common,
+                    "--preset", lms_preset,
+                    "--input", str(raw_draft_mp4),
+                    "--output", str(draft / "draft.mp4"),
+                    "--save-latent", str(draft / "draft.safetensors"),
+                    "--seed", str(args.seed),
+                    "--device", str(args.device),
+                    "--export-crf", "16",
+                    *(["--scene-prompt-file", str(prompt), *ref_args, *ref_size_args]
+                      if lms_preset == "ours_taomate_ref" else []),
+                ]
+                print(f"[open-h3] Enhancing draft 1x via {lms_preset}...", flush=True)
+                subprocess.run(lms_cmd, check=True, env=env)
         except Exception as exc:
             if ext_rec is not None:
                 ext_rec.mark_node("draft", status="failed", error=str(exc))
@@ -890,6 +1029,9 @@ def run(args: argparse.Namespace) -> None:
             "refine_spark": REFINE_SPARK,
             "draft_distance_attention": bool(distance),
             "draft_distance_params": distance,
+            "draft_lms_mode": lms_mode,
+            "draft_lms_preset": lms_preset,
+            "draft_lms_enhance": lms_active,
             "refine_distance_attention": False,
             "prompt_by_window": args.prompt_by_window,
             "draft_window_frames": window[0],
@@ -1029,6 +1171,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--draft-distance-attention", action=argparse.BooleanOptionalAction,
                         default=DEFAULT_DRAFT_DISTANCE_ATTENTION,
                         help="Apply Distance Attention to the first two Turbo draft steps only (off by default)")
+    parser.add_argument("--draft-lms-enhance", choices=get_args(DraftLmsMode),
+                        default=DEFAULT_DRAFT_LMS_ENHANCE,
+                        help="1x draft sharpness pass via h3_lms_restore.py (default preset: ours_taomate_ref). "
+                             "auto (default): ON for all drafts and before 2K upscaling when LMS weights are installed. "
+                             "Set off for fast raw drafts or pre-glitched 1-frame VHS footage (+4..12 min runtime).")
+    parser.add_argument("--draft-lms-preset", choices=DRAFT_LMS_PRESETS,
+                        default=DEFAULT_DRAFT_LMS_PRESET,
+                        help="1x draft LMS preset: ours_taomate_ref (default, canvas+ref), "
+                             "author_lms (canvas+AddGuide, TaoMate 1.0 + LMS 1.0, best color/flash fidelity, +38%% lap_var), "
+                             "author_lms_13 (canvas+AddGuide, TaoMate 1.0 + LMS 1.3, max sharpness +55%% lap_var).")
     add_refine_step_options(parser)
     parser.add_argument("--draft-x2", nargs="?", const="auto", metavar="VAE",
                         help="Also decode the native draft with MiniMax H3 X2 Detail v1 (optional checkpoint path)")

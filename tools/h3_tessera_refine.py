@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 from contextlib import ExitStack
 from functools import reduce
+import hashlib
 import json
 import logging
 from math import lcm
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -1749,6 +1751,48 @@ def compute_draft_crop(
     return ix0, iy0, sw, sh, exact
 
 
+def build_full_grain_guide_cmd(
+    ffmpeg: Path,
+    draft_mp4: Path,
+    out_mp4: Path,
+    total_frames: int,
+    grain_strength: float,
+    seed: int,
+    *,
+    soften_blend: float = 0.0,
+    soften_sigma: float = 2.5,
+) -> list[str]:
+    """Build deterministic lossless x264 guide pre-pass (optional color-preserving HF soften and/or luma micro-grain)."""
+    strength_i = max(0, min(100, int(round(float(grain_strength)))))
+    alpha = max(0.0, min(1.0, float(soften_blend)))
+    sigma = max(0.1, min(20.0, float(soften_sigma)))
+    seed_i = int(seed) & 0x7FFFFFFF
+    filters = [f"tpad=stop_mode=clone:stop={total_frames}"]
+    color_args: tuple[str, ...] = ()
+    if alpha > 0.0:
+        if alpha >= 0.999:
+            soft_chain = f"format=yuv420p10le,gblur=sigma={sigma:g}:steps=2:planes=7,format=yuv420p"
+        else:
+            # FFmpeg blend computes A * opacity + B * (1 - opacity), so [b] must be input A.
+            soft_chain = (
+                f"format=yuv420p10le,split[orig][bl];"
+                f"[bl]gblur=sigma={sigma:g}:steps=2:planes=7[b];"
+                f"[b][orig]blend=all_mode=normal:all_opacity={alpha:.4f},format=yuv420p"
+            )
+        filters.append(soft_chain)
+        color_args = BT709_ARGS
+    if strength_i > 0:
+        filters.append(f"noise=c0s={strength_i}:c0f=t+u:c0_seed={seed_i}")
+    filters.append("setsar=1")
+    return [
+        str(ffmpeg), "-nostdin", "-v", "error", "-i", str(draft_mp4), "-an",
+        "-vf", ",".join(filters), "-frames:v", str(total_frames),
+        "-c:v", "libx264", "-crf", "0", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        *color_args,
+        str(out_mp4),
+    ]
+
+
 def build_crop_guide_cmd(
     ffmpeg: Path,
     draft_mp4: Path,
@@ -2016,6 +2060,549 @@ def _upscale_latent(
     if not np.isfinite(up).all():
         raise RuntimeError("The latent upscaler returned non-finite values")
     return np.ascontiguousarray(up, dtype=np.float32)
+
+
+_REF_STOPWORDS = frozenset({
+    "the", "a", "an", "in", "on", "at", "from", "with", "for", "use", "preserve",
+    "keep", "its", "he", "she", "they", "their", "them", "his", "her", "him",
+    "subject", "picture", "video", "shot", "one", "two", "three", "four", "five",
+    "original", "artwork", "portrait", "crop", "scale", "face", "sole", "rider",
+    "passenger", "moving", "woman", "man", "robot", "mech", "large", "small",
+    "silver", "olive", "weathered", "dark", "cream", "italian", "walking", "this",
+    "that", "these", "those", "fully", "preserved", "match", "during", "only",
+    "scene", "reference", "generation", "light", "none", "summary", "detailed",
+    "description", "retention", "analysis", "overall", "soundscape", "music",
+})
+
+_ENV_CUE_WORDS = frozenset({
+    "road", "landscape", "geography", "sky", "sea", "villas", "street", "background",
+    "lighting", "palette", "style", "environment", "balustrade", "architecture",
+    "hillside", "mountain", "room", "cliff", "bridge", "water", "city", "forest",
+})
+
+_DEFAULT_COMFY_PYTHON = Path(r"M:\ComfyUI-Easy-Install_9_work_1\ComfyUI-Easy-Install\python_embeded\python.exe")
+_DEFAULT_QWEN3VL_DIR = Path(r"M:\Models\text_encoders\Qwen3-VL-8B-qwen-image-2.1-hf")
+_DEFAULT_WEVISONE_DIR = Path(r"M:\Models\wevisone-vl\WeVisOne-VL-4B")
+
+
+def _extract_subject_aliases(identity_phrase: str) -> list[str]:
+    """Extract distinctive capitalized proper-noun aliases from a <Subject K> identity phrase."""
+    cleaned = re.sub(r"<(?:Picture|Subject|Video)\s+\d+>", " ", identity_phrase)
+    aliases: list[str] = []
+    seen: set[str] = set()
+    for tok in re.findall(r"(?<![^\W_])[^\W\d_][^\W_]*(?![^\W_])", cleaned):
+        if len(tok) < 3:
+            continue
+        if tok[0].isupper() and tok.lower() not in _REF_STOPWORDS:
+            low = tok.lower()
+            if low not in seen:
+                seen.add(low)
+                aliases.append(tok)
+    return aliases
+
+
+def parse_prompt_reference_entities(prompt_raw: str, ref_count: int) -> list[dict[str, Any]]:
+    """Parse <Subject K> and unbound <Picture P> entries from a prompt for per-tile ref routing."""
+    if ref_count <= 0:
+        return []
+    entities: list[dict[str, Any]] = []
+    bound_pics: set[int] = set()
+    for match in re.finditer(r"(?m)^\s*<Subject\s+(\d+)>\s*(?:is|:|-)\s*(.+)$", prompt_raw):
+        subj_idx = int(match.group(1))
+        body = match.group(2).strip()
+        pics = sorted({
+            int(p) for p in re.findall(r"<Picture\s+(\d+)>", body)
+            if 1 <= int(p) <= ref_count
+        })
+        if not pics:
+            continue
+        bound_pics.update(pics)
+        first_sent = re.split(r"(?<=[.!?])\s+", body, maxsplit=1)[0].strip()
+        id_phrase = re.split(
+            r"\b(?:from|in\s+the\s+original|with\s+her\s+face|with\s+his\s+face)\b",
+            first_sent, maxsplit=1, flags=re.IGNORECASE,
+        )[0].strip(" ,.;:")
+        clean_query = re.sub(r"<Picture\s+\d+>", " ", first_sent)
+        clean_query = re.sub(r"\b(?:from|in|and)\s+(?=[,.;:]|$)", "", clean_query)
+        clean_query = re.sub(r"\s+", " ", clean_query).strip(" ,.;:")
+        clean_query = re.sub(r"(?:\s+\b(?:from|in|of|with|and|or))+\s*$", "", clean_query, flags=re.IGNORECASE).strip(" ,.;:")
+        if not clean_query:
+            clean_query = f"Subject {subj_idx}"
+        entities.append({
+            "id": f"subj_{subj_idx}",
+            "subject_idx": subj_idx,
+            "pics": pics,
+            "kind": "entity",
+            "query": clean_query,
+            "aliases": _extract_subject_aliases(id_phrase or first_sent),
+        })
+
+    for p in range(1, ref_count + 1):
+        if p in bound_pics:
+            continue
+        mention_lines = [
+            ln.strip() for ln in prompt_raw.splitlines()
+            if re.search(rf"<Picture\s+{p}>", ln)
+        ]
+        joined = " ".join(mention_lines).lower()
+        words = set(re.findall(r"[a-z]+", joined))
+        if mention_lines and (words & _ENV_CUE_WORDS):
+            entities.append({
+                "id": f"pic_{p}",
+                "subject_idx": None,
+                "pics": [p],
+                "kind": "environment",
+                "query": "",
+                "aliases": [],
+            })
+        else:
+            entities.append({
+                "id": f"pic_{p}",
+                "subject_idx": None,
+                "pics": [p],
+                "kind": "auto",
+                "query": "",
+                "aliases": [],
+            })
+    return entities
+
+
+def _sentence_has_alias(sentence: str, alias: str) -> bool:
+    return bool(re.search(rf"(?<![^\W_]){re.escape(alias)}(?![^\W_])", sentence))
+
+
+def adapt_prompt_for_tile_refs(
+    prompt_raw: str,
+    prompt_mode: str,
+    kept_pic_indices: list[int],
+    total_refs: int,
+    entities: list[dict[str, Any]],
+    *,
+    use_video_guide: bool,
+    no_enhance_prompt: bool = False,
+) -> str:
+    """Prune absent <Subject>/<Picture> clauses and sequentially renumber surviving tags for one tile."""
+    kept_sorted = sorted({int(p) for p in kept_pic_indices if 1 <= int(p) <= total_refs})
+    all_pics = list(range(1, total_refs + 1))
+    if kept_sorted == all_pics:
+        if prompt_mode == "tessera_minimal":
+            return build_tessera_minimal_prompt(total_refs, use_video_guide=use_video_guide)
+        if prompt_mode == "tile_safe":
+            return build_tile_safe_prompt(prompt_raw, total_refs, use_video_guide=use_video_guide)
+        return (
+            ic_prompt(prompt_raw)
+            if (use_video_guide and "<Video 1>" not in prompt_raw and not no_enhance_prompt)
+            else prompt_raw
+        )
+
+    if prompt_mode == "tessera_minimal":
+        return build_tessera_minimal_prompt(len(kept_sorted), use_video_guide=use_video_guide)
+
+    pic_remap = {old_p: new_i for new_i, old_p in enumerate(kept_sorted, 1)}
+    dropped_pics = set(all_pics) - set(kept_sorted)
+    kept_subjects: set[int] = set()
+    dropped_subjects: set[int] = set()
+    kept_aliases: set[str] = set()
+    raw_dropped_aliases: set[str] = set()
+    for ent in entities:
+        s_idx = ent.get("subject_idx")
+        if s_idx is None:
+            continue
+        if any(p in pic_remap for p in ent.get("pics", ())):
+            kept_subjects.add(int(s_idx))
+            kept_aliases.update(ent.get("aliases", ()))
+        else:
+            dropped_subjects.add(int(s_idx))
+            raw_dropped_aliases.update(ent.get("aliases", ()))
+    dropped_aliases = sorted(a for a in raw_dropped_aliases if a not in kept_aliases)
+    subj_remap = {old_s: new_s for new_s, old_s in enumerate(sorted(kept_subjects), 1)}
+
+    lines = prompt_raw.splitlines()
+    out_lines: list[str] = []
+    current_section = ""
+    section_content_count = 0
+
+    def _flush_section_fallback(next_section: str) -> None:
+        if current_section == "summary" and section_content_count == 0 and use_video_guide:
+            out_lines.append("[reference generation] Continuous shot matching <Video 1>.")
+        _ = next_section
+
+    for raw_ln in lines:
+        stripped = raw_ln.strip()
+        if not stripped:
+            out_lines.append("")
+            continue
+        if re.match(r"^[a-z_]+:\s*$", stripped):
+            _flush_section_fallback(stripped[:-1].lower())
+            current_section = stripped[:-1].lower()
+            section_content_count = 0
+            out_lines.append(stripped)
+            continue
+
+        m_subj = re.match(r"^<Subject\s+(\d+)>", stripped)
+        if m_subj and int(m_subj.group(1)) in dropped_subjects:
+            continue
+        m_pic = re.match(r"^<Picture\s+(\d+)>", stripped)
+        if m_pic and int(m_pic.group(1)) in dropped_pics:
+            continue
+
+        # Handle timestamp prefix lines like "2.5-5.0 seconds. ..." while keeping prefix if body survives.
+        time_prefix = ""
+        body = stripped
+        m_time = re.match(r"^(\d+\.\d+-\d+\.\d+\s+seconds\.\s+)(.*)$", stripped)
+        if m_time:
+            time_prefix, body = m_time.group(1), m_time.group(2)
+
+        sents = re.split(r"(?<=[.!?])\s+", body)
+        kept_sents: list[str] = []
+        prev_dropped = False
+        for sent in sents:
+            if not sent.strip():
+                continue
+            ref_dropped_subj = any(
+                int(x) in dropped_subjects for x in re.findall(r"<Subject\s+(\d+)>", sent)
+            )
+            ref_dropped_pic = any(
+                int(x) in dropped_pics for x in re.findall(r"<Picture\s+(\d+)>", sent)
+            )
+            has_dropped_alias = any(_sentence_has_alias(sent, a) for a in dropped_aliases)
+            has_kept_mention = (
+                any(int(x) in subj_remap for x in re.findall(r"<Subject\s+(\d+)>", sent))
+                or any(int(x) in pic_remap for x in re.findall(r"<Picture\s+(\d+)>", sent))
+                or any(_sentence_has_alias(sent, a) for a in kept_aliases)
+            )
+            is_pronoun_cont = (
+                prev_dropped
+                and not has_kept_mention
+                and bool(re.match(r"^(?:He|She|His|Her|Him|They|Their|Them)\b", sent.strip()))
+            )
+            if ref_dropped_subj or ref_dropped_pic or has_dropped_alias or is_pronoun_cont:
+                prev_dropped = True
+                continue
+            prev_dropped = False
+            kept_sents.append(sent)
+
+        if not kept_sents:
+            continue
+        rebuilt = (time_prefix + " ".join(kept_sents)).strip()
+        # Clean stray dangling "and ." / empty conjunctions if a drop occurred inside a list (defensive).
+        rebuilt = re.sub(r"\s+", " ", rebuilt)
+        out_lines.append(rebuilt)
+        section_content_count += 1
+    _flush_section_fallback("")
+
+    # Collapse consecutive blank lines and drop empty section headers.
+    compact_lines: list[str] = []
+    for ln in out_lines:
+        if ln == "" and (not compact_lines or compact_lines[-1] == ""):
+            continue
+        compact_lines.append(ln)
+    adapted = "\n".join(compact_lines).strip()
+
+    # Single-pass sequential tag renumbering prevents collisions (e.g., 5->3 then 3->2).
+    adapted = re.sub(
+        r"<Picture\s+(\d+)>",
+        lambda m: f"<Picture {pic_remap[int(m.group(1))]}>" if int(m.group(1)) in pic_remap else "",
+        adapted,
+    )
+    adapted = re.sub(
+        r"<Subject\s+(\d+)>",
+        lambda m: f"<Subject {subj_remap[int(m.group(1))]}>" if int(m.group(1)) in subj_remap else "",
+        adapted,
+    )
+    adapted = re.sub(r"[ \t]{2,}", " ", adapted).strip()
+
+    if prompt_mode == "tile_safe":
+        return build_tile_safe_prompt(adapted, len(kept_sorted), use_video_guide=use_video_guide)
+
+    wrapped = (
+        ic_prompt(adapted)
+        if (use_video_guide and "<Video 1>" not in adapted and not no_enhance_prompt)
+        else adapted
+    )
+    if use_video_guide:
+        return (
+            wrapped
+            + "\n\nTile constraint: This crop is one spatial section of <Video 1>. "
+            "Preserve only the objects and silhouettes already visible in <Video 1>; "
+            "do not insert any characters or heads absent from <Video 1>."
+        )
+    return wrapped
+
+
+def _slice_ref_args(ref_args: list[str], kept_pics: list[int]) -> list[str]:
+    """Select only the 1-based kept (--ref, spec) pairs while preserving original order."""
+    pairs: list[tuple[str, str]] = []
+    idx = 0
+    while idx + 1 < len(ref_args):
+        if ref_args[idx] == "--ref":
+            pairs.append((ref_args[idx], ref_args[idx + 1]))
+            idx += 2
+        else:
+            idx += 1
+    out: list[str] = []
+    for p in sorted(kept_pics):
+        if 1 <= p <= len(pairs):
+            out.extend(pairs[p - 1])
+    return out
+
+
+def _file_sha256_quick(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(4 * 1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _has_vlm_grounding_runtime(models: Path) -> bool:
+    """Return True when ComfyUI CUDA Python and local Qwen3-VL grounding weights are available."""
+    if not _DEFAULT_COMFY_PYTHON.is_file():
+        return False
+    if (models / "text_encoders" / "Qwen3-VL-8B-qwen-image-2.1-hf").is_dir() or (
+        models / "wevisone-vl" / "WeVisOne-VL-4B"
+    ).is_dir():
+        return True
+    try:
+        resolved = models.resolve()
+    except OSError:
+        resolved = models
+    if resolved in {Path(r"M:\Models").resolve(), Path(r"V:\Tela_Models").resolve()}:
+        return _DEFAULT_QWEN3VL_DIR.is_dir() or _DEFAULT_WEVISONE_DIR.is_dir()
+    return False
+
+
+def resolve_tile_ref_filter_active(
+    mode: str,
+    *,
+    has_runtime: bool,
+    ref_count: int,
+    tile_count: int,
+) -> bool:
+    """Resolve whether per-tile VLM reference filtering runs for this pass."""
+    norm = str(mode or "auto").strip().lower()
+    if norm not in ("auto", "on", "off"):
+        raise ValueError(f"Unsupported --tile-ref-filter mode: {mode!r}")
+    if norm == "off" or int(ref_count) <= 0 or int(tile_count) <= 1:
+        return False
+    if norm == "on":
+        return True
+    return bool(has_runtime)
+
+
+def _resolve_vlm_grounding_runtime() -> tuple[Path, Path, Path]:
+    comfy_py = _DEFAULT_COMFY_PYTHON
+    if not comfy_py.is_file():
+        raise FileNotFoundError(f"ComfyUI CUDA Python required for --tile-ref-filter auto/on not found: {comfy_py}")
+    if _DEFAULT_QWEN3VL_DIR.is_dir():
+        proc_dir = _DEFAULT_WEVISONE_DIR if _DEFAULT_WEVISONE_DIR.is_dir() else _DEFAULT_QWEN3VL_DIR
+        return comfy_py, _DEFAULT_QWEN3VL_DIR, proc_dir
+    if _DEFAULT_WEVISONE_DIR.is_dir():
+        return comfy_py, _DEFAULT_WEVISONE_DIR, _DEFAULT_WEVISONE_DIR
+    raise FileNotFoundError(f"No local Qwen3-VL grounding model found under {_DEFAULT_QWEN3VL_DIR.parent}")
+
+
+def _run_vlm_entity_grounding(
+    *,
+    input_mp4: Path,
+    frame_count: int,
+    ref_paths: list[Path],
+    entities: list[dict[str, Any]],
+    device: int,
+    work: Path,
+    env: dict[str, str],
+) -> dict[str, Any]:
+    """Run local Qwen3-VL-8B in an isolated subprocess to locate 2D bboxes for each subject across keyframes."""
+    comfy_py, model_dir, proc_dir = _resolve_vlm_grounding_runtime()
+    cache_root = Path(r"V:\Tela_Cache\tmp")
+    cache_root.mkdir(parents=True, exist_ok=True)
+    cache_key = hashlib.sha256(json.dumps({
+        "v": 2,
+        "input_sha": _file_sha256_quick(input_mp4),
+        "refs_sha": [_file_sha256_quick(p) for p in ref_paths],
+        "entities": entities,
+        "frames": int(frame_count),
+    }, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+    cache_json = cache_root / f"tessera_ref_grounding_{cache_key}.json"
+    if cache_json.is_file():
+        LOG.info("[tessera:refs] Reusing cached VLM grounding %s", cache_json.name)
+        return json.loads(cache_json.read_text(encoding="utf-8"))
+
+    stride = max(1, min(12, int(frame_count) // 10))
+    kf_indices = list(range(0, int(frame_count), stride))
+    if kf_indices[-1] != int(frame_count) - 1:
+        kf_indices.append(int(frame_count) - 1)
+
+    req_json = work / "tile_ref_grounding_req.json"
+    out_json = work / "tile_ref_grounding_out.json"
+    req_json.write_text(json.dumps({
+        "model_dir": str(model_dir),
+        "proc_dir": str(proc_dir),
+        "input_mp4": str(input_mp4),
+        "ref_paths": [str(p) for p in ref_paths],
+        "entities": entities,
+        "kf_indices": kf_indices,
+        "device": int(device),
+    }, indent=2), encoding="utf-8")
+
+    worker_code = r"""
+import json, re, sys, time, cv2, torch
+from PIL import Image
+from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
+
+req = json.load(open(sys.argv[1], encoding="utf-8"))
+out_path = sys.argv[2]
+t0 = time.perf_counter()
+proc = AutoProcessor.from_pretrained(req["proc_dir"], local_files_only=True, min_pixels=256*28*28, max_pixels=768*28*28)
+model = Qwen3VLForConditionalGeneration.from_pretrained(
+    req["model_dir"], torch_dtype=torch.bfloat16, device_map=f"cuda:{req['device']}", local_files_only=True,
+).eval()
+
+def ask_json(images, prompt_text, max_new=64):
+    content = [{"type": "image", "image": im} for im in images]
+    content.append({"type": "text", "text": prompt_text})
+    txt = proc.apply_chat_template([{"role": "user", "content": content}], tokenize=False, add_generation_prompt=True)
+    inp = proc(text=[txt], images=images, return_tensors="pt").to(f"cuda:{req['device']}")
+    with torch.inference_mode():
+        gen = model.generate(**inp, max_new_tokens=max_new, do_sample=False)
+    raw = proc.batch_decode(gen[:, inp.input_ids.shape[1]:], skip_special_tokens=True)[0].strip()
+    m = re.search(r"\{.*\}", raw, re.DOTALL)
+    if m:
+        try:
+            return json.loads(m.group(0)), raw
+        except Exception:
+            pass
+    return None, raw
+
+def load_thumb(path, max_side=384):
+    im = Image.open(path).convert("RGB")
+    im.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+    return im
+
+entities = req["entities"]
+ref_paths = req["ref_paths"]
+
+# Classify unbound "auto" pictures as foreground entity vs environment/style ref.
+for ent in entities:
+    if ent.get("kind") == "auto":
+        p_idx = ent["pics"][0] - 1
+        thumb = load_thumb(ref_paths[p_idx])
+        data, _ = ask_json(
+            [thumb],
+            'Classify this reference image for video upscaling. If it depicts a specific foreground character, creature, or unique hero object, output ONLY JSON {"kind": "entity", "query": "short visual description"}. If it is a background/location/environment/lighting/palette reference, output ONLY JSON {"kind": "environment", "query": ""}.',
+            max_new=64,
+        )
+        if isinstance(data, dict) and data.get("kind") == "entity" and data.get("query"):
+            ent["kind"] = "entity"
+            ent["query"] = str(data["query"])
+        else:
+            ent["kind"] = "environment"
+
+cap = cv2.VideoCapture(req["input_mp4"])
+kfs = []
+for fi in req["kf_indices"]:
+    cap.set(cv2.CAP_PROP_POS_FRAMES, int(fi))
+    ok, bgr = cap.read()
+    if ok:
+        kfs.append((int(fi), Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))))
+cap.release()
+
+entity_list = [e for e in entities if e.get("kind") == "entity"]
+detections = {}
+for ent in entity_list:
+    others = [o["query"] for o in entity_list if o["id"] != ent["id"] and o.get("query")]
+    disamb = f" (NOT {', '.join(others)})" if others else ""
+    ref_thumb = load_thumb(ref_paths[ent["pics"][0] - 1], max_side=384)
+    per_frame = {}
+    for fi, kf_im in kfs:
+        data, raw = ask_json(
+            [ref_thumb, kf_im],
+            f"Image 1 is a reference of: {ent['query']}{disamb}. "
+            f"Detect this exact subject in Image 2 (from any camera angle, including side or back view). "
+            f"If clearly visible (even partially), output ONLY JSON "
+            f"{{\"present\": true, \"bbox_2d\": [x1, y1, x2, y2]}} in 0..1000 coordinates. "
+            f"If absent from Image 2, output ONLY {{\"present\": false, \"bbox_2d\": null}}.",
+            max_new=48,
+        )
+        if isinstance(data, dict) and data.get("present") and isinstance(data.get("bbox_2d"), list) and len(data["bbox_2d"]) == 4:
+            box = [max(0, min(1000, int(v))) for v in data["bbox_2d"]]
+            if box[2] > box[0] and box[3] > box[1]:
+                per_frame[str(fi)] = box
+            else:
+                per_frame[str(fi)] = None
+        else:
+            per_frame[str(fi)] = None
+    detections[ent["id"]] = per_frame
+
+res = {
+    "model_dir": req["model_dir"],
+    "kf_indices": [fi for fi, _ in kfs],
+    "entities": entities,
+    "detections": detections,
+    "elapsed_s": round(time.perf_counter() - t0, 2),
+}
+open(out_path, "w", encoding="utf-8").write(json.dumps(res, indent=2))
+print(f"[tessera:vlm] Grounded {len(entity_list)} entities across {len(kfs)} keyframes in {res['elapsed_s']:.1f}s", flush=True)
+"""
+    worker_py = work / "tile_ref_grounding_worker.py"
+    worker_py.write_text(worker_code, encoding="utf-8")
+    vlm_env = dict(env)
+    command(str(comfy_py), "-B", "-u", str(worker_py), str(req_json), str(out_json), env=vlm_env)
+    data = json.loads(out_json.read_text(encoding="utf-8"))
+    cache_json.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return data
+
+
+def route_refs_per_tile(
+    *,
+    tiles: list[dict[str, Any]],
+    chunk_frame_range: tuple[int, int] | None,
+    target_w: int,
+    target_h: int,
+    draft_w: int,
+    draft_h: int,
+    ref_count: int,
+    grounding: dict[str, Any],
+    pad_px: int = 24,
+) -> dict[int, list[int]]:
+    """Intersect full-frame VLM entity bboxes against each tile's draft crop to pick present <Picture P> indices."""
+    entities = grounding.get("entities") or []
+    detections = grounding.get("detections") or {}
+    env_pics = {
+        int(p)
+        for ent in entities
+        if ent.get("kind") == "environment"
+        for p in ent.get("pics", ())
+        if 1 <= int(p) <= ref_count
+    }
+    routing: dict[int, list[int]] = {}
+    for tile in tiles:
+        sx0, sy0, sw, sh, _ = compute_draft_crop(tile, target_w, target_h, draft_w, draft_h)
+        tx0, ty0, tx1, ty1 = sx0, sy0, sx0 + sw, sy0 + sh
+        kept: set[int] = set(env_pics)
+        for ent in entities:
+            if ent.get("kind") != "entity":
+                continue
+            per_frame = detections.get(ent["id"]) or {}
+            hit = False
+            for fi_str, box in per_frame.items():
+                if not box:
+                    continue
+                fi = int(fi_str)
+                if chunk_frame_range is not None:
+                    if not (chunk_frame_range[0] - 12 <= fi <= chunk_frame_range[1] + 12):
+                        continue
+                bx0 = box[0] * draft_w / 1000.0 - float(pad_px)
+                by0 = box[1] * draft_h / 1000.0 - float(pad_px)
+                bx1 = box[2] * draft_w / 1000.0 + float(pad_px)
+                by1 = box[3] * draft_h / 1000.0 + float(pad_px)
+                if bx1 > tx0 and bx0 < tx1 and by1 > ty0 and by0 < ty1:
+                    hit = True
+                    break
+            if hit:
+                kept.update(int(p) for p in ent.get("pics", ()) if 1 <= int(p) <= ref_count)
+        routing[int(tile["index"])] = sorted(kept)
+    return routing
 
 
 def resolve_prompt_mode(raw_mode: str | None, recipe: str, *, no_enhance_prompt: bool = False) -> str:
@@ -2754,6 +3341,21 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
     export_preset = str(getattr(args, "export_preset", "fast") or "fast")
     inband_guide = bool(getattr(args, "inband_guide", False))
     full_qwen = bool(getattr(args, "full_qwen", False))
+    tile_ref_filter = str(getattr(args, "tile_ref_filter", "auto") or "auto").strip().lower()
+    if tile_ref_filter not in ("auto", "on", "off"):
+        raise ValueError(f"Unsupported --tile-ref-filter mode: {tile_ref_filter!r}")
+    tile_ref_pad = int(getattr(args, "tile_ref_pad", 24))
+    if tile_ref_pad < 0:
+        raise ValueError(f"--tile-ref-pad must be >= 0, got {tile_ref_pad}")
+    input_grain = float(getattr(args, "input_grain", 0.0) or 0.0)
+    if not (0.0 <= input_grain <= 100.0):
+        raise ValueError(f"--input-grain must lie in [0, 100], got {input_grain}")
+    guide_soften = float(getattr(args, "guide_soften", 0.0) or 0.0)
+    if not (0.0 <= guide_soften <= 1.0):
+        raise ValueError(f"--guide-soften must lie in [0, 1], got {guide_soften}")
+    guide_soften_sigma = float(getattr(args, "guide_soften_sigma", 2.5) or 2.5)
+    if not (0.1 <= guide_soften_sigma <= 20.0):
+        raise ValueError(f"--guide-soften-sigma must lie in [0.1, 20], got {guide_soften_sigma}")
     guide_release = float(getattr(args, "guide_release", 0.8))
     motion_adapt = bool(getattr(args, "motion_adapt", False))
     motion_release_floor = float(getattr(args, "motion_release_floor", 0.0))
@@ -2847,6 +3449,9 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
             "refvsr_denoise": float(cfg.get("refvsr_denoise", 0.5)),
             "export_crf": export_crf,
             "export_preset": export_preset,
+            "input_grain": input_grain,
+            "guide_soften": guide_soften,
+            "guide_soften_sigma": guide_soften_sigma,
             "refs": ref_meta,
             "warnings": warnings_r,
         }
@@ -2871,13 +3476,22 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
                 total_frames, args.window_frames, args.window_overlap, args.window_blend, cfg["sampler"],
             )
             decoded_r = work_r / "refvsr_decoded.mp4"
+            refvsr_input_mp4 = args.input
+            if input_grain > 0.0 or guide_soften > 0.0:
+                refvsr_input_mp4 = work_r / ("input_soft_guide.mp4" if guide_soften > 0.0 else "input_luma_grain.mp4")
+                g_full_cmd = build_full_grain_guide_cmd(
+                    ffmpeg, args.input, refvsr_input_mp4, total_frames, input_grain, args.seed,
+                    soften_blend=guide_soften, soften_sigma=guide_soften_sigma,
+                )
+                if not dry_run:
+                    command(*g_full_cmd, env=env_r)
             refvsr_cmd = build_tela_refvsr_standalone_cmd(
                 tla=tla,
                 models=args.models,
                 paths=paths,
                 device=args.device,
                 loras=paths["loras"],
-                input_mp4=args.input,
+                input_mp4=refvsr_input_mp4,
                 target_w=target_w,
                 target_h=target_h,
                 refvsr_steps=int(cfg.get("refvsr_steps", 2)),
@@ -2902,6 +3516,7 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
                 return plan_summary_r
             lora_desc_r = ", ".join(f"{p.name}:{s:g}:{m}" for p, s, m in paths["loras"]) or "none"
             ref_desc_r = f"count={len(ref_meta)}, default={getattr(args, 'ref_image_size', DEFAULT_REF_IMAGE_SIZE)}, video_ref_crop=off"
+            soft_tag_r = f"{guide_soften:g}(sigma={guide_soften_sigma:g})" if guide_soften > 0.0 else "0"
             print(format_preflight_summary(
                 stage=f"TaoMate-RefVSR #452 ({cfg['recipe']})",
                 size=f"{draft_w}x{draft_h} -> {target_w}x{target_h} (1x1 seamless)",
@@ -2911,7 +3526,7 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
                 motion_repair=0.0,
                 spark=spark_mode(cfg["spark"]),
                 ref_sizes=ref_desc_r,
-                stage2_summary=f"standalone=true, steps={cfg.get('refvsr_steps', 2)}, denoise={cfg.get('refvsr_denoise', 0.5):g}, vae_dec={paths.get('video_decode_quant')}",
+                stage2_summary=f"standalone=true, steps={cfg.get('refvsr_steps', 2)}, denoise={cfg.get('refvsr_denoise', 0.5):g}, vae_dec={paths.get('video_decode_quant')}, input_grain={input_grain:g}, guide_soften={soft_tag_r}",
                 warnings=warnings_r,
             ), flush=True)
             command(*refvsr_cmd, env=env_r)
@@ -3001,6 +3616,12 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
     active_tiles, skipped_flat = _select_active_tiles(plan, plate, args.flat_skip)
     plan_only = bool(getattr(args, "plan_only", False))
     dry_run = bool(getattr(args, "dry_run", False))
+    has_vlm_rt = _has_vlm_grounding_runtime(args.models)
+    tile_ref_filter_active = resolve_tile_ref_filter_active(
+        tile_ref_filter, has_runtime=has_vlm_rt, ref_count=len(ref_meta), tile_count=len(active_tiles),
+    )
+    if plan_only and tile_ref_filter == "on" and not has_vlm_rt:
+        _resolve_vlm_grounding_runtime()
     plan_summary = {
         "recipe": cfg["recipe"],
         "binary": str(tla),
@@ -3019,6 +3640,9 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
         "hero_rect_px": hero_rect,
         "seam_stats": plan.get("seam_stats", {}),
         "video_ref_crop": cfg["video_ref_crop"],
+        "tile_ref_filter": tile_ref_filter,
+        "tile_ref_filter_planned": tile_ref_filter_active,
+        "tile_ref_filter_active": False,
         "temporal_mode": args.temporal_mode,
         "temporal_chunks": temporal_chunks,
         "planned_temporal_chunks": planned_temporal_chunks,
@@ -3062,6 +3686,10 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
             active_tiles, skipped_flat = _select_active_tiles(plan, plate, args.flat_skip)
             plan_summary["active_tiles"] = len(active_tiles)
             plan_summary["skipped_flat_tiles"] = skipped_flat
+            tile_ref_filter_active = resolve_tile_ref_filter_active(
+                tile_ref_filter, has_runtime=has_vlm_rt, ref_count=len(ref_meta), tile_count=len(active_tiles),
+            )
+            plan_summary["tile_ref_filter_planned"] = tile_ref_filter_active
 
         use_video_guide = cfg["video_ref_crop"] != "off"
         prompt_mode = resolve_prompt_mode(
@@ -3081,16 +3709,18 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
                 if (use_video_guide and "<Video 1>" not in prompt_raw and not getattr(args, "no_enhance_prompt", False))
                 else prompt_raw
             )
-            if cfg["knots"][0] >= 0.85 and len(ref_meta) > 0 and len(active_tiles) > 1:
+            if cfg["knots"][0] >= 0.85 and len(ref_meta) > 0 and len(active_tiles) > 1 and not tile_ref_filter_active:
                 warnings.append(
                     "HIGH DUPLICATION RISK (001_robbie_dream lesson): prompt_mode=scene with σ>=0.85 and full-frame "
                     "<Picture N> across multiple tiles can clone subjects (e.g., extra cats/mini-characters) into empty sky/water tiles. "
-                    "Use --prompt-mode tile_safe (or a background-only prompt) for wide shots with empty tiles."
+                    "Use --tile-ref-filter auto/on (and/or --prompt-mode tile_safe) for wide shots with empty tiles."
                 )
         if not dry_run:
             lora_desc = ", ".join(f"{p.name}:{s:g}:{m}" for p, s, m in paths["loras"]) or "none"
             knot_desc = ",".join(f"{k:g}" for k in cfg["knots"])
-            ref_desc = f"count={len(ref_meta)}, default={getattr(args, 'ref_image_size', DEFAULT_REF_IMAGE_SIZE)}, video_ref_crop={cfg['video_ref_crop']}"
+            filt_tag = f"{tile_ref_filter}({'ON' if tile_ref_filter_active else 'OFF'})"
+            ref_desc = f"count={len(ref_meta)}, default={getattr(args, 'ref_image_size', DEFAULT_REF_IMAGE_SIZE)}, video_ref_crop={cfg['video_ref_crop']}, tile_ref_filter={filt_tag}"
+            soft_tag = f"{guide_soften:g}(sigma={guide_soften_sigma:g})" if guide_soften > 0.0 else "0"
             print(format_preflight_summary(
                 stage=f"Tessera {cfg['recipe']}",
                 size=f"{draft_w}x{draft_h} -> {target_w}x{target_h} ({plan['cols']}x{plan['rows']}={len(active_tiles)} tiles)",
@@ -3100,11 +3730,18 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
                 motion_repair=0.0,
                 spark=spark_mode(cfg["spark"]),
                 ref_sizes=ref_desc,
-                stage2_summary=f"sampler={cfg['sampler']}, knots={knot_desc}, shift={cfg['shift']}, prompt_mode={prompt_mode}, dc_match={args.dc_match}, frame_match={args.frame_match}",
+                stage2_summary=f"sampler={cfg['sampler']}, knots={knot_desc}, shift={cfg['shift']}, prompt_mode={prompt_mode}, tile_ref_filter={filt_tag}, tile_ref_pad={tile_ref_pad}, input_grain={input_grain:g}, guide_soften={soft_tag}, dc_match={args.dc_match}, frame_match={args.frame_match}",
                 warnings=warnings,
             ), flush=True)
         plan_summary["prompt_mode"] = prompt_mode
         plan_summary["prompt_text"] = prompt_text
+        plan_summary["tile_ref_filter"] = tile_ref_filter
+        plan_summary["tile_ref_filter_planned"] = tile_ref_filter_active
+        plan_summary["tile_ref_filter_active"] = False if dry_run else tile_ref_filter_active
+        plan_summary["tile_ref_pad"] = tile_ref_pad
+        plan_summary["input_grain"] = input_grain
+        plan_summary["guide_soften"] = guide_soften
+        plan_summary["guide_soften_sigma"] = guide_soften_sigma
         plan_summary["dc_match"] = args.dc_match
         plan_summary["frame_match"] = args.frame_match
         plan_summary["composite"] = composite_mode
@@ -3129,11 +3766,50 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
         if not dry_run:
             write_silence(silence_wav, total_frames)
 
+        grounding_data: dict[str, Any] | None = None
+        parsed_entities: list[dict[str, Any]] = []
+        if not dry_run and len(ref_meta) > 0 and len(active_tiles) > 1 and (tile_ref_filter == "on" or tile_ref_filter_active):
+            ref_paths = [Path(m["path"]) for m in ref_meta]
+            parsed_entities = parse_prompt_reference_entities(prompt_raw, len(ref_paths))
+            grounding_data = _run_vlm_entity_grounding(
+                input_mp4=args.input,
+                frame_count=count,
+                ref_paths=ref_paths,
+                entities=parsed_entities,
+                device=args.device,
+                work=work,
+                env=env,
+            )
+            plan_summary["tile_ref_grounding"] = {
+                "model_dir": grounding_data.get("model_dir", ""),
+                "kf_indices": grounding_data.get("kf_indices", []),
+                "entities": grounding_data.get("entities", []),
+                "detections": grounding_data.get("detections", {}),
+                "elapsed_s": grounding_data.get("elapsed_s", 0.0),
+            }
+            plan_summary["tile_ref_routing"] = []
+
         # Shared global noise covers the full upscaled canvas cleanly.
         global_noise = (
             None if (dry_run or args.seed_mode != "global" or len(active_tiles) <= 1)
             else tela_noise((24, time_grid, int(plan["lh"]), int(plan["lw"])), args.seed)
         )
+
+        # Optional full-frame lossless guide pre-pass (color-preserving HF soften and/or luma micro-grain) before cropping so overlaps match identically.
+        guide_source_mp4 = args.input
+        if (input_grain > 0.0 or guide_soften > 0.0) and cfg["video_ref_crop"] != "off":
+            guide_source_mp4 = work / ("input_soft_guide.mp4" if guide_soften > 0.0 else "input_luma_grain.mp4")
+            grain_cmd = build_full_grain_guide_cmd(
+                ffmpeg, args.input, guide_source_mp4, total_frames, input_grain, args.seed,
+                soften_blend=guide_soften, soften_sigma=guide_soften_sigma,
+            )
+            planned_cmds.append(grain_cmd)
+            if not dry_run:
+                LOG.info(
+                    "[tessera:guide] Pre-pass c0s=%d soften=%.2f(sigma=%.2f) seed=%d -> %s",
+                    int(round(input_grain)), guide_soften, guide_soften_sigma, args.seed, guide_source_mp4.name,
+                )
+                command(*grain_cmd, env=env)
 
         # Optional whole-frame video guide (or pre-extracted per-chunk whole guides)
         whole_guides: dict[int, Path] = {}
@@ -3141,7 +3817,7 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
             for ci, ch in enumerate(temporal_chunks):
                 gpath = work / f"guide_global_c{ci}.mp4"
                 gcmd = build_crop_guide_cmd(
-                    ffmpeg, args.input, gpath, total_frames,
+                    ffmpeg, guide_source_mp4, gpath, total_frames,
                     crop=None, trim_start=lat_to_px_frame(ch["start_lat"]), count_frames=ch["px_frames"],
                 )
                 planned_cmds.append(gcmd)
@@ -3177,13 +3853,63 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
                 else noise_guide_latent(plate[:, s_l:e_l], grel_eff, args.seed + ci)
             )
 
+            chunk_ref_routing: dict[int, list[int]] | None = None
+            if grounding_data is not None:
+                chunk_rng = (
+                    (lat_to_px_frame(s_l), lat_to_px_frame(s_l) + ch_frames - 1)
+                    if len(temporal_chunks) > 1 else None
+                )
+                chunk_ref_routing = route_refs_per_tile(
+                    tiles=active_tiles,
+                    chunk_frame_range=chunk_rng,
+                    target_w=target_w,
+                    target_h=target_h,
+                    draft_w=draft_w,
+                    draft_h=draft_h,
+                    ref_count=len(ref_meta),
+                    grounding=grounding_data,
+                    pad_px=tile_ref_pad,
+                )
+
             chunk_entries: list[tuple[dict[str, Any], np.ndarray]] = []
             for t_idx, tile in enumerate(active_tiles, 1):
                 x0, y0 = int(tile["x"]), int(tile["y"])
                 w_l, h_l = int(tile["w"]), int(tile["h"])
                 tile_seed = args.seed if args.seed_mode == "global" else (args.seed + t_idx - 1)
 
-                ref_args = list(ref_args_images)
+                tile_prompt_file = prompt_file
+                if chunk_ref_routing is not None:
+                    kept_pics = chunk_ref_routing.get(int(tile["index"]), list(range(1, len(ref_meta) + 1)))
+                    dropped_pics = [p for p in range(1, len(ref_meta) + 1) if p not in kept_pics]
+                    ref_args = _slice_ref_args(ref_args_images, kept_pics)
+                    tile_prompt_txt = adapt_prompt_for_tile_refs(
+                        prompt_raw,
+                        prompt_mode,
+                        kept_pics,
+                        len(ref_meta),
+                        grounding_data.get("entities", parsed_entities) if grounding_data else parsed_entities,
+                        use_video_guide=use_video_guide,
+                        no_enhance_prompt=bool(getattr(args, "no_enhance_prompt", False)),
+                    )
+                    tile_prompt_file = work / f"prompt_c{ci}_t{tile['index']}.txt"
+                    tile_prompt_file.write_bytes(tile_prompt_txt.encode("utf-8"))
+                    sx0_d, sy0_d, sw_d, sh_d, _ = compute_draft_crop(tile, target_w, target_h, draft_w, draft_h)
+                    print(
+                        f"[tessera:refs] tile idx={tile['index']} rect={sx0_d},{sy0_d},{sw_d}x{sh_d} "
+                        f"kept={kept_pics} dropped={dropped_pics}",
+                        flush=True,
+                    )
+                    plan_summary.setdefault("tile_ref_routing", []).append({
+                        "chunk": ci,
+                        "tile_index": int(tile["index"]),
+                        "draft_rect": [sx0_d, sy0_d, sw_d, sh_d],
+                        "kept_pictures": kept_pics,
+                        "dropped_pictures": dropped_pics,
+                        "prompt_preview": tile_prompt_txt[:600],
+                    })
+                else:
+                    ref_args = list(ref_args_images)
+
                 if cfg["video_ref_crop"] == "per_tile":
                     sx0, sy0, sw, sh, exact = compute_draft_crop(tile, target_w, target_h, draft_w, draft_h)
                     if not exact:
@@ -3193,7 +3919,7 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
                     if gpath is None:
                         gpath = work / f"guide_c{ci}_{sx0}_{sy0}_{sw}x{sh}.mp4"
                         gcmd = build_crop_guide_cmd(
-                            ffmpeg, args.input, gpath, total_frames,
+                            ffmpeg, guide_source_mp4, gpath, total_frames,
                             crop=(sx0, sy0, sw, sh),
                             trim_start=lat_to_px_frame(s_l),
                             count_frames=ch_frames,
@@ -3244,7 +3970,7 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
                     window_blend=args.window_blend,
                     audio_path=ch_silence,
                     ref_args=ref_args,
-                    prompt_file=prompt_file,
+                    prompt_file=tile_prompt_file,
                     work=work,
                     tag=f"c{ci}_i{t_idx}",
                     env=env,
@@ -3434,6 +4160,40 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default="auto",
         help="auto uses neutral Tessera prompt for tessera_split and scene prompt for tessera_lms/FL2VA recipes. "
              "tile_safe prevents full-frame <Picture N> subject cloning into empty tiles at high sigma.",
+    )
+    parser.add_argument(
+        "--tile-ref-filter",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help="Per-tile <Picture N> filtering via local Qwen3-VL-8B keyframe bbox grounding: "
+             "auto (default: ON whenever Qwen3-VL-8B is installed and refs>0, tiles>1), "
+             "on (strict VLM runtime check), or off (send all <Picture N> refs to every tile).",
+    )
+    parser.add_argument(
+        "--tile-ref-pad",
+        type=int,
+        default=24,
+        help="Padding in draft pixels added around VLM entity bboxes before intersecting tile crops (default 24).",
+    )
+    parser.add_argument(
+        "--input-grain",
+        type=float,
+        default=0.0,
+        help="Optional subtle luma-only (Y) temporal uniform film micro-grain added losslessly to the draft guide "
+             "before per-tile cropping (FFmpeg noise c0s, 0=off, 6≈std 1.9/255).",
+    )
+    parser.add_argument(
+        "--guide-soften",
+        type=float,
+        default=0.0,
+        help="Optional color-preserving OpenJutsu-style HF softening blend (0..1) applied to <Video 1> before per-tile "
+             "cropping so the model can redraw finer 2K micro-details without lifting dark blacks (0=off, 0.75=test strength).",
+    )
+    parser.add_argument(
+        "--guide-soften-sigma",
+        type=float,
+        default=2.5,
+        help="Gaussian blur sigma in draft pixels used when --guide-soften > 0 (default 2.5).",
     )
     parser.add_argument("--no-enhance-prompt", action="store_true")
     parser.add_argument(

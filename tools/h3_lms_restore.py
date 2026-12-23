@@ -1,0 +1,1089 @@
+"""1x / target-MP second-pass video sharpness restoration via Tela `bin/tela.exe`.
+
+Supports both:
+  - Fixed Alissonerdx `LMS` workflow (`author_lms`, `author_lms_13`):
+    anchored RoPE-aligned `Kind::cond` guide via `--canvas <guide> --extend <guide>:at=0:no-audio:soft`
+    with joint AV layout (`--audio generate`), `TaoMate-H3:1:branch + minimax_h3_lms_v1.0_r64:{1.0|1.3}:branch`,
+    `euler`, `knots=0.85,0.70,0.54,0.38,0.20,0.0`, `shift=6/6`, `cfg=1`, `spark=off`, and the author trigger prompt.
+    (Legacy pure-noise ComfyUI mode with `Turbo4` remains testable via `--guide-mode inband_cond --lora-backbone turbo4 --audio-mode none`.)
+  - Current Tela Tessera-style baseline (`ours_taomate_ref`):
+    `--canvas <guide> --ref <guide>`, `TaoMate-H3:1:branch + LMS:0.85:branch`,
+    `euler`, `knots=0.90,0.74,0.58,0.40,0.20,0.0`, `shift=6/6`, `--audio none`, `cfg=1`, `spark=off`.
+"""
+
+from __future__ import annotations
+
+import argparse
+from fractions import Fraction
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+from typing import Any
+from uuid import uuid4
+
+_TOOLS_DIR = Path(__file__).resolve().parent
+if str(_TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(_TOOLS_DIR))
+
+from h3_regenerate_workflow import (  # noqa: E402
+    DEFAULT_REF_IMAGE_SIZE,
+    FPS,
+    MODEL_FILES,
+    REFINE_VAE_ENCODE,
+    ROOT,
+    WINDOW_FRAMES,
+    add_ref_size_options,
+    format_preflight_summary,
+    normalize_ref_size,
+    parse_ref_spec,
+    publish_video,
+    resolve_ref_megapixels,
+    resolve_ref_size_options,
+    spark_mode,
+)
+
+
+AUTHOR_PROMPT = (
+    "Enhance this video with sharp, crisp details while preserving a natural photorealistic appearance."
+)
+OURS_REF_PROMPT = (
+    "Enhance <Video 1> into a high-quality version of the same video. "
+    "Enhance this video with sharp, crisp details while preserving a natural photorealistic appearance."
+)
+
+TURBO4_REF2V_LORA = "loras/H3/Minimax-h3-Turbo/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors"
+LMS_LORA = "loras/H3/Minimax-H3-ComfyUI/loras/minimax_h3_lms_v1.0_r64.safetensors"
+TAOMATE_LORA = "loras/H3/TaoMate-H3/KJ/minimax_h3_taomate_3step_lora_avg_rank_19_bf16.safetensors"
+
+VIDEO_VAE_FP16 = MODEL_FILES["vae"]
+VIDEO_VAE_INT8 = MODEL_FILES["video_decoder"]
+VIDEO_VAE_MT_FP16 = "vae/minimax_h3_video_vae_mt_fp16.safetensors"
+VIDEO_VAE_MT_ALT = "vae/H3/minimax_h3_video_vae_mt_fp16.safetensors"
+
+DEFAULT_TEMP_ROOT = Path(r"V:\Tela_Cache\tmp")
+UNIT = 32
+DEFAULT_VRAM_BUDGET = "18gb"
+DEFAULT_GPU_LIMIT = 80
+DEFAULT_EXPORT_CRF = 14
+BT709_ARGS = ("-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709")
+
+DEFAULT_PRESET = "ours_taomate_ref"
+DRAFT_LMS_WARNING = (
+    "NOTE: Draft LMS Enhance 1x (TaoMate 1.0 + LMS 0.85/1.0/1.3) is ON by default "
+    "(including before 2K upscaling, +7..24% Tessera HQ6 detail): adds +4..12 min render time "
+    "and temporally blends 1-frame VHS/glitch flashes (apply post-glitches AFTER LMS, pick "
+    "author_lms to preserve source color flashes, or set off for fast raw drafts)."
+)
+DRAFT_LMS_WARNING_RU = (
+    "⚠ ВНИМАНИЕ: LMS Enhance 1× (TaoMate 1.0 + LMS 0.85/1.0/1.3) включён по умолчанию "
+    "(в том числе перед 2K-апскейлом, +7..24% деталей в Tessera HQ6): добавляет +4..12 мин "
+    "рендера и сглаживает одиночные 1-кадровые VHS/глитч-вспышки (накладывайте глитчи ПОСЛЕ LMS, "
+    "выбирайте author_lms для сохранения цветовых флешей или выключайте в off для быстрых черновиков)."
+)
+
+GUIDE_MODES = ("canvas_and_ref", "canvas_and_inband_cond", "inband_cond")
+AUDIO_MODES = ("none", "generate")
+LORA_BACKBONES = ("preset", "taomate", "turbo4", "none")
+
+PRESETS: dict[str, dict[str, Any]] = {
+    "ours_taomate_ref": {
+        "guide_mode": "canvas_and_ref",
+        "loras": (
+            (TAOMATE_LORA, 1.0, "branch"),
+            (LMS_LORA, 0.85, "branch"),
+        ),
+        "sampler": "euler",
+        "steps": None,
+        "knots": (0.90, 0.74, 0.58, 0.40, 0.20, 0.0),
+        "shift": "6/6",
+        "audio_mode": "none",
+        "prompt": OURS_REF_PROMPT,
+        "spark": False,
+    },
+    "author_lms": {
+        "guide_mode": "canvas_and_inband_cond",
+        "loras": (
+            (TAOMATE_LORA, 1.0, "branch"),
+            (LMS_LORA, 1.0, "branch"),
+        ),
+        "sampler": "euler",
+        "steps": None,
+        "knots": (0.85, 0.70, 0.54, 0.38, 0.20, 0.0),
+        "shift": "6/6",
+        "audio_mode": "generate",
+        "prompt": AUTHOR_PROMPT,
+        "spark": False,
+    },
+    "author_lms_13": {
+        "guide_mode": "canvas_and_inband_cond",
+        "loras": (
+            (TAOMATE_LORA, 1.0, "branch"),
+            (LMS_LORA, 1.3, "branch"),
+        ),
+        "sampler": "euler",
+        "steps": None,
+        "knots": (0.85, 0.70, 0.54, 0.38, 0.20, 0.0),
+        "shift": "6/6",
+        "audio_mode": "generate",
+        "prompt": AUTHOR_PROMPT,
+        "spark": False,
+    },
+}
+
+
+def padded_frames(count: int) -> int:
+    """Round pixel frame count up to the causal H3 VAE 5 + 17*k grid."""
+    n = int(count)
+    if n < 5:
+        raise ValueError(f"Input video must have at least 5 frames (got {n})")
+    if n == 5:
+        return 5
+    return 5 + 17 * ((n - 5 + 16) // 17)
+
+
+def parse_size_arg(raw: str) -> tuple[int, int]:
+    """Parse WxH validating positive multiples of 32."""
+    text = str(raw).strip().lower()
+    if "x" not in text:
+        raise ValueError(f"--size must be WIDTHxHEIGHT (got {raw!r})")
+    parts = text.split("x")
+    if len(parts) != 2:
+        raise ValueError(f"--size must be WIDTHxHEIGHT (got {raw!r})")
+    try:
+        w, h = int(parts[0]), int(parts[1])
+    except ValueError as exc:
+        raise ValueError(f"--size must contain integers (got {raw!r})") from exc
+    if w <= 0 or h <= 0 or w % UNIT != 0 or h % UNIT != 0:
+        raise ValueError(f"--size {w}x{h} must be positive multiples of {UNIT}")
+    return w, h
+
+
+def resolve_target_size(
+    src_w: int,
+    src_h: int,
+    size_arg: str | None = None,
+    megapixels: float | None = None,
+) -> tuple[int, int]:
+    """Resolve output dimensions aligned to 32 px grid."""
+    if src_w <= 0 or src_h <= 0:
+        raise ValueError(f"Invalid source video size: {src_w}x{src_h}")
+    if size_arg and str(size_arg).strip():
+        return parse_size_arg(size_arg)
+    if megapixels is not None:
+        mp = float(megapixels)
+        if not math.isfinite(mp) or mp <= 0.0:
+            raise ValueError(f"--megapixels must be positive and finite (got {megapixels!r})")
+        scale = math.sqrt((mp * 1024.0 * 1024.0) / (float(src_w) * float(src_h)))
+        tw = max(UNIT, int(round((src_w * scale) / UNIT)) * UNIT)
+        th = max(UNIT, int(round((src_h * scale) / UNIT)) * UNIT)
+        return tw, th
+    tw = max(UNIT, int(round(src_w / UNIT)) * UNIT)
+    th = max(UNIT, int(round(src_h / UNIT)) * UNIT)
+    return tw, th
+
+
+def parse_frame_rate(raw: str | None) -> float:
+    """Parse ffprobe r_frame_rate fraction (e.g. '24/1' or '24000/1001')."""
+    if not raw or raw == "0/0":
+        return 0.0
+    try:
+        return float(Fraction(raw))
+    except (ValueError, ZeroDivisionError):
+        try:
+            return float(raw)
+        except ValueError:
+            return 0.0
+
+
+def parse_knots_csv(raw: str) -> tuple[float, ...]:
+    """Parse comma-separated strictly decreasing sigma knots ending at 0."""
+    vals = [float(tok.strip()) for tok in raw.split(",") if tok.strip()]
+    if len(vals) < 2:
+        raise ValueError(f"--knots needs at least 2 values (got {raw!r})")
+    for idx in range(1, len(vals)):
+        if not (vals[idx] < vals[idx - 1]):
+            raise ValueError(f"--knots must be strictly decreasing (got {raw!r})")
+    if not math.isclose(vals[-1], 0.0, abs_tol=1e-9):
+        raise ValueError(f"--knots must end with 0.0 (got {raw!r})")
+    return tuple(vals)
+
+
+def resolve_tela_binary(bin_dir: Path) -> Path:
+    """Resolve `tela_thermal.exe` when Studio duty channel is active, else `tela.exe`."""
+    if os.environ.get("TELA_STUDIO_DUTY_FILE"):
+        therm = bin_dir / "tela_thermal.exe"
+        if therm.is_file():
+            return therm
+    return bin_dir / "tela.exe"
+
+
+def _resolve_ffmpeg_tools(bin_dir: Path) -> tuple[Path, Path]:
+    ffmpeg = bin_dir / "ffmpeg.exe"
+    ffprobe = bin_dir / "ffprobe.exe"
+    if not ffmpeg.is_file():
+        found = shutil.which("ffmpeg")
+        if found:
+            ffmpeg = Path(found)
+    if not ffprobe.is_file():
+        found = shutil.which("ffprobe")
+        if found:
+            ffprobe = Path(found)
+    return ffmpeg, ffprobe
+
+
+def _resolve_asset(models: Path, v_models: Path | None, rel_path: str) -> Path:
+    primary = models / rel_path
+    if primary.is_file():
+        return primary
+    candidates: list[Path] = []
+    if v_models is not None:
+        candidates.append(v_models / rel_path)
+    if models.resolve() in {Path(r"M:\Models").resolve(), Path(r"V:\Tela_Models").resolve()}:
+        for alt_root in (Path(r"V:\Tela_Models"), Path(r"M:\Models")):
+            if alt_root.resolve() != models.resolve():
+                candidates.append(alt_root / rel_path)
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return primary
+
+
+def resolve_vae_decoder(
+    models: Path,
+    v_models: Path | None,
+    mode: str = "auto",
+) -> tuple[str, Path]:
+    """Return `(vae_decode_quant, decoder_path)`."""
+    eff = str(mode or "auto").strip().lower()
+    if eff == "int8":
+        return "int8:bf16", _resolve_asset(models, v_models, VIDEO_VAE_INT8)
+    if eff == "stock_fp16":
+        return "fp16", _resolve_asset(models, v_models, VIDEO_VAE_FP16)
+    if eff in ("mt_fp16", "auto"):
+        mt_roots: list[Path] = []
+        if v_models is not None:
+            mt_roots.append(v_models)
+        mt_roots.append(models)
+        if models.resolve() in {Path(r"M:\Models").resolve(), Path(r"V:\Tela_Models").resolve()}:
+            alt_v = Path(r"V:\Tela_Models")
+            if alt_v not in mt_roots:
+                mt_roots.append(alt_v)
+        for root in mt_roots:
+            for rel in (VIDEO_VAE_MT_FP16, VIDEO_VAE_MT_ALT):
+                cand = root / rel
+                if cand.is_file():
+                    return "fp16", cand
+        if eff == "mt_fp16":
+            target = (v_models or models) / VIDEO_VAE_MT_FP16
+            raise FileNotFoundError(f"Requested H3-VAE-MT FP16 decoder not found: {target}")
+        return "fp16", _resolve_asset(models, v_models, VIDEO_VAE_FP16)
+    raise ValueError(f"Unsupported --vae-decode mode: {mode!r}")
+
+
+def probe_video(path: Path, ffprobe: Path, *, force_24fps: bool = False) -> dict[str, Any]:
+    """Probe input MP4 stream metadata and validate frame count and frame rate."""
+    if not path.is_file():
+        raise FileNotFoundError(f"Input video not found: {path}")
+    raw = subprocess.check_output([
+        str(ffprobe), "-v", "error", "-show_streams", "-of", "json", str(path),
+    ])
+    info = json.loads(raw)
+    streams = info.get("streams", [])
+    vstream = next((s for s in streams if s.get("codec_type") == "video"), None)
+    if vstream is None:
+        raise ValueError(f"Input has no video stream: {path}")
+    has_audio = any(s.get("codec_type") == "audio" for s in streams)
+    width = int(vstream["width"])
+    height = int(vstream["height"])
+    fps = parse_frame_rate(vstream.get("r_frame_rate") or vstream.get("avg_frame_rate"))
+    nb_raw = vstream.get("nb_frames")
+    if nb_raw is None or str(nb_raw).upper() == "N/A":
+        raw_cnt = subprocess.check_output([
+            str(ffprobe), "-v", "error", "-select_streams", "v:0",
+            "-count_frames", "-show_entries", "stream=nb_read_frames",
+            "-of", "csv=p=0", str(path),
+        ]).decode("utf-8", errors="ignore").strip()
+        nb_frames = int(raw_cnt) if raw_cnt.isdigit() else 0
+    else:
+        nb_frames = int(nb_raw)
+    if nb_frames < 5:
+        raise ValueError(f"Input video must have at least 5 frames (got {nb_frames}): {path}")
+    if not force_24fps and abs(fps - float(FPS)) >= 0.05:
+        raise ValueError(
+            f"Input video must be ~{FPS} fps (got {fps:.3f} fps). "
+            "Pass --force-24fps to resample explicitly."
+        )
+    return {
+        "width": width,
+        "height": height,
+        "nb_frames": nb_frames,
+        "fps": fps,
+        "r_frame_rate": vstream.get("r_frame_rate", ""),
+        "has_audio": has_audio,
+    }
+
+
+def resolve_run_config(args: argparse.Namespace) -> dict[str, Any]:
+    """Resolve preset + CLI overrides into a validated execution spec."""
+    preset_name = str(getattr(args, "preset", DEFAULT_PRESET) or DEFAULT_PRESET).strip()
+    if preset_name not in PRESETS:
+        raise ValueError(f"Unsupported --preset: {preset_name!r} (choices: {', '.join(PRESETS)})")
+    base = PRESETS[preset_name]
+
+    lms_override = getattr(args, "lms_strength", None)
+    backbone_mode = str(getattr(args, "lora_backbone", None) or "preset").strip().lower()
+    if backbone_mode not in LORA_BACKBONES:
+        raise ValueError(f"Unsupported --lora-backbone: {backbone_mode!r} (choices: {', '.join(LORA_BACKBONES)})")
+    loras: list[tuple[str, float, str]] = []
+    if backbone_mode == "preset":
+        src_loras = base["loras"]
+    else:
+        lms_strength_base = next((float(s) for r, s, _ in base["loras"] if r == LMS_LORA), 1.0)
+        lms_mode_base = next((str(m) for r, _, m in base["loras"] if r == LMS_LORA), "branch")
+        if backbone_mode == "taomate":
+            src_loras = ((TAOMATE_LORA, 1.0, "branch"), (LMS_LORA, lms_strength_base, lms_mode_base))
+        elif backbone_mode == "turbo4":
+            src_loras = ((TURBO4_REF2V_LORA, 1.0, "branch"), (LMS_LORA, lms_strength_base, lms_mode_base))
+        else:
+            src_loras = ((LMS_LORA, lms_strength_base, lms_mode_base),)
+    for rel, strength, mode in src_loras:
+        if rel == LMS_LORA and lms_override is not None:
+            val = float(lms_override)
+            if not math.isfinite(val) or val < 0.0:
+                raise ValueError(f"--lms-strength must be finite and >= 0 (got {lms_override!r})")
+            if val == 0.0:
+                continue
+            loras.append((rel, val, mode))
+        else:
+            loras.append((rel, float(strength), mode))
+
+    raw_knots = getattr(args, "knots", None)
+    raw_steps = getattr(args, "steps", None)
+    if raw_knots:
+        knots: tuple[float, ...] | None = parse_knots_csv(str(raw_knots))
+        steps: int | None = None
+    elif raw_steps is not None:
+        st = int(raw_steps)
+        if st <= 0:
+            raise ValueError(f"--steps must be > 0 (got {raw_steps!r})")
+        steps = st
+        knots = None
+    else:
+        knots = base["knots"]
+        steps = base["steps"]
+
+    shift = str(getattr(args, "shift", None) or base["shift"]).strip()
+    if "/" not in shift:
+        raise ValueError(f"--shift must be vid/aud (got {shift!r})")
+
+    raw_guide_mode = str(getattr(args, "guide_mode", None) or "auto").strip().lower()
+    if raw_guide_mode == "auto":
+        guide_mode = str(base["guide_mode"])
+    elif raw_guide_mode in GUIDE_MODES:
+        guide_mode = raw_guide_mode
+    else:
+        raise ValueError(f"Unsupported --guide-mode: {raw_guide_mode!r} (choices: auto, {', '.join(GUIDE_MODES)})")
+
+    raw_audio_mode = str(getattr(args, "audio_mode", None) or "auto").strip().lower()
+    if raw_audio_mode == "auto":
+        audio_mode = str(base.get("audio_mode", "none"))
+    elif raw_audio_mode in AUDIO_MODES:
+        audio_mode = raw_audio_mode
+    else:
+        raise ValueError(f"Unsupported --audio-mode: {raw_audio_mode!r} (choices: auto, {', '.join(AUDIO_MODES)})")
+
+    prompt_file = getattr(args, "prompt_file", None)
+    prompt_arg = getattr(args, "prompt", None)
+    scene_prompt_file = getattr(args, "scene_prompt_file", None)
+    scene_prompt_arg = getattr(args, "scene_prompt", None)
+    if prompt_file is not None:
+        pf = Path(prompt_file)
+        if not pf.is_file():
+            raise FileNotFoundError(f"Prompt file not found: {pf}")
+        prompt_text = pf.read_text(encoding="utf-8-sig").strip()
+    elif prompt_arg is not None and str(prompt_arg).strip():
+        prompt_text = str(prompt_arg).strip()
+    else:
+        prompt_text = str(base["prompt"])
+        if guide_mode == "canvas_and_ref":
+            scene_text = ""
+            if scene_prompt_file is not None:
+                spf = Path(scene_prompt_file)
+                if not spf.is_file():
+                    raise FileNotFoundError(f"Scene prompt file not found: {spf}")
+                scene_text = spf.read_text(encoding="utf-8-sig").strip()
+            elif scene_prompt_arg is not None and str(scene_prompt_arg).strip():
+                scene_text = str(scene_prompt_arg).strip()
+            if scene_text:
+                prompt_text = f"{OURS_REF_PROMPT}\n\nScene description: {scene_text}"
+    if not prompt_text:
+        raise ValueError("Prompt text cannot be empty")
+
+    return {
+        "preset": preset_name,
+        "guide_mode": guide_mode,
+        "audio_mode": audio_mode,
+        "loras": tuple(loras),
+        "sampler": str(base["sampler"]),
+        "steps": steps,
+        "knots": knots,
+        "shift": shift,
+        "prompt": prompt_text,
+        "spark": bool(base["spark"]),
+    }
+
+
+def build_stage_guide_cmd(
+    ffmpeg: Path,
+    src_mp4: Path,
+    dst_mp4: Path,
+    *,
+    src_w: int,
+    src_h: int,
+    target_w: int,
+    target_h: int,
+    count: int,
+    padded: int,
+    force_24fps: bool,
+) -> list[str]:
+    """Build ffmpeg command to stage a video-only guide MP4 on the 32 px / 17k+5 grid."""
+    needs_reencode = (
+        padded > count
+        or (target_w, target_h) != (src_w, src_h)
+        or force_24fps
+    )
+    if not needs_reencode:
+        return [
+            str(ffmpeg), "-nostdin", "-v", "error", "-y",
+            "-i", str(src_mp4),
+            "-an", "-c:v", "copy",
+            str(dst_mp4),
+        ]
+    filters: list[str] = []
+    if force_24fps:
+        filters.append(f"fps={FPS}")
+    if (target_w, target_h) != (src_w, src_h):
+        filters.append(f"scale={target_w}:{target_h}:flags=lanczos")
+    if padded > count:
+        filters.append(f"tpad=stop_mode=clone:stop={padded - count}")
+    cmd = [
+        str(ffmpeg), "-nostdin", "-v", "error", "-y",
+        "-i", str(src_mp4),
+        "-an",
+    ]
+    if filters:
+        cmd.extend(["-vf", ",".join(filters)])
+    cmd.extend([
+        "-c:v", "libx264",
+        "-crf", "0",
+        "-preset", "ultrafast",
+        "-pix_fmt", "yuv420p",
+        str(dst_mp4),
+    ])
+    return cmd
+
+
+def _probe_ref_dims(path: Path, ffprobe: Path) -> tuple[int, int] | None:
+    if not ffprobe.is_file() or ffprobe.stat().st_size <= 100_000:
+        return None
+    try:
+        raw = subprocess.check_output([
+            str(ffprobe), "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=width,height", "-of", "json", str(path),
+        ])
+        st = json.loads(raw)["streams"][0]
+        w, h = int(st["width"]), int(st["height"])
+        return (w, h) if w > 0 and h > 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError):
+        return None
+
+
+def _build_extra_ref_args(
+    raw_refs: list[Any],
+    raw_ref_sizes: list[str],
+    ref_image_size: str,
+    ffprobe: Path,
+    target_size: tuple[int, int],
+) -> tuple[list[str], list[Path]]:
+    if not raw_refs:
+        return [], []
+    ref_default = normalize_ref_size(ref_image_size or DEFAULT_REF_IMAGE_SIZE)
+    parsed = [parse_ref_spec(r) for r in raw_refs]
+    paths = [p for p, _ in parsed]
+    if raw_ref_sizes and len(raw_ref_sizes) != len(paths):
+        raise ValueError("--ref-size must match the number of --ref arguments")
+    eff_sizes = (
+        [normalize_ref_size(s, default=ref_default) for s in raw_ref_sizes]
+        if raw_ref_sizes
+        else [normalize_ref_size(sz, default=ref_default) if sz else ref_default for _, sz in parsed]
+    )
+    args_out: list[str] = []
+    for path, raw_mode in zip(paths, eff_sizes):
+        dims = _probe_ref_dims(path, ffprobe)
+        if dims is not None:
+            rw, rh = dims
+            _, mp = resolve_ref_megapixels(
+                raw_mode, rw, rh, total_refs=len(paths), target_size=target_size, default=ref_default,
+            )
+            args_out.extend(["--ref", f"{path}:{mp:.9f}mp" if mp > 0 else str(path)])
+        else:
+            args_out.extend(["--ref", str(path)])
+    return args_out, paths
+
+
+def build_tela_restore_cmd(
+    *,
+    tla: Path,
+    models: Path,
+    checkpoint: Path,
+    text_encoder: Path,
+    video_vae: Path,
+    video_decoder: Path,
+    video_decode_quant: str,
+    audio_vae: Path,
+    device: int,
+    loras: list[tuple[Path, float, str]] | tuple[tuple[Path, float, str], ...],
+    guide_mode: str,
+    guide_mp4: Path,
+    target_w: int,
+    target_h: int,
+    padded: int,
+    sampler: str,
+    steps: int | None,
+    knots: tuple[float, ...] | None,
+    shift: str,
+    spark_on: bool,
+    seed: int,
+    prompt_file: Path,
+    output_mp4: Path,
+    audio_mode: str = "none",
+    extra_ref_args: list[str] | tuple[str, ...] = (),
+    window_args: list[str] | tuple[str, ...] = (),
+) -> list[str]:
+    """Build native `tela.exe render` command for LMS sharpness restoration."""
+    is_latent_out = output_mp4.suffix.lower() == ".safetensors"
+    cmd = [
+        str(tla), "render",
+        "--models", str(models),
+        "--checkpoint", str(checkpoint),
+        "--text-encoder", str(text_encoder),
+        "--video-vae", str(video_vae),
+        "--video-vae-decode", str(video_decoder),
+        "--audio-vae", str(audio_vae),
+        "--device", str(device),
+        "--quant", "dit=int8",
+        "--quant", "text=int8",
+        "--quant", f"vae-video-enc={REFINE_VAE_ENCODE}",
+        "--quant", f"vae-video-dec={video_decode_quant}",
+    ]
+    if loras:
+        for lp, strength, mode in loras:
+            cmd.extend(["--lora", f"{lp}:{strength:g}:{mode}"])
+    else:
+        cmd.extend(["--lora", "none"])
+
+    if guide_mode == "inband_cond":
+        cmd.extend(["--extend", f"{guide_mp4}:at=0:no-audio:soft"])
+    elif guide_mode == "canvas_and_inband_cond":
+        cmd.extend(["--canvas", str(guide_mp4), "--extend", f"{guide_mp4}:at=0:no-audio:soft"])
+    elif guide_mode == "canvas_and_ref":
+        cmd.extend(["--canvas", str(guide_mp4), "--ref", str(guide_mp4), *extra_ref_args])
+    else:
+        raise ValueError(f"Unsupported guide_mode: {guide_mode!r}")
+
+    cmd.extend([
+        "--width", str(target_w),
+        "--height", str(target_h),
+        "--frames", str(padded),
+        *window_args,
+        "--sampler", sampler,
+    ])
+    if knots is not None:
+        cmd.extend(["--knots", ",".join(f"{k:g}" for k in knots)])
+    elif steps is not None:
+        cmd.extend(["--steps", str(steps)])
+    else:
+        raise ValueError("Either knots or steps must be specified")
+
+    if audio_mode not in AUDIO_MODES:
+        raise ValueError(f"Unsupported audio_mode: {audio_mode!r}")
+
+    cmd.extend([
+        "--shift", shift,
+        "--cfg", "1",
+        "--spark", spark_mode(spark_on),
+        "--audio", audio_mode,
+        "--ref-tokens", "full",
+        "--seed", str(seed),
+        "--prompt", "@" + str(prompt_file),
+        "--preview", "off",
+        "--metadata", "none",
+    ])
+    if not is_latent_out:
+        cmd.extend(["--crf", "0", "--pix-fmt", "yuv444p"])
+    cmd.extend(["-o", str(output_mp4)])
+    return cmd
+
+
+def build_tela_decode_cmd(
+    *,
+    tla: Path,
+    models: Path,
+    video_decoder: Path,
+    video_decode_quant: str,
+    device: int,
+    latent_path: Path,
+    output_mp4: Path,
+) -> list[str]:
+    """Build native `tela.exe decode` command for an exported H3 video latent."""
+    return [
+        str(tla), "decode", str(latent_path),
+        "--models", str(models),
+        "--video-vae-decode", str(video_decoder),
+        "--device", str(device),
+        "--quant", f"vae-video-dec={video_decode_quant}",
+        "--crf", "0",
+        "--pix-fmt", "yuv444p",
+        "-o", str(output_mp4),
+    ]
+
+
+def _save_normalized_latent(src_latent: Path, dst_latent: Path, *, target_w: int, target_h: int) -> None:
+    """Validate `[1, 24, T, H/16, W/16]` float32 video latent and publish atomically."""
+    import numpy as np
+    from safetensors.numpy import load_file as load_np, save_file as save_np
+
+    tensors = load_np(str(src_latent))
+    key = next((k for k in ("video", "latent", "samples") if k in tensors), None)
+    if key is None:
+        raise KeyError(f"Missing 'video' latent tensor in {src_latent}; keys={sorted(tensors)}")
+    arr = np.asarray(tensors[key], dtype=np.float32)
+    if arr.ndim == 4:
+        arr = arr[np.newaxis, ...]
+    if arr.ndim != 5 or arr.shape[0] != 1 or arr.shape[1] != 24:
+        raise ValueError(f"Invalid H3 video latent shape: {tuple(arr.shape)}")
+    if tuple(arr.shape[-2:]) != (target_h // 16, target_w // 16):
+        raise ValueError(
+            f"Enhanced latent spatial shape {tuple(arr.shape[-2:])} does not match "
+            f"{target_h // 16}x{target_w // 16}"
+        )
+    if not np.isfinite(arr).all():
+        raise ValueError(f"Non-finite values in enhanced video latent: {src_latent}")
+    dst_latent.parent.mkdir(parents=True, exist_ok=True)
+    staged = dst_latent.with_name(f".{dst_latent.name}.{uuid4().hex}.part")
+    try:
+        save_np({"video": np.ascontiguousarray(arr, dtype=np.float32)}, str(staged))
+        staged.replace(dst_latent)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
+
+
+def build_publish_cmd(
+    ffmpeg: Path,
+    raw_tela_mp4: Path,
+    src_mp4: Path,
+    out_mp4: Path,
+    *,
+    count: int,
+    has_audio: bool,
+    export_crf: int = DEFAULT_EXPORT_CRF,
+    export_preset: str = "fast",
+) -> list[str]:
+    """Trim padded output back to exact `count` frames and remux original audio losslessly."""
+    cmd = [
+        str(ffmpeg), "-nostdin", "-v", "error", "-y",
+        "-i", str(raw_tela_mp4),
+    ]
+    if has_audio:
+        cmd.extend(["-i", str(src_mp4), "-map", "0:v:0", "-map", "1:a:0"])
+    else:
+        cmd.extend(["-map", "0:v:0"])
+    cmd.extend([
+        "-r", str(FPS),
+        "-frames:v", str(count),
+        "-c:v", "libx264",
+        "-crf", str(export_crf),
+        "-preset", str(export_preset),
+        "-pix_fmt", "yuv420p",
+        *BT709_ARGS,
+        "-movflags", "+faststart",
+    ])
+    if has_audio:
+        cmd.extend(["-c:a", "copy"])
+    else:
+        cmd.append("-an")
+    cmd.append(str(out_mp4))
+    return cmd
+
+
+def _build_env(work_dir: Path, vram_budget: str, gpu_limit: int) -> dict[str, str]:
+    cache_dir = Path(os.environ.get("TELA_CACHE") or str(work_dir))
+    return dict(
+        os.environ,
+        TELA_CACHE=str(cache_dir),
+        TELA_OVERWRITE="0",
+        COMFYUI_MODELS="off",
+        TELA_VRAM_BUDGET=str(vram_budget),
+        TELA_GPU_LIMIT=str(gpu_limit),
+        TEMP=str(work_dir),
+        TMP=str(work_dir),
+        TMPDIR=str(work_dir),
+    )
+
+
+def restore_video(args: argparse.Namespace) -> dict[str, Any]:
+    """Plan, dry-run, or execute LMS sharpness restoration."""
+    cfg = resolve_run_config(args)
+    models = Path(args.models)
+    v_models_raw = os.environ.get("TELA_MODELS") or r"V:\Tela_Models"
+    v_models = Path(v_models_raw) if v_models_raw else None
+    bin_dir = Path(args.bin)
+    tla = resolve_tela_binary(bin_dir)
+    ffmpeg, ffprobe = _resolve_ffmpeg_tools(bin_dir)
+
+    src_mp4 = Path(args.input)
+    out_mp4 = Path(args.output)
+    if out_mp4.suffix.lower() != ".mp4":
+        raise ValueError(f"--output must be a .mp4 path (got {out_mp4})")
+    save_latent_raw = getattr(args, "save_latent", None)
+    save_latent = Path(save_latent_raw) if save_latent_raw is not None else None
+    if save_latent is not None and save_latent.suffix.lower() != ".safetensors":
+        raise ValueError(f"--save-latent must be a .safetensors path (got {save_latent})")
+    plan_only = bool(getattr(args, "plan_only", False))
+    dry_run = bool(getattr(args, "dry_run", False))
+    if not (plan_only or dry_run):
+        if out_mp4.exists():
+            raise FileExistsError(f"Output file already exists (refusing to overwrite): {out_mp4}")
+        if save_latent is not None and save_latent.exists():
+            raise FileExistsError(f"Latent output already exists (refusing to overwrite): {save_latent}")
+
+    stream_info = probe_video(src_mp4, ffprobe, force_24fps=bool(getattr(args, "force_24fps", False)))
+    src_w, src_h = stream_info["width"], stream_info["height"]
+    count = stream_info["nb_frames"]
+    has_audio = bool(stream_info["has_audio"])
+    padded = padded_frames(count)
+    target_w, target_h = resolve_target_size(
+        src_w,
+        src_h,
+        size_arg=getattr(args, "size", None),
+        megapixels=getattr(args, "megapixels", None),
+    )
+
+    raw_refs = list(getattr(args, "ref", None) or [])
+    raw_ref_sizes = list(getattr(args, "ref_size", None) or [])
+    ref_image_size = str(getattr(args, "ref_image_size", DEFAULT_REF_IMAGE_SIZE) or DEFAULT_REF_IMAGE_SIZE)
+    extra_ref_args, ref_paths = (
+        _build_extra_ref_args(raw_refs, raw_ref_sizes, ref_image_size, ffprobe, (target_w, target_h))
+        if cfg["guide_mode"] == "canvas_and_ref" and raw_refs
+        else ([], [])
+    )
+
+    window_frames = int(getattr(args, "window_frames", WINDOW_FRAMES) or 0)
+    window_overlap = int(getattr(args, "window_overlap", 22) or 0)
+    window_args = (
+        ["--window-frames", str(window_frames), "--window-overlap", str(window_overlap), "--window-blend", "average"]
+        if (window_frames > 0 and padded > window_frames)
+        else []
+    )
+
+    checkpoint = _resolve_asset(models, v_models, MODEL_FILES["curve_base"])
+    text_encoder = _resolve_asset(models, v_models, MODEL_FILES["text"])
+    video_vae = _resolve_asset(models, v_models, VIDEO_VAE_FP16)
+    audio_vae = _resolve_asset(models, v_models, MODEL_FILES["audio_vae"])
+    dec_quant, video_decoder = resolve_vae_decoder(models, v_models, getattr(args, "vae_decode", "auto"))
+    resolved_loras = [(_resolve_asset(models, v_models, rel), s, m) for rel, s, m in cfg["loras"]]
+
+    required_files = [
+        src_mp4, *ref_paths, tla, ffmpeg, ffprobe,
+        checkpoint, text_encoder, video_vae, video_decoder, audio_vae,
+        *(lp for lp, _, _ in resolved_loras),
+    ]
+    missing = [str(p) for p in dict.fromkeys(required_files) if not p.is_file()]
+    if missing:
+        raise FileNotFoundError("Missing required file(s):\n" + "\n".join(missing))
+
+    temp_root = Path(os.environ.get("TEMP") or DEFAULT_TEMP_ROOT)
+    if temp_root.drive.upper() == "C:":
+        temp_root = DEFAULT_TEMP_ROOT
+    work_dir = temp_root / f"lms_restore_{uuid4().hex[:10]}"
+    guide_mp4 = work_dir / "guide_staged.mp4"
+    prompt_file = work_dir / "prompt.txt"
+    raw_latent_path = work_dir / "enhanced_latent.safetensors"
+    raw_tela_mp4 = work_dir / "raw_tela_out.mp4"
+    staged_pub_mp4 = work_dir / "published_out.mp4"
+
+    stage_cmd = build_stage_guide_cmd(
+        ffmpeg, src_mp4, guide_mp4,
+        src_w=src_w, src_h=src_h,
+        target_w=target_w, target_h=target_h,
+        count=count, padded=padded,
+        force_24fps=bool(getattr(args, "force_24fps", False)),
+    )
+    tela_cmd = build_tela_restore_cmd(
+        tla=tla,
+        models=models,
+        checkpoint=checkpoint,
+        text_encoder=text_encoder,
+        video_vae=video_vae,
+        video_decoder=video_decoder,
+        video_decode_quant=dec_quant,
+        audio_vae=audio_vae,
+        device=int(args.device),
+        loras=resolved_loras,
+        guide_mode=cfg["guide_mode"],
+        guide_mp4=guide_mp4,
+        target_w=target_w,
+        target_h=target_h,
+        padded=padded,
+        sampler=cfg["sampler"],
+        steps=cfg["steps"],
+        knots=cfg["knots"],
+        shift=cfg["shift"],
+        spark_on=cfg["spark"],
+        seed=int(args.seed),
+        prompt_file=prompt_file,
+        output_mp4=raw_latent_path if save_latent is not None else raw_tela_mp4,
+        audio_mode=cfg["audio_mode"],
+        extra_ref_args=extra_ref_args,
+        window_args=window_args,
+    )
+    decode_cmd = (
+        build_tela_decode_cmd(
+            tla=tla,
+            models=models,
+            video_decoder=video_decoder,
+            video_decode_quant=dec_quant,
+            device=int(args.device),
+            latent_path=raw_latent_path,
+            output_mp4=raw_tela_mp4,
+        )
+        if save_latent is not None
+        else None
+    )
+    publish_cmd = build_publish_cmd(
+        ffmpeg, raw_tela_mp4, src_mp4, staged_pub_mp4,
+        count=count,
+        has_audio=has_audio,
+        export_crf=int(args.export_crf),
+        export_preset=str(args.export_preset),
+    )
+
+    lora_desc = ", ".join(f"{lp.name}:{s:g}:{m}" for lp, s, m in resolved_loras) or "none"
+    if cfg["guide_mode"] == "inband_cond":
+        guide_desc = "AddGuide (--extend :at=0:no-audio:soft, denoise=1.0 pure noise, no --ref)"
+    elif cfg["guide_mode"] == "canvas_and_inband_cond":
+        guide_desc = "canvas+AddGuide (--canvas + --extend :at=0:no-audio:soft)"
+    else:
+        guide_desc = f"canvas+ref (--canvas + --ref{f' + {len(ref_paths)} img refs' if ref_paths else ''}, no --extend)"
+    sched_desc = (
+        f"knots={','.join(f'{k:g}' for k in cfg['knots'])}"
+        if cfg["knots"] is not None
+        else f"steps={cfg['steps']}"
+    )
+
+    plan: dict[str, Any] = {
+        "preset": cfg["preset"],
+        "input": str(src_mp4),
+        "output": str(out_mp4),
+        "save_latent": str(save_latent) if save_latent is not None else None,
+        "input_size": f"{src_w}x{src_h}",
+        "target_size": f"{target_w}x{target_h}",
+        "frames": count,
+        "padded_frames": padded,
+        "window_args": window_args,
+        "has_audio": has_audio,
+        "audio_mode": cfg["audio_mode"],
+        "guide_mode": cfg["guide_mode"],
+        "guide_description": guide_desc,
+        "extra_refs": [str(p) for p in ref_paths],
+        "loras": [{"path": str(lp), "strength": s, "mode": m} for lp, s, m in resolved_loras],
+        "sampler": cfg["sampler"],
+        "steps": cfg["steps"],
+        "knots": list(cfg["knots"]) if cfg["knots"] is not None else None,
+        "shift": cfg["shift"],
+        "spark": cfg["spark"],
+        "seed": int(args.seed),
+        "prompt": cfg["prompt"],
+        "vae_decoder": str(video_decoder),
+        "vae_decode_quant": dec_quant,
+        "vram_budget": str(args.vram_budget),
+        "gpu_limit": int(args.gpu_limit),
+        "binary": str(tla),
+        "tela_cmd": tela_cmd,
+        "decode_cmd": decode_cmd,
+        "ffmpeg_cmds": [stage_cmd, publish_cmd],
+        "warnings": [DRAFT_LMS_WARNING],
+    }
+
+    preflight = format_preflight_summary(
+        stage=f"LMS Restore 1x · {cfg['preset']}",
+        size=f"{target_w}x{target_h}",
+        frames=count,
+        seed=int(args.seed),
+        lora_summary=lora_desc,
+        motion_repair=0.0,
+        spark=spark_mode(cfg["spark"]).upper(),
+        ref_tokens="full",
+        ref_sizes=(f"count={len(ref_paths)}, default={ref_image_size}" if ref_paths else None),
+        stage2_summary=f"{guide_desc} | audio={cfg['audio_mode']} | {cfg['sampler']} {sched_desc} | shift={cfg['shift']} | dec={video_decoder.name} ({dec_quant}) | padded={padded}f"
+        + (f" | window={window_frames}/{window_overlap}" if window_args else ""),
+        warnings=[DRAFT_LMS_WARNING],
+    )
+    print(preflight, flush=True)
+
+    if plan_only or dry_run:
+        if getattr(args, "save_plan", None):
+            sp = Path(args.save_plan)
+            sp.parent.mkdir(parents=True, exist_ok=True)
+            sp.write_text(json.dumps(plan, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(json.dumps(plan, indent=2, ensure_ascii=False), flush=True)
+        return plan
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    env = _build_env(work_dir, str(args.vram_budget), int(args.gpu_limit))
+    t0 = time.perf_counter()
+    try:
+        prompt_file.write_text(cfg["prompt"] + "\n", encoding="utf-8")
+        print(f"[lms_restore] staging guide: {src_w}x{src_h}x{count}f -> {target_w}x{target_h}x{padded}f", flush=True)
+        subprocess.run(stage_cmd, check=True, env=env)
+
+        print(f"[lms_restore] running {tla.name} ({cfg['preset']})...", flush=True)
+        proc = subprocess.run(
+            tela_cmd,
+            env=env,
+            cwd=str(ROOT),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if proc.stdout:
+            print(proc.stdout, end="" if proc.stdout.endswith("\n") else "\n", flush=True)
+        if proc.returncode != 0:
+            raise RuntimeError(f"tela render failed with exit code {proc.returncode}")
+        if decode_cmd is not None and save_latent is not None:
+            if not raw_latent_path.is_file():
+                raise RuntimeError(f"tela render did not produce expected latent: {raw_latent_path}")
+            print(f"[lms_restore] decoding enhanced latent -> {raw_tela_mp4.name}", flush=True)
+            dproc = subprocess.run(
+                decode_cmd,
+                env=env,
+                cwd=str(ROOT),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            if dproc.stdout:
+                print(dproc.stdout, end="" if dproc.stdout.endswith("\n") else "\n", flush=True)
+            if dproc.returncode != 0:
+                raise RuntimeError(f"tela decode failed with exit code {dproc.returncode}")
+            _save_normalized_latent(raw_latent_path, save_latent, target_w=target_w, target_h=target_h)
+        if not raw_tela_mp4.is_file():
+            raise RuntimeError(f"tela render did not produce expected output: {raw_tela_mp4}")
+
+        print(f"[lms_restore] publishing exact {count}f (audio={'copy' if has_audio else 'none'}) -> {out_mp4}", flush=True)
+        subprocess.run(publish_cmd, check=True, env=env)
+        publish_video(staged_pub_mp4, out_mp4)
+        elapsed = time.perf_counter() - t0
+        print(f"[lms_restore] done in {elapsed:.1f}s -> {out_mp4}", flush=True)
+
+        plan["elapsed_s"] = round(elapsed, 2)
+        plan["output_bytes"] = out_mp4.stat().st_size
+        if getattr(args, "save_plan", None):
+            sp = Path(args.save_plan)
+            sp.parent.mkdir(parents=True, exist_ok=True)
+            sp.write_text(json.dumps(plan, indent=2, ensure_ascii=False), encoding="utf-8")
+        return plan
+    finally:
+        if not bool(getattr(args, "keep_temp", False)):
+            shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Second-pass video sharpness restoration using MiniMax H3 LMS LoRA."
+    )
+    parser.add_argument("--input", "-i", required=True, type=Path, help="Input 24 fps MP4 video.")
+    parser.add_argument("--output", "-o", required=True, type=Path, help="Output MP4 path (must not exist).")
+    parser.add_argument(
+        "--preset",
+        choices=tuple(PRESETS),
+        default=DEFAULT_PRESET,
+        help=f"Restoration preset (default: {DEFAULT_PRESET}).",
+    )
+    parser.add_argument("--models", type=Path, default=Path(r"M:\Models"), help="Base models root.")
+    parser.add_argument("--bin", type=Path, default=ROOT / "bin", help="Directory containing tela.exe / ffmpeg.")
+    parser.add_argument("--size", type=str, default=None, help="Explicit WIDTHxHEIGHT output (multiple of 32).")
+    parser.add_argument("--megapixels", type=float, default=None, help="Target megapixels (e.g. 0.59).")
+    parser.add_argument("--ref", action="append", type=str, default=[], help="Optional ordered <Picture N> image refs for canvas_and_ref preset.")
+    add_ref_size_options(parser)
+    parser.add_argument("--lms-strength", type=float, default=None, help="Override LMS LoRA weight (>= 0).")
+    parser.add_argument(
+        "--lora-backbone",
+        choices=LORA_BACKBONES,
+        default="preset",
+        help="Override turbo backbone LoRA paired with LMS (default: preset).",
+    )
+    parser.add_argument("--steps", type=int, default=None, help="Override Euler step count (when not using knots).")
+    parser.add_argument("--knots", type=str, default=None, help="Explicit comma-separated sigma knots ending at 0.")
+    parser.add_argument("--shift", type=str, default=None, help="Override video/audio sigma shift (e.g. 12/3 or 6/6).")
+    parser.add_argument(
+        "--guide-mode",
+        choices=("auto", *GUIDE_MODES),
+        default="auto",
+        help="Override guide conditioning mode (default: auto from preset).",
+    )
+    parser.add_argument(
+        "--audio-mode",
+        choices=("auto", *AUDIO_MODES),
+        default="auto",
+        help="Override Tela --audio modality during DiT sampling (default: auto from preset; original audio is still remuxed on publish).",
+    )
+    parser.add_argument("--prompt", type=str, default=None, help="Override prompt text.")
+    parser.add_argument("--prompt-file", type=Path, default=None, help="Override prompt from UTF-8 file.")
+    parser.add_argument("--scene-prompt", type=str, default=None, help="Optional scene description appended to OURS_REF_PROMPT.")
+    parser.add_argument("--scene-prompt-file", type=Path, default=None, help="Optional UTF-8 file appended to OURS_REF_PROMPT.")
+    parser.add_argument("--save-latent", type=Path, default=None, help="Optional .safetensors path to save the enhanced video latent.")
+    parser.add_argument("--window-frames", type=int, default=WINDOW_FRAMES, help=f"Temporal window width for long clips (default: {WINDOW_FRAMES}).")
+    parser.add_argument("--window-overlap", type=int, default=22, help="Temporal window overlap frames (default: 22).")
+    parser.add_argument(
+        "--vae-decode",
+        choices=("auto", "mt_fp16", "stock_fp16", "int8"),
+        default="auto",
+        help="Video VAE decoder selection (default: auto -> H3-VAE-MT FP16 if installed).",
+    )
+    parser.add_argument("--seed", type=int, default=42, help="Random seed (default: 42).")
+    parser.add_argument("--device", type=int, default=0, help="CUDA device index.")
+    parser.add_argument("--vram-budget", type=str, default=DEFAULT_VRAM_BUDGET, help="Tela VRAM budget (default: 18gb).")
+    parser.add_argument("--gpu-limit", type=int, default=DEFAULT_GPU_LIMIT, help="Tela GPU duty limit %% (default: 80).")
+    parser.add_argument("--export-crf", type=int, default=DEFAULT_EXPORT_CRF, help="Final H.264 CRF (default: 14).")
+    parser.add_argument("--export-preset", type=str, default="fast", help="Final H.264 preset (default: fast).")
+    parser.add_argument("--force-24fps", action="store_true", help="Resample non-24fps input to 24 fps.")
+    parser.add_argument("--plan-only", action="store_true", help="Print plan JSON without running ffmpeg or tela.")
+    parser.add_argument("--dry-run", action="store_true", help="Alias for --plan-only.")
+    parser.add_argument("--save-plan", type=Path, default=None, help="Save plan/report JSON to path.")
+    parser.add_argument("--keep-temp", action="store_true", help="Keep temporary work directory on V:.")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.ref or args.ref_size:
+        resolve_ref_size_options(parser, args)
+    restore_video(args)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

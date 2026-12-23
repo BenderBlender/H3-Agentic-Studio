@@ -4,12 +4,14 @@ Exposes all benchmarked systems from knowledge_base/09_character_and_garment_swa
   - Primary default: OpenJutsu Grey Mannequin + base_25 (12/12 cuts locked on 15s/362f)
   - Fallback: Viggle Remake FRO 0.98 (6-step FL2VA, DiT 28.6s on s1)
   - Variants: Alissonerdx Preprocessor Map v1.0, Akatz v1.5, Kobe v1, Alissonerdx v1.1, Base25 soft
-  - Clothing preset: WearAct-480p (Wan2.2-5B + T5 offload, 58.8s / 6.16 fps on 362f)
+  - Primary garment preset: Universal Garment Try-On v3.2 (wearact_openjutsu_hybrid, Smooth GM + 2-Pass SubWindow)
+  - Fast garment preview: WearAct-480p (Wan2.2-5B + T5 offload, 58.8s / 6.16 fps on 362f)
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 from typing import Any
 
 from tela_flow.contracts import (
@@ -174,30 +176,52 @@ def _execute_char_swap(params: dict[str, Any], inputs: dict[str, Any], ctx: Any)
 def _compile_wearact(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
     errs: list[str] = []
     warns: list[str] = []
-    wh = wt.check_wearact_health()
-    if not wh["ok"]:
-        errs.append("Не установлены веса/код WearAct-480p: " + ", ".join(wh["missing"]))
+    tryon_mode = str(params.get("tryon_mode") or "hybrid").strip()
+    if tryon_mode in ("hybrid", "openjutsu_full"):
+        sh = csr.check_swap_systems_health(bin_dir=BIN_DIR)
+        hyb = next((s for s in sh["systems"] if s["id"] == "wearact_openjutsu_hybrid"), None)
+        if hyb is not None and not hyb["ready"]:
+            errs.append("Не готовы компоненты Universal Garment Try-On v3.2: " + ", ".join(hyb["missing"]))
+    else:
+        wh = wt.check_wearact_health()
+        if not wh["ok"]:
+            errs.append("Не установлены веса/код WearAct-480p: " + ", ".join(wh["missing"]))
     vin = inputs.get("video") or {}
     if not isinstance(vin, dict) or (not vin.get("path") and not vin.get("pending")):
         errs.append("Не подключено входное видео (video).")
     gin = inputs.get("garment") or {}
     if not isinstance(gin, dict) or (not gin.get("abs_path") and not gin.get("path") and not gin.get("pending")):
         errs.append("Не подключено фото одежды (garment).")
+    masks_npz = str(params.get("masks_npz") or "").strip()
+    raw_track = str(params.get("track_text") or "").strip()
+    track_text = raw_track or ("person" if tryon_mode in ("hybrid", "openjutsu_full") and not masks_npz else "")
     eff = {
+        "tryon_mode": tryon_mode,
+        "track_text": track_text,
+        "masks_npz": masks_npz,
+        "exclude_prompts": str(params.get("exclude_prompts") or "head,hair,face,hand,submachine gun,gun").strip(),
+        "repair_mad_threshold": float(params.get("repair_mad_threshold") if params.get("repair_mad_threshold") is not None else 11.0),
+        "detail_contrast": float(params.get("detail_contrast") or 0.0),
         "width": int(params.get("width") or 0),
         "height": int(params.get("height") or 0),
         "seed": str(params.get("seed") or "202622"),
         "save_compare": bool(params.get("save_compare", True)),
         "keep_audio": bool(params.get("keep_audio", True)),
     }
+    mode_lbl = {
+        "hybrid": "WearAct+OpenJutsu Hybrid",
+        "openjutsu_full": "OpenJutsu Clothes-Only",
+        "wearact_only": "WearAct-480p (fast)",
+    }.get(eff["tryon_mode"], eff["tryon_mode"])
     return {
         "effective": eff,
         "models": [str(wt.DEFAULT_CHECKPOINT)],
-        "worker_fingerprint": "wearact_tryon:v1",
+        "worker_fingerprint": f"wearact_tryon:v3.2:{eff['tryon_mode']}",
         "outputs_preview": {"video": {"pending": True}, "compare_video": {"pending": True}},
         "features": [
-            make_feature("engine", "WearAct-480p (4→2 ш.)", "on"),
+            make_feature("engine", mode_lbl, "on"),
             make_feature("t5", "T5 Offload (24GB OK)", "on"),
+            make_feature("leak_guard", "SAM3 45% Leak Guard", "on" if eff["tryon_mode"] != "wearact_only" else "off"),
             make_feature("audio", "Audio: copy" if eff["keep_audio"] else "Audio: off", "on" if eff["keep_audio"] else "off"),
         ],
         "warnings": warns,
@@ -221,41 +245,79 @@ def _execute_wearact(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -
 
     out_mp4 = unique_target_path(ctx.outputs_dir, f"{ctx.node_id}_wearact_{ctx.plan_node['cache_key'][:8]}", ".mp4")
     cmp_mp4 = unique_target_path(ctx.outputs_dir, f"{ctx.node_id}_wearact_cmp_{ctx.plan_node['cache_key'][:8]}", ".mp4") if eff["save_compare"] else None
-    py = str(csr.DEFAULT_COMFY_PY if csr.DEFAULT_COMFY_PY.is_file() else "python")
-    cmd = [
-        py, "-B", "-u", str(ROOT / "tools" / "wearact_tryon.py"),
-        "--input-video", str(in_mp4),
-        "--reference-image", str(garment_path),
-        "--prompt-file", str(prompt_file),
-        "--output-video", str(out_mp4),
-        "--width", str(eff["width"]),
-        "--height", str(eff["height"]),
-        "--seed", str(eff["seed"]),
-        "--device", f"cuda:{getattr(ctx, 'gpu_device', 0)}",
-    ]
-    if cmp_mp4 is not None:
-        cmd.extend(["--compare-video", str(cmp_mp4)])
-    if not eff["keep_audio"]:
-        cmd.append("--no-audio")
+    tryon_mode = str(eff.get("tryon_mode") or "hybrid")
+    use_hybrid = tryon_mode in ("hybrid", "openjutsu_full")
+    if use_hybrid:
+        worker_name = "garment_tryon_hybrid.py"
+        work_dir = ctx.artifacts_dir / f"{ctx.node_id}_tryon_work"
+        py = str(csr.DEFAULT_COMFY_PY if csr.DEFAULT_COMFY_PY.is_file() else sys.executable)
+        cmd = [
+            py, "-B", "-u", "-X", "utf8", str(ROOT / "tools" / worker_name),
+            "--mode", tryon_mode,
+            "--input-video", str(in_mp4),
+            "--reference-image", str(garment_path),
+            "--prompt", pt or "Replace the person's outfit with the garment in [image1], preserving face, hair, hands, motion, held objects, and cuts.",
+            "--output-video", str(out_mp4),
+            "--work-dir", str(work_dir),
+            "--exclude-prompts", str(eff.get("exclude_prompts") or "head,hair,face,hand,submachine gun,gun"),
+            "--repair-mad-threshold", str(eff.get("repair_mad_threshold", 11.0)),
+            "--detail-contrast", str(eff.get("detail_contrast", 0.0)),
+            "--seed", str(eff["seed"]),
+        ]
+        if eff.get("masks_npz"):
+            cmd.extend(["--masks-npz", str(eff["masks_npz"])])
+        else:
+            cmd.extend(["--track-text", str(eff.get("track_text") or "person")])
+        if cmp_mp4 is not None:
+            cmd.extend(["--compare-video", str(cmp_mp4)])
+    else:
+        worker_name = "wearact_tryon.py"
+        py = str(csr.DEFAULT_COMFY_PY if csr.DEFAULT_COMFY_PY.is_file() else "python")
+        cmd = [
+            py, "-B", "-u", str(ROOT / "tools" / worker_name),
+            "--input-video", str(in_mp4),
+            "--reference-image", str(garment_path),
+            "--prompt-file", str(prompt_file),
+            "--output-video", str(out_mp4),
+            "--width", str(eff["width"]),
+            "--height", str(eff["height"]),
+            "--seed", str(eff["seed"]),
+            "--device", f"cuda:{getattr(ctx, 'gpu_device', 0)}",
+        ]
+        if cmp_mp4 is not None:
+            cmd.extend(["--compare-video", str(cmp_mp4)])
+        if not eff["keep_audio"]:
+            cmd.append("--no-audio")
 
-    env = ctx.make_env(extra={"TELA_CACHE": r"V:\Tela_Cache"})
+    env = ctx.make_env(extra={"TELA_CACHE": r"V:\Tela_Cache", "TELA_VRAM_BUDGET": "18gb", "TELA_GPU_LIMIT": "80"})
     rc, lines = ctx.run_subprocess(cmd, env=env, cwd=ROOT)
     if rc != 0 or not out_mp4.is_file():
-        raise RuntimeError(f"WearAct-480p завершился с ошибкой (rc={rc})")
+        raise RuntimeError(f"WearAct/Hybrid Try-On завершился с ошибкой (rc={rc})")
 
     outs: dict[str, Any] = {
         "video": {"path": str(out_mp4), "name": out_mp4.name, "sha256": sha256_file(out_mp4), "bytes": out_mp4.stat().st_size, "stamp_mp4": True},
     }
     if cmp_mp4 is not None and cmp_mp4.is_file():
         outs["compare_video"] = {"path": str(cmp_mp4), "name": cmp_mp4.name, "sha256": sha256_file(cmp_mp4), "bytes": cmp_mp4.stat().st_size, "stamp_mp4": True}
-    return {"effective": eff, "launch": {"backend": "native_cli", "worker": "wearact_tryon.py", "argv": cmd}, "models": [str(wt.DEFAULT_CHECKPOINT)], "telemetry": parse_tela_telemetry(lines), "outputs": outs}
+    rep_file = out_mp4.with_suffix(".report.json")
+    if rep_file.is_file():
+        import json as _json
+        try:
+            rj = _json.loads(rep_file.read_text(encoding="utf-8"))
+            for key in ("mask_preview_mp4", "mask_preview_jpg"):
+                pv = Path(str(rj.get(key) or ""))
+                if pv.is_file():
+                    outs[key] = {"path": str(pv), "name": pv.name, "bytes": pv.stat().st_size}
+        except (OSError, ValueError):
+            pass
+    return {"effective": eff, "launch": {"backend": "native_cli", "worker": worker_name, "argv": cmd}, "models": [str(wt.DEFAULT_CHECKPOINT)], "telemetry": parse_tela_telemetry(lines), "outputs": outs}
 
 
 PACK = PackManifest(
     pack_id="char_swap",
     name="Замена персонажа и одежды (OpenJutsu / Viggle / WearAct)",
     version="1.0.0",
-    description="Единый набор проверенных систем замены персонажа (основной: OpenJutsu Grey Mannequin, запасной: Viggle FRO, варианты: PrepMap/Akatz/Kobe/Alisson/Base25) и пресет одежды WearAct-480p.",
+    description="Единый набор проверенных систем замены персонажа (основной: OpenJutsu Grey Mannequin, запасной: Viggle FRO, варианты: PrepMap/Akatz/Kobe/Alisson/Base25) и примерки одежды (основной: Universal Garment Try-On v3.2, быстрый: WearAct-480p).",
     health_check=_health_check,
     nodes=(
         NodeSpec(
@@ -280,7 +342,7 @@ PACK = PackManifest(
                     options=tuple(
                         {"value": sid, "label": s["title"]}
                         for sid, s in csr.SWAP_SYSTEMS.items()
-                        if sid != "wearact_tryon"
+                        if not sid.startswith("wearact_")
                     ),
                 ),
                 WidgetSpec("track_text", "text", "Кого отследить (EN, SAM3)", default="man holding gun", placeholder="man holding gun / person"),
@@ -312,9 +374,9 @@ PACK = PackManifest(
             type_id="wearact.tryon",
             version=1,
             pack_id="char_swap",
-            title="WearAct-480p · Замена одежды",
+            title="Garment Try-On v3.2 (Hybrid / WearAct-480p)",
             category="Замена персонажа",
-            description="Виртуальная примерка сложной одежды (Wan2.2-5B каузальный 4→2 ш., T5 offload): меняет только костюм с сохранением лица, рук, оружия и склеек (58.8s / 362f).",
+            description="Универсальная примерка одежды v3.2 (6 стадий + 2-проходный подоконный Stage 5.5): hybrid (WearAct якорь + единый Ref2VA base_25, чистый L_bg реф, криволинейная посадка воротника, бесшовный сглаженный серый манекен и авто-ремонт серых/непереодетых/неверно окрашенных планов и подокон), openjutsu_full (без WearAct) и поплановый wearact_only.",
             inputs=(
                 PortSpec("video", PORT_VIDEO, "Исходное видео", required=True),
                 PortSpec("garment", PORT_IMAGE, "Фото одежды", required=True),
@@ -325,6 +387,22 @@ PACK = PackManifest(
                 PortSpec("compare_video", PORT_VIDEO, "Сравнение 3 панели"),
             ),
             widgets=(
+                WidgetSpec(
+                    "tryon_mode",
+                    "select",
+                    "Режим примерки",
+                    default="hybrid",
+                    options=(
+                        {"value": "hybrid", "label": "Hybrid: WearAct + OpenJutsu (рекомендуемый)"},
+                        {"value": "openjutsu_full", "label": "OpenJutsu Clothes-Only (любое разрешение)"},
+                        {"value": "wearact_only", "label": "WearAct-480p только (быстрый 59s)"},
+                    ),
+                ),
+                WidgetSpec("track_text", "text", "Кого переодеть (EN, SAM3 для Hybrid/OJ)", default="person", placeholder="person / man in dark jacket"),
+                WidgetSpec("masks_npz", "text", "Готовая маска .npz (опц.)", default="", section="advanced"),
+                WidgetSpec("exclude_prompts", "text", "Не трогать (SAM3 exclude)", default="head,hair,face,hand,submachine gun,gun", section="advanced"),
+                WidgetSpec("repair_mad_threshold", "slider", "Порог авто-дорендера MAD", default=11.0, min=4.0, max=25.0, step=0.5, section="advanced"),
+                WidgetSpec("detail_contrast", "slider", "ImageDetailContrast (VHS=-0.2)", default=0.0, min=-0.5, max=0.5, step=0.05, section="advanced"),
                 WidgetSpec("width", "int", "Ширина px (0 = авто 480p)", default=0, min=0, max=1280, step=32, section="advanced"),
                 WidgetSpec("height", "int", "Высота px (0 = авто 480p)", default=0, min=0, max=1280, step=32, section="advanced"),
                 WidgetSpec("save_compare", "bool", "Сохранить 3-панельное сравнение", default=True),

@@ -1212,3 +1212,112 @@ class OpenH3RegenerateTests(unittest.TestCase):
             d_eff = plan_flow["nodes"]["d"]["compiled"]["effective"]
             self.assertEqual(d_eff["ref_image_size"], "comfy_max")
             self.assertEqual(d_eff["ref_sizes"], ["hd_2mp"])
+
+    def test_draft_lms_enhance_smart_default_and_warnings(self):
+        base = ["workflow", "--models", "models", "--prompt-file", "test.txt", "--output", "clip.mp4", "--seed", "19"]
+        with patch("sys.argv", base):
+            cli_args = workflow.parse_args()
+        self.assertEqual(cli_args.draft_lms_enhance, "auto")
+        self.assertTrue(workflow.resolve_draft_lms_enhance("auto", draft_only=True, has_assets=True))
+        self.assertTrue(workflow.resolve_draft_lms_enhance("auto", draft_only=False, has_assets=True))
+        self.assertFalse(workflow.resolve_draft_lms_enhance("auto", draft_only=False, has_assets=False))
+        self.assertTrue(workflow.resolve_draft_lms_enhance("on", draft_only=False, has_assets=False))
+        self.assertFalse(workflow.resolve_draft_lms_enhance("off", draft_only=True, has_assets=True))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            models, loras, binaries = create_assets(root)
+            cfg = {"models_dir": str(loras.parent), "extra_models_dir": str(models)}
+            with patch("studio.app.BIN_DIR", binaries):
+                auto_no_weights = compile_video_plan(
+                    VideoGenReq(prompt="Night road", seconds=5, video_pipeline="open_h3_regenerate"),
+                    cfg, {"gpu_device": 0}, is_preview=True,
+                )
+                self.assertTrue(auto_no_weights["ok"], auto_no_weights["conflicts"])
+                self.assertEqual(auto_no_weights["effective"]["draft_lms_mode"], "auto")
+                self.assertIs(auto_no_weights["effective"]["draft_lms_enhance"], False)
+                self.assertNotIn("draft_lms_double_pass", {c["id"] for c in auto_no_weights["conflicts"]})
+
+                missing_on = compile_video_plan(
+                    VideoGenReq(prompt="Night road", seconds=5, video_pipeline="open_h3_regenerate", draft_lms_enhance="on"),
+                    cfg, {"gpu_device": 0}, is_preview=True,
+                )
+                self.assertFalse(missing_on["ok"])
+                self.assertIn("draft_lms_weights", {c["id"] for c in missing_on["conflicts"]})
+
+                for rel in (workflow.TAOMATE_RESTORE_LORA, workflow.LMS_RESTORE_LORA):
+                    p = models / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.touch()
+                auto_with_weights = compile_video_plan(
+                    VideoGenReq(prompt="Night road", seconds=5, video_pipeline="open_h3_regenerate"),
+                    cfg, {"gpu_device": 0}, is_preview=True,
+                )
+                self.assertTrue(auto_with_weights["ok"], auto_with_weights["conflicts"])
+                self.assertEqual(auto_with_weights["effective"]["draft_lms_mode"], "auto")
+                self.assertIs(auto_with_weights["effective"]["draft_lms_enhance"], True)
+                self.assertNotIn("draft_lms_double_pass", {c["id"] for c in auto_with_weights["conflicts"]})
+
+                forced_on = compile_video_plan(
+                    VideoGenReq(prompt="Night road", seconds=5, video_pipeline="open_h3_regenerate", draft_lms_enhance="on"),
+                    cfg, {"gpu_device": 0}, is_preview=True,
+                )
+                self.assertTrue(forced_on["ok"], forced_on["conflicts"])
+                self.assertIs(forced_on["effective"]["draft_lms_enhance"], True)
+                self.assertIn("--draft-lms-enhance", forced_on["cmd"])
+                self.assertEqual(forced_on["cmd"][forced_on["cmd"].index("--draft-lms-enhance") + 1], "on")
+                self.assertNotIn("draft_lms_double_pass", {c["id"] for c in forced_on["conflicts"]})
+
+                forced_off = compile_video_plan(
+                    VideoGenReq(prompt="Night road", seconds=5, video_pipeline="open_h3_regenerate", draft_lms_enhance="off"),
+                    cfg, {"gpu_device": 0}, is_preview=True,
+                )
+                self.assertTrue(forced_off["ok"], forced_off["conflicts"])
+                self.assertIs(forced_off["effective"]["draft_lms_enhance"], False)
+                self.assertEqual(forced_off["cmd"][forced_off["cmd"].index("--draft-lms-enhance") + 1], "off")
+
+                # Verify --draft-only with auto invokes h3_lms_restore.py and updates draft.mp4 + draft.safetensors
+                prompt = root / "prompt.txt"
+                prompt.write_text("Night road", encoding="utf-8")
+                output = root / "standalone.mp4"
+                turbo8 = models / workflow.TURBO_8STEP_LORA
+                turbo8.parent.mkdir(parents=True, exist_ok=True)
+                turbo8.touch()
+                argv = [
+                    "workflow", "--models", str(models), "--draft-lora-dir", str(loras),
+                    "--bin", str(binaries), "--prompt-file", str(prompt), "--output", str(output),
+                    "--frames", "24", "--seed", "19", "--draft-only",
+                ]
+                with patch("sys.argv", argv):
+                    wf_args = workflow.parse_args()
+
+                calls = []
+
+                def fake_run(cmd, *, check, env):
+                    calls.append(cmd)
+                    script = Path(cmd[3]).name
+                    if script == "h3_generate_latent.py":
+                        dest = Path(cmd[cmd.index("--output") + 1])
+                        dest.mkdir()
+                        (dest / "draft.mp4").write_bytes(b"raw-mp4")
+                        (dest / "draft.safetensors").write_bytes(b"raw-latent")
+                    elif script == "h3_lms_restore.py":
+                        self.assertEqual(Path(cmd[cmd.index("--input") + 1]).read_bytes(), b"raw-mp4")
+                        Path(cmd[cmd.index("--output") + 1]).write_bytes(b"sharp-mp4")
+                        Path(cmd[cmd.index("--save-latent") + 1]).write_bytes(b"sharp-latent")
+                    else:
+                        raise AssertionError(f"Unexpected subprocess call: {cmd}")
+
+                with patch.object(workflow.importlib.util, "find_spec", return_value=object()), \
+                        patch.object(workflow.subprocess, "run", side_effect=fake_run):
+                    workflow.run(wf_args)
+
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(Path(calls[1][3]).name, "h3_lms_restore.py")
+                bundle = output.with_suffix(".regenerate")
+                self.assertEqual((bundle / "draft.mp4").read_bytes(), b"sharp-mp4")
+                self.assertEqual((bundle / "draft.safetensors").read_bytes(), b"sharp-latent")
+                manifest = json.loads((bundle / "workflow.json").read_text(encoding="utf-8"))
+                self.assertEqual(manifest["draft_lms_mode"], "auto")
+                self.assertIs(manifest["draft_lms_enhance"], True)
+                self.assertEqual(manifest["latent_sha256"], workflow.file_hash(bundle / "draft.safetensors"))

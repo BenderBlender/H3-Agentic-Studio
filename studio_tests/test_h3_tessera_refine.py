@@ -910,6 +910,268 @@ class TesseraIOAndEndToEndTests(unittest.TestCase):
             self.assertEqual(plan_r["grid"], "1x1")
             self.assertTrue(any("center-crops" in w for w in plan_r["warnings"]), plan_r["warnings"])
 
+    def test_per_tile_ref_filtering_prompt_adaptation_and_input_grain(self):
+        sofia_prompt = (
+            "subject_definitions:\n"
+            "<Subject 1> is the 3.5-meter Kärcher walking mech from <Picture 1> and <Picture 2>. "
+            "Preserve the weathered olive hull, yellow stripe and white chest K.\n"
+            "<Subject 2> is Sofia in the original artwork <Picture 6>, with her face clearly shown in the portrait crop <Picture 3>. "
+            "Preserve her red lips and headscarf. She is the sole rider.\n"
+            "<Subject 3> is the silver robot Bender from <Picture 4>. Preserve his eyes, cap and scarf. "
+            "He is the passenger in a moving cream Italian convertible.\n\n"
+            "summary:\n"
+            "[reference generation] Sofia runs the Kärcher mech as Bender whistles two notes to her.\n\n"
+            "retention_analysis:\n"
+            "<Subject 1> (in [Shot 1]): fully_preserved - mech design.\n"
+            "<Subject 2> (in [Shot 1]): fully_preserved - match the face in <Picture 3>.\n"
+            "<Subject 3> (in [Shot 1]): fully_preserved - preserve his face in the convertible.\n"
+            "<Picture 5> (in [Shot 1]): use the road layout, pale stone balustrade, sea and hillside villas.\n\n"
+            "detailed_description:\n"
+            "[Shot 1, 0.0-5.0 seconds] A continuous low 35mm anamorphic tracking shot with cold shadows.\n"
+            "0.0-2.5 seconds. A brief warm-white practical catches Sofia's eyes. Heavy steel feet run on asphalt.\n"
+            "2.5-5.0 seconds. A cream convertible draws level. In a low lateral view, Bender's silver face catches a cool reflection. "
+            "He looks toward Sofia and whistles two notes. She smiles in recognition and looks down the road.\n\n"
+            "overall_soundscape:\n"
+            "Heavy steel footfalls over coastal wind. The brief two-note whistle from Bender is distinct. No dialogue.\n\n"
+            "non_diegetic_music:\n"
+            "None."
+        )
+        ents = tess.parse_prompt_reference_entities(sofia_prompt, 6)
+        by_id = {e["id"]: e for e in ents}
+        self.assertEqual(by_id["subj_1"]["pics"], [1, 2])
+        self.assertEqual(by_id["subj_1"]["query"], "the 3.5-meter Kärcher walking mech")
+        self.assertEqual(by_id["subj_2"]["pics"], [3, 6])
+        self.assertEqual(by_id["subj_3"]["pics"], [4])
+        self.assertEqual(by_id["pic_5"]["kind"], "environment")
+        self.assertEqual(by_id["pic_5"]["pics"], [5])
+        self.assertIn("Kärcher", by_id["subj_1"]["aliases"])
+        self.assertIn("Sofia", by_id["subj_2"]["aliases"])
+        self.assertIn("Bender", by_id["subj_3"]["aliases"])
+
+        # Default CLI arg is "auto" and resolution matrix handles auto/on/off cleanly
+        parser = tess.build_arg_parser()
+        default_args = parser.parse_args(["--input", "d.mp4", "--prompt-file", "p.txt", "--output", "o.mp4"])
+        self.assertEqual(default_args.tile_ref_filter, "auto")
+        self.assertTrue(tess.resolve_tile_ref_filter_active("auto", has_runtime=True, ref_count=2, tile_count=6))
+        self.assertFalse(tess.resolve_tile_ref_filter_active("auto", has_runtime=False, ref_count=2, tile_count=6))
+        self.assertTrue(tess.resolve_tile_ref_filter_active("on", has_runtime=False, ref_count=2, tile_count=6))
+        self.assertFalse(tess.resolve_tile_ref_filter_active("off", has_runtime=True, ref_count=2, tile_count=6))
+        self.assertFalse(tess.resolve_tile_ref_filter_active("auto", has_runtime=True, ref_count=0, tile_count=6))
+        self.assertFalse(tess.resolve_tile_ref_filter_active("auto", has_runtime=True, ref_count=2, tile_count=1))
+        with self.assertRaises(ValueError):
+            tess.resolve_tile_ref_filter_active("bogus", has_runtime=True, ref_count=2, tile_count=6)
+
+        # Unstructured prompt with unbound non-env picture -> kind == "auto"
+        ents_u = tess.parse_prompt_reference_entities("A photo of <Picture 1> next to a lake <Picture 2>.", 2)
+        self.assertEqual(ents_u[0]["kind"], "auto")
+        self.assertEqual(ents_u[1]["kind"], "auto")
+
+        # Full set kept -> exact same output as baseline scene prompt
+        full_p = tess.adapt_prompt_for_tile_refs(
+            sofia_prompt, "scene", [1, 2, 3, 4, 5, 6], 6, ents, use_video_guide=True,
+        )
+        self.assertEqual(full_p, wf.ic_prompt(sofia_prompt))
+
+        # Right-hand tile [1, 2, 5] -> drops Sofia & Bender + pronoun continuations, renumbers <Picture 5> -> <Picture 3>
+        right_p = tess.adapt_prompt_for_tile_refs(
+            sofia_prompt, "scene", [1, 2, 5], 6, ents, use_video_guide=True,
+        )
+        self.assertIn("<Picture 1>", right_p)
+        self.assertIn("<Picture 2>", right_p)
+        self.assertIn("<Picture 3>", right_p)
+        self.assertNotIn("<Picture 4>", right_p)
+        self.assertNotIn("<Picture 5>", right_p)
+        self.assertNotIn("<Picture 6>", right_p)
+        self.assertIn("<Subject 1>", right_p)
+        self.assertNotIn("<Subject 2>", right_p)
+        self.assertNotIn("<Subject 3>", right_p)
+        self.assertNotIn("Bender", right_p)
+        self.assertNotIn("Sofia", right_p)
+        self.assertNotIn("He looks", right_p)
+        self.assertNotIn("She smiles", right_p)
+        self.assertNotIn("whistle from", right_p)
+        self.assertIn("35mm anamorphic tracking shot", right_p)
+        self.assertIn("Continuous shot matching <Video 1>.", right_p)
+        self.assertIn("Tile constraint:", right_p)
+
+        # Empty tile [] -> zero <Picture> or <Subject> tags left
+        empty_p = tess.adapt_prompt_for_tile_refs(
+            sofia_prompt, "scene", [], 6, ents, use_video_guide=True,
+        )
+        self.assertNotIn("<Picture", empty_p)
+        self.assertNotIn("<Subject", empty_p)
+        self.assertIn("Tile constraint:", empty_p)
+
+        # End-to-end mocked refine() with --tile-ref-filter auto and --input-grain 6
+        with _temp_dir() as tmp:
+            root = Path(tmp)
+            models, bins, draft_mp4, prompt_txt, out_dir = _create_dummy_assets(root)
+            out_dir.mkdir()
+            prompt_txt.write_text(sofia_prompt, encoding="utf-8")
+            refs = []
+            for i in range(1, 7):
+                rp = root / f"ref_{i}.png"
+                rp.write_bytes(b"stub-ref")
+                refs.append(rp)
+            canvas_sf = root / "canvas.safetensors"
+            save_np_safetensors({"video": np.zeros((24, 12, 72, 168), dtype=np.float32)}, str(canvas_sf))
+            out_mp4 = out_dir / "filtered.mp4"
+
+            seen_cmds: list[list[str]] = []
+            seen_prompts: dict[str, str] = {}
+            export_sources: list[Path] = []
+
+            def fake_probe(path, ffprobe):
+                p = Path(path)
+                if p.name.startswith("ref_"):
+                    return {"streams": [{"codec_type": "video", "width": 1024, "height": 1024}]}
+                return {"streams": [{"codec_type": "video", "width": 1344, "height": 576, "nb_frames": "39", "r_frame_rate": "24/1"}]}
+
+            def fake_run(cmd, check=True, env=None, cwd=None):
+                s_cmd = [str(x) for x in cmd]
+                seen_cmds.append(s_cmd)
+                if Path(s_cmd[0]).name == "tela.exe":
+                    pf = Path(s_cmd[s_cmd.index("--prompt") + 1].lstrip("@"))
+                    seen_prompts[pf.name] = pf.read_text(encoding="utf-8")
+                    out_p = Path(s_cmd[s_cmd.index("-o") + 1])
+                    if "--decode=off" in s_cmd:
+                        loaded = tess.load_latent_video(Path(s_cmd[s_cmd.index("--canvas") + 1]))
+                        tess.save_latent_video(out_p, loaded + 0.02)
+                    else:
+                        out_p.write_bytes(b"decoded-mp4")
+                elif Path(s_cmd[0]).name == "ffmpeg.exe":
+                    Path(s_cmd[-1]).write_bytes(b"guide-mp4")
+                return argparse.Namespace(returncode=0)
+
+            def fake_export(ffmpeg, ffprobe, rendered, source, output, count, width, height, **kw):
+                export_sources.append(Path(source))
+                output.write_bytes(b"exported-mp4")
+
+            fake_grounding = {
+                "model_dir": "mock-qwen3vl",
+                "kf_indices": [0, 24, 38],
+                "entities": ents,
+                "detections": {
+                    # Mech visible across center and slightly right (x=400..650 -> 537..873)
+                    "subj_1": {"0": [400, 100, 650, 900], "24": [400, 100, 650, 900], "38": [400, 100, 650, 900]},
+                    # Sofia only center (x=420..520 -> 564..699, stays strictly left of x=832!)
+                    "subj_2": {"0": [420, 150, 520, 450], "24": [420, 150, 520, 450], "38": [420, 150, 520, 450]},
+                    # Bender only left (x=50..320 -> 67..430)
+                    "subj_3": {"0": None, "24": [50, 200, 320, 900], "38": [50, 200, 320, 900]},
+                },
+                "elapsed_s": 0.1,
+            }
+            ns = argparse.Namespace(
+                models=models, bin=bins, input=draft_mp4, latent=None, canvas=canvas_sf,
+                prompt_file=prompt_txt, output=out_mp4, size=(2688, 1152), device=0, seed=42,
+                recipe="tessera_lms_hq6", model=None, sampler=None, knots=None, shift=None,
+                lora=[], spark="auto", spatial_tile="high_vram", tile_width=1024, tile_height=672,
+                context_border=96, seam_overlap=96, order="serpentine", placement="even",
+                anchor_x=-1, anchor_y=-1, video_ref_crop="auto", hero_rect="", hero_mask=None,
+                hero_fit="median", hero_pad=64, hero_min=896, hero_knots="", hero_lora=[],
+                hero_sampler="", dc_match="frame", frame_match="dc_transient", seed_mode="global",
+                temporal_mode="native", window_frames=124, window_overlap=22, window_blend="auto",
+                decode_mode="single", composite="latent", vae_decode="auto", video_vae=None,
+                upscaler_checkpoint=None, upscaler_tier=3, export_crf=14, export_preset="fast",
+                flat_skip=0.0, prompt_mode="scene", no_enhance_prompt=False,
+                tile_ref_filter="auto", tile_ref_pad=24, input_grain=6.0,
+                inband_guide=False, guide_release=0.8, motion_adapt=False,
+                motion_release_floor=0.0, full_qwen=False, save_latent=None, save_plan=None,
+                plan_only=False, dry_run=False, ref=refs, ref_image_size="comfy_max", ref_size=[],
+            )
+            with (
+                patch.object(tess, "probe", side_effect=fake_probe),
+                patch.object(tess, "export_video", side_effect=fake_export),
+                patch.object(tess.subprocess, "run", side_effect=fake_run),
+                patch.object(tess, "_has_vlm_grounding_runtime", return_value=True),
+                patch.object(tess, "_run_vlm_entity_grounding", return_value=fake_grounding),
+            ):
+                res = tess.refine(ns)
+
+            self.assertEqual(res["tile_ref_filter"], "auto")
+            self.assertTrue(res["tile_ref_filter_active"])
+            self.assertEqual(res["input_grain"], 6.0)
+            self.assertFalse(any("HIGH DUPLICATION RISK" in w for w in res["warnings"]), res["warnings"])
+            # Grain pre-pass runs exactly once BEFORE crop guides and uses c0s=6:c0f=t+u:c0_seed=42
+            grain_cmds = [c for c in seen_cmds if Path(c[0]).name == "ffmpeg.exe" and "noise=c0s=6:c0f=t+u:c0_seed=42" in " ".join(c)]
+            self.assertEqual(len(grain_cmds), 1)
+            crop_cmds = [c for c in seen_cmds if Path(c[0]).name == "ffmpeg.exe" and "crop=" in " ".join(c)]
+            self.assertEqual(len(crop_cmds), 6)
+            for cc in crop_cmds:
+                self.assertIn("input_luma_grain.mp4", cc[cc.index("-i") + 1])
+            # Audio mux source stays original draft_mp4
+            self.assertEqual(export_sources, [draft_mp4])
+            # Right-hand tiles (idx=2, idx=3) keep only [1, 2, 5]; left tile idx=5 keeps [4, 5]
+            routing_by_idx = {r["tile_index"]: r for r in res["tile_ref_routing"]}
+            self.assertEqual(routing_by_idx[2]["kept_pictures"], [1, 2, 5])
+            self.assertEqual(routing_by_idx[3]["kept_pictures"], [1, 2, 5])
+            self.assertEqual(routing_by_idx[5]["kept_pictures"], [4, 5])
+            # Verify tela.exe --ref count matches kept images + 1 tile guide video
+            tela_sample_cmds = [c for c in seen_cmds if Path(c[0]).name == "tela.exe" and "--decode=off" in c]
+            self.assertEqual(len(tela_sample_cmds), 6)
+            for sc, r_entry in zip(tela_sample_cmds, res["tile_ref_routing"]):
+                ref_vals = [sc[i + 1] for i, a in enumerate(sc) if a == "--ref"]
+                self.assertEqual(len(ref_vals), len(r_entry["kept_pictures"]) + 1)
+                pf_name = Path(sc[sc.index("--prompt") + 1].lstrip("@")).name
+                ptxt = seen_prompts[pf_name]
+                if r_entry["tile_index"] in (2, 3):
+                    self.assertNotIn("Bender", ptxt)
+                    self.assertNotIn("<Picture 4>", ptxt)
+                    self.assertIn("<Picture 3>", ptxt)
+
+    def test_guide_soften_cmd_and_validation(self):
+        parser = tess.build_arg_parser()
+        default_args = parser.parse_args(["--input", "d.mp4", "--prompt-file", "p.txt", "--output", "o.mp4"])
+        self.assertEqual(default_args.guide_soften, 0.0)
+        self.assertEqual(default_args.guide_soften_sigma, 2.5)
+
+        cmd_soft = tess.build_full_grain_guide_cmd(
+            Path("ffmpeg.exe"), Path("draft.mp4"), Path("out.mp4"), 124, 0.0, 42,
+            soften_blend=0.75, soften_sigma=2.5,
+        )
+        vf = cmd_soft[cmd_soft.index("-vf") + 1]
+        self.assertIn("gblur=sigma=2.5:steps=2:planes=7", vf)
+        self.assertIn("[b][orig]blend=all_mode=normal:all_opacity=0.7500", vf)
+        self.assertIn("format=yuv420p10le", vf)
+        self.assertIn("-colorspace", cmd_soft)
+        self.assertEqual(cmd_soft[cmd_soft.index("-colorspace") + 1], "bt709")
+        self.assertNotIn("noise=", vf)
+
+        cmd_clean_grain = tess.build_full_grain_guide_cmd(
+            Path("ffmpeg.exe"), Path("draft.mp4"), Path("out.mp4"), 124, 6.0, 42,
+            soften_blend=0.0, soften_sigma=2.5,
+        )
+        vf_g = cmd_clean_grain[cmd_clean_grain.index("-vf") + 1]
+        self.assertIn("noise=c0s=6:c0f=t+u:c0_seed=42", vf_g)
+        self.assertNotIn("gblur", vf_g)
+        self.assertNotIn("-colorspace", cmd_clean_grain)
+
+        with _temp_dir() as tmp:
+            root = Path(tmp)
+            models, bins, draft_mp4, prompt_txt, out_dir = _create_dummy_assets(root)
+            out_dir.mkdir()
+            ns = argparse.Namespace(
+                models=models, bin=bins, input=draft_mp4, latent=None, canvas=None,
+                prompt_file=prompt_txt, output=out_dir / "bad.mp4", size=(2688, 1152), device=0, seed=42,
+                recipe="tessera_lms_hq6", model=None, sampler=None, knots=None, shift=None,
+                lora=[], spark="auto", spatial_tile="high_vram", tile_width=1024, tile_height=672,
+                context_border=96, seam_overlap=96, order="serpentine", placement="even",
+                anchor_x=-1, anchor_y=-1, video_ref_crop="auto", hero_rect="", hero_mask=None,
+                hero_fit="median", hero_pad=64, hero_min=896, hero_knots="", hero_lora=[],
+                hero_sampler="", dc_match="frame", frame_match="dc_transient", seed_mode="global",
+                temporal_mode="native", window_frames=124, window_overlap=22, window_blend="auto",
+                decode_mode="single", composite="latent", vae_decode="auto", video_vae=None,
+                upscaler_checkpoint=None, upscaler_tier=3, export_crf=14, export_preset="fast",
+                flat_skip=0.0, prompt_mode="scene", no_enhance_prompt=False,
+                tile_ref_filter="auto", tile_ref_pad=24, input_grain=0.0,
+                guide_soften=1.5, guide_soften_sigma=2.5,
+                inband_guide=False, guide_release=0.8, motion_adapt=False,
+                motion_release_floor=0.0, full_qwen=False, save_latent=None, save_plan=None,
+                plan_only=False, dry_run=False, ref=[], ref_image_size="comfy_max", ref_size=[],
+            )
+            with self.assertRaises(ValueError):
+                tess.refine(ns)
+
 
 if __name__ == "__main__":
     unittest.main()
