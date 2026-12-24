@@ -1,0 +1,40 @@
+# Шаблон Pass 2 · Пресет «Строгая хореография» (`Strict Choreography`, на базе `005` C1/C4)
+# Когда использовать: нужно МАКСИМАЛЬНО точно повторить позы, взгляды, мимику,
+# крупность планов и склейки исходного ролика (0f дрейфа монтажа).
+# Обязательные условия:
+#   1) Pass 1 манекен A1 (1344x768, чистый авторский промпт, CFG 1.0, по одному плану <=5s!).
+#   2) Pass 2 тоже ПО ОДНОМУ ПЛАНУ в 1344x768 (window-frames=0), БЕЗ multi-cut в одном окне!
+#   3) Аудио резать отдельными WAV (s1_audio.wav..sN_audio.wav), не через file.wav:START-END!
+#   4) Профиль C1 (FL2VA+Turbo v4, 6 ш., shift=12/3) — 3.9x быстрее и резче (гибрид 2D/3D);
+#      профиль C4 (Ref2VA base_25, 25 ш., shift=6/6) — более цельный рисованный 2D-стиль (+LMS 1x).
+
+subject_definitions:
+<Subject 1>: [Персонаж 1 из <Picture 1> — дизайн, одежда, палитра.]
+<Subject 2>: [Персонаж 2 из <Picture 2> — дизайн, одежда, палитра.]
+<Subject 3>: [Персонаж 3 из <Picture 3> — дизайн, одежда, палитра.]
+<Subject 4>: [Локация из <Picture 4> — ключевые объекты и свет.]
+
+summary:
+[reference generation] Follow <Video 1> strictly frame by frame for exact character positions, pose, camera framing, head turns, eye gaze, hand/prop motion, and lip-sync timing for [DURATION] seconds (one single continuous shot, ZERO cuts). Replace RED mannequin -> <Subject 3>, WHITE mannequin -> <Subject 2>, BLUE mannequin -> <Subject 1>, green screen -> <Subject 4>. [Явно перечислите персонажей, которых НЕТ в этом плане!]
+
+retention_analysis:
+# Подсказка по выбору официальных маркеров MiniMax-H3 (при проблемах меняйте точечно!):
+# - fully_preserved     — сохранять 1:1 (идеально для дизайна героев/фона и строгой хореографии)
+# - partially_preserved — оставить основу позы/тайминга, но разрешить смену пропорций/силуэта
+# - attribute_transfer  — перенести ТОЛЬКО атрибуты (движение/взгляд) с манекена на нового героя
+# - weak_reference      — только общая идея (переводит в режим «Свободная анимация»!)
+<Video 1> (frame-by-frame pose, blocking, camera framing, eye gaze, and lip-sync timing): attribute_transfer - transfer exact motion, head turns, gaze direction, and timing from the colored mannequins in <Video 1> onto <Subject 1>, <Subject 2>, and <Subject 3> while discarding all plaster textures, bald heads, and green screen pixels.
+<Subject 1> (appears in [Shot 1] / absent): fully_preserved - exact design and costume from <Picture 1>.
+<Subject 2> (appears in [Shot 1] / absent): fully_preserved - exact design and costume from <Picture 2>.
+<Subject 3> (appears in [Shot 1] / absent): fully_preserved - exact design and costume from <Picture 3>.
+<Subject 4> (appears in [Shot 1]): fully_preserved - exact environment and lighting from <Picture 4>.
+<Audio 1>: reference - match exact speech cadence and onset timing from <Audio 1>. (Используйте fully_copy только если язык и голос оригинала копируются 1:1.)
+
+detailed_description:
+Single continuous theatrical animated [тип плана: medium two-shot / tight close-up / wide OTS / reverse OTS] inside <Subject 4> (zero cuts, zero collage borders, zero text). [Точное описание движений и взглядов строго по манекену <Video 1> без выдуманных новых поз.]
+
+overall_soundscape:
+[Соответствующие звуки действия и реплики, синхронизированные с <Audio 1>.]
+
+non_diegetic_music:
+[Опционально; добавьте, если нужна цельная кино-атмосфера в каждом плане.]

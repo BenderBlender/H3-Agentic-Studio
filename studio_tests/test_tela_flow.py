@@ -1215,8 +1215,8 @@ class TelaFlowCoreTests(unittest.TestCase):
         from tela_flow.templates import list_templates
 
         reg = FlowRegistry()
-        self.assertEqual(len(reg.list_packs()), 13)
-        self.assertEqual(len(reg.list_nodes()), 35)
+        self.assertEqual(len(reg.list_packs()), 15)
+        self.assertEqual(len(reg.list_nodes()), 40)
         self.assertEqual(reg._load_errors, {})
 
         # Verify new MaskVidExperiments standalone CPU nodes compile cleanly
@@ -1241,7 +1241,27 @@ class TelaFlowCoreTests(unittest.TestCase):
         self.assertEqual(unc["errors"], [])
 
         tpls = list_templates(reg)
-        self.assertEqual(len(tpls), 33)
+        self.assertEqual(len(tpls), 38)
+        for tid in ("desmear.hyro_v3", "desmear.derope", "desmear.retime"):
+            spec = reg.get_node(tid)
+            self.assertIsNotNone(spec, f"Missing node {tid}")
+            c_bundle = spec.compile({}, {"bundle": {"pending": True}}, {})
+            self.assertEqual(c_bundle["errors"], [], f"{tid} bundle errors: {c_bundle['errors']}")
+            c_video = spec.compile({}, {"video": {"pending": True}}, {})
+            self.assertEqual(c_video["errors"], [], f"{tid} video errors: {c_video['errors']}")
+        for tpl_id in ("temporal_desmear_hyro_fast", "temporal_desmear_derope_fast", "temporal_desmear_retime_hq"):
+            tpl = next(t for t in tpls if t["id"] == tpl_id)
+            self.assertTrue(tpl["ready"], f"Template {tpl_id} not ready: {tpl['missing']}")
+        mm_c = reg.get_node("mannequin.master").compile(
+            {"color_scheme": "red_white_blue", "precolor": "off"},
+            {"video": {"pending": True}}, {},
+        )
+        self.assertEqual(mm_c["errors"], [])
+        mp_c = reg.get_node("mannequin.to_previz").compile(
+            {"size": "1344x768", "ref_size": "match", "lms_preset": "ours_taomate_ref"},
+            {"mannequin": {"pending": True}, "prompt": {"pending": True}, "references": [{"abs_path": "a.png"}]}, {},
+        )
+        self.assertEqual(mp_c["errors"], [])
         obj_tpl = next(t for t in tpls if t["id"] == "object_swap_openjutsu_hybrid_15s")
         self.assertEqual(obj_tpl["graph"]["nodes"]["sam3"]["params"]["replace_mode"], "flat_grey")
         self.assertEqual(obj_tpl["graph"]["nodes"]["sam3"]["params"]["work_size"], "1344x576")

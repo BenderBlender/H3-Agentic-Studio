@@ -79,7 +79,7 @@ std::string usage_text() {
       "                   [--cuda-graph off|on|auto] [--capture-hessians <dir>] [--crf <0..51>] [--pix-fmt yuv420p|yuv444p]\n"
       "                   [-o out.mp4|out.png|folder/] [--name <template>]\n"
       "       tela render --request request.safetensors -o latent.safetensors [--quant <part>=<type> ...] [--key value ...]\n"
-      "       tela refmod --ref <path>[:<size>] ... -o <name|path> [--name <label>] [--mask <path>] [--concept <type>] [--description <text>] [--retention <0..1|preset>] [--dtype f32|f16|bf16] [--models <dir>] [--device <n>]\n"
+      "       tela refmod --ref <path>[:<size>] ... -o <name|path> [--name <label>] [--mask <path>] [--concept <type>] [--description <text>] [--retention <0..1|preset>] [--curve <dir>:<shape>[:<0..1>]|<preset>] [--dtype f32|f16|bf16] [--models <dir>] [--device <n>]\n"
       "       tela serve [--models <dir>] [--checkpoint <file> | --preset <file>] [--port 8765 | --listen 127.0.0.1:8765] [--crf <0..51>] [--pix-fmt yuv420p|yuv444p] [--key value ...]\n"
       "       tela doctor [--json] [--device <n>] [--models <dir>]\n"
       "       tela quantize --in <checkpoint> -o <out.safetensors> [--format int4|nvfp4] [--act-scales <file>] [--hessians <dir>] [--hadamard none|16] [--lora ...] [--models <dir>] [--device <n>]\n"
@@ -89,7 +89,7 @@ std::string usage_text() {
       "       attn=fp4|fp8|int8  attn-dense=f16|fp4|fp8|int8  attn-sparse=fp4|fp8|int8\n"
       "       vae-video-enc=int8|fp16  vae-video-dec=int8|int8:bf16|int4  text=auto|int8|int4|w4a8|nvfp4|nvfp4a8  (default: auto)\n"
       "ref:   --ref-tokens full|codec[:drop]|pcrg[:drop[:sigma]] [--ref-mask <path|off>] [--ref-vlm-drop on|off] [--ref-cache off|auto|dna|dna:<steps>]\n"
-      "       --refmod <name|path>[:strength[:copies]] (bare names search model roots; writes go to $TELA_MODELS/refmods/)\n"
+      "       --refmod <name|path>[:strength[:copies]] [--refmod-curve <dir>:<shape>[:<0..1>]|<preset>|none] (bare names search model roots; writes go to $TELA_MODELS/refmods/)\n"
       "vram:  --vram-budget <auto|6gb|8gb|12gb|16gb|24gb|<MiB>mb|<GiB>gb> [--qkv-chunk <auto|off|N>] [--preload-codecs on|off]\n"
       "       [--window-frames <0|n>] [--window-overlap <0|n>] [--window-rope local|global] [--window-blend auto|average|pin]\n"
       "output: omit -o (or pass a folder) to auto-name inside $TELA_OUTPUT_DIR (default: ~/tela-output/) using --name / $TELA_OUTPUT_NAME; never overwrites unless TELA_OVERWRITE=1\n"
@@ -314,6 +314,12 @@ RefModCli parse_refmod_cli(const std::vector<std::string>& args) {
         rm.config.retention = parse_flag_float(key, val);
         if (!(rm.config.retention >= 0.f && rm.config.retention <= 1.f)) usage("--retention must be in [0, 1]");
       }
+    } else if (key == "curve") {
+      const std::string val = cur.need(key, eq);
+      const std::string low = cli::ascii_lower(val);
+      if (low == "none" || low == "off") rm.config.frame_curve = {};
+      else if (const auto parsed = refmod::parse_curve_spec(val)) rm.config.frame_curve = *parsed;
+      else usage("--curve wanted <direction>:<shape>[:<0..1>] or flat|fade_in|fade_out|bump|dip|none");
     } else if (key == "max-seconds") {
       rm.config.max_seconds = parse_flag_float(key, cur.need(key, eq));
       if (!(rm.config.max_seconds > 0.0)) usage("--max-seconds must be positive");

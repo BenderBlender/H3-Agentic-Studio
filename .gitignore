@@ -3,6 +3,7 @@ _build/
 build*/
 bin/
 bin_backup_v0.5.8/
+bin_retime/
 lib/
 *.exe
 *.dll
@@ -17,6 +18,7 @@ lib/
 # Model weights, media & caches
 work/
 _tmp/
+_Reference/
 *.safetensors
 *.mp4
 !docs/assets/*.mp4

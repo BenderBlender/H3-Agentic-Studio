@@ -795,7 +795,8 @@ void encode_canvas_stage(h3_engine& e, RenderState& s, Codecs& codecs, h3_output
   out.encode_ms += since_ms(c0);
 }
 
-std::vector<RefModBlock> load_refmod_blocks(std::span<const refmod::Spec> specs, bool allow_audio) {
+std::vector<RefModBlock> load_refmod_blocks(std::span<const refmod::Spec> specs, bool allow_audio,
+                                             const std::optional<refmod::CurveSpec>& curve_override) {
   std::vector<RefModBlock> blocks;
   int total_tokens = 0;
   for (const refmod::Spec& spec : specs) {
@@ -803,7 +804,7 @@ std::vector<RefModBlock> load_refmod_blocks(std::span<const refmod::Spec> specs,
     const std::vector<refmod::Item> items = refmod::load(spec.path, spec.filter);
     for (const refmod::Item& item : items) {
       if (item.kind == refmod::Kind::audio && !allow_audio) continue;
-      const std::optional<std::vector<float>> weakened = refmod::weaken(item, spec.strength);
+      const std::optional<std::vector<float>> weakened = refmod::weaken(item, spec.strength, curve_override);
       if (!weakened) continue;
       for (int c = 0; c < spec.copies; ++c) {
         blocks.push_back(RefModBlock{item.kind, item.t, item.h, item.w, *weakened});
@@ -909,7 +910,7 @@ void encode_and_pack(h3_engine& e, RenderState& s, h3_outputs& out) {
   if (!e.options.refmods.empty()) {
     const bool allow_audio =
         e.model.weights.has_audio && s.eff_pack.audio_mode != AudioMode::none && s.eff.frames != 1;
-    s.refmod_blocks = load_refmod_blocks(e.options.refmods, allow_audio);
+    s.refmod_blocks = load_refmod_blocks(e.options.refmods, allow_audio, e.options.refmod_curve);
     s.eff_pack.visual_refmod_count = int(std::count_if(
         s.refmod_blocks.begin(), s.refmod_blocks.end(),
         [](const RefModBlock& b) { return b.kind != refmod::Kind::audio; }));
@@ -1372,6 +1373,7 @@ refmod::Item encode_refmod_source(const RefModSource& src, const Options& opts, 
   item.mode = "encode";
   item.description = cfg.description;
   item.retention = std::clamp(cfg.retention, 0.0f, 1.0f);
+  item.frame_curve = cfg.frame_curve;
   item.concept_type = cfg.concept_type.empty() ? (src.kind == refmod::Kind::audio ? "voice" : "generic")
                                                : cfg.concept_type;
   if (src.kind == refmod::Kind::image) {

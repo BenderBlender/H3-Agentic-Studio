@@ -132,7 +132,7 @@
   }
   ul { margin: 4px 0 8px 0; padding-left: 18px; }
   li { margin-bottom: 3px; }
-  a {color:#164b78;break-inside:avoid} td code {overflow-wrap:anywhere;font-size:7.2pt} th:first-child{width:24%} th:last-child{width:34%} table{font-size:7.8pt;table-layout:fixed;margin:5px 0 6px 0} th, td {padding: 3px 5px;} td{font-size:7.5pt;line-height:1.28} .tree{font-size:7.9pt;line-height:1.30;padding:8px 10px;} .prompt-box{font-size:8.4pt;padding:6px 10px;margin:5px 0;} h2 {margin: 9px 0 4px 0;} th:nth-child(3){width:13%} .badge{padding:1px 3px;font-size:7.0pt} h2 code {overflow-wrap:anywhere} #samples{break-inside:avoid} .hero{padding:13px 16px;margin-bottom:9px} .card{padding:7px 10px} ul{margin:2px 0 4px 0}
+  a {color:#164b78;break-inside:avoid} td code {overflow-wrap:anywhere;font-size:6.4pt} th:first-child{width:23%} th:last-child{width:38%} table{font-size:6.8pt;table-layout:fixed;margin:3px 0 4px 0} th, td {padding: 2px 4px;} td{font-size:6.5pt;line-height:1.18} .tree{font-size:7.6pt;line-height:1.28;padding:7px 9px;} .prompt-box{font-size:8.3pt;padding:6px 10px;margin:5px 0;} h2 {margin: 6px 0 3px 0;font-size:11pt} h3{font-size:9.3pt;margin:4px 0 2px 0} th:nth-child(3){width:12%} th:nth-child(4){width:13%} .badge{padding:1px 3px;font-size:6.3pt} h2 code {overflow-wrap:anywhere} #samples{break-inside:avoid;margin-top:4px} .hero{padding:9px 14px;margin-bottom:5px} .hero h1{font-size:15.5pt;margin-bottom:3px} .hero p{font-size:8.6pt} .card{padding:5px 8px;font-size:8.3pt;line-height:1.30} ul{margin:1px 0 2px 0}
 </style>
 </head>
 <body>
@@ -226,10 +226,10 @@
     </tr>
     <tr>
       <td><strong>08</strong><br><a href="../08_tessera_and_sam3_refinement/README_RU.pdf"><code>08_tessera_and_<wbr>sam3_refinement/</code></a></td>
-      <td>Tessera <code>B4p</code>, <code>Motion_Repair 0.5</code>, <code>tile_safe</code> и <code>SAM3</code></td>
-      <td><span class="badge">ACTIVE v1.0</span></td>
+      <td>Tessera <code>HQ6</code>, <code>Motion_Repair 0.5</code>, <code>tile_safe</code> и <code>SAM3</code></td>
+      <td><span class="badge">ACTIVE v1.2</span></td>
       <td>Неон, Астра 6.3, Studio / Flow</td>
-      <td>Эталон 2K <strong><code>B4p</code></strong> (<code>σ=0.90→0</code>, Spark OFF), <strong><code>Motion_Repair 0.5</code></strong> <em>(предупреждать про сдвиг траектории камеры!)</em>, pre-flight сводка улучшайзеров, защита <code>tile_safe</code> против дубликатов (<code>001_robbie_dream</code>), пределы <code>X2 VAE</code> и <code>SAM3</code> плавающая маска.</td>
+      <td>Эталон 2K <strong><code>Tessera HQ6</code></strong> (<code>σ=0.90→0</code>, <code>--tile-ref-filter auto</code>, <strong><code>--audio-mode auto</code></strong>, <strong><code>--enhance-style</code></strong>, Spark OFF), <strong><code>Motion_Repair 0.5</code></strong> <em>(предупреждать про сдвиг траектории камеры!)</em>, pre-flight сводка улучшайзеров, защита <code>tile_safe</code> против дубликатов (<code>001_robbie_dream</code>), пределы <code>X2 VAE</code> и <code>SAM3</code> плавающая маска (<strong><code>--audio-mode auto</code> + <code>areverse</code></strong>).</td>
     </tr>
     <tr>
       <td><strong>09</strong><br><a href="../09_character_and_garment_swap/README_RU.pdf"><code>09_character_and_<wbr>garment_swap/</code></a></td>
@@ -245,11 +245,25 @@
       <td>Неон, Астра 6.3, Studio</td>
       <td>Засада/вживление нового персонажа без маски (<code>Ref2VA INT8 base_25</code>, <code>121f</code>, <code>--audio generate</code>), ночной цветокор + <code>ISO-6400</code> и V/H/S-глитч с криками (<code>leaf_zombie_ambush</code>).</td>
     </tr>
+    <tr>
+      <td><strong>11</strong><br><a href="../11_mannequin_master/README_RU.pdf"><code>11_mannequin_<wbr>master/</code></a></td>
+      <td><code>Mannequin Master</code> (<code>#00B140</code>) → превиз + <code>LMS 1×</code></td>
+      <td><span class="badge">ACTIVE v2.3</span></td>
+      <td>Неон, Астра 6.3, Tela Flow / Studio</td>
+      <td><code>D1</code>, <code>A1+C1w/C4w</code>, <code>LMS 1×</code> (<code>audio=input</code>), кривые <strong><code>RefMod</code></strong>, <strong>сетка <code>5+17k</code></strong> и <strong>тест драки <code>005</code></strong> (выбирать/комбинировать <code>1Б+LMS</code>, <code>1А</code>, <code>3-C1</code>; <code>3-C4</code> с оговоркой; <code>Depth</code> в резерве). <a href="file:///V:/Tela_Output/Knowledge_Base_Demos/11_mannequin_master/Compare_Fight_Motion_Lock.html">Драка (V:)</a> · <a href="file:///V:/Tela_Output/Knowledge_Base_Demos/11_mannequin_master/Compare_Mannequin_Master.html">Общая</a>.</td>
+    </tr>
+    <tr>
+      <td><strong>12</strong><br><a href="../12_temporal_desmear/README_RU.pdf"><code>12_temporal_<wbr>desmear/</code></a></td>
+      <td>Темпоральный де-смир H3 (без ComfyUI)</td>
+      <td><span class="badge">ACTIVE v1.1</span></td>
+      <td>Неон, Астра 6.3, Studio / Flow</td>
+      <td>Лестница <strong>Ступень 1</strong> (<code>HyRo34 V3</code> <strong>NC</strong> / <code>De-RoPE</code> коммерч., <code>6–9 мин</code>) &rarr; <strong>Ступень 2</strong> (<code>ReTime + vae_roundtrip</code>, <code>12–29 мин</code>, <code>h3_1_5mp &times;2</code>). <code>temporal_desmear_runner.py</code>, Flow <code>15/40/38</code> (<code>desmear.*</code>), Studio <code>/api/temporal-desmear/*</code>. <a href="file:///V:/Tela_Output/Knowledge_Base_Demos/12_temporal_desmear/Compare_Temporal_Desmear.html">Витрина на V:</a>.</td>
+    </tr>
   </tbody>
 </table>
-<div class="grid2" id="samples" style="margin-top:8px">
-<a href="../01_previz_blocking_animation/examples/experiment_showcase.html"><img style="width:100%;height:78px;object-fit:contain;display:block;margin-bottom:3px;background:#f1f5f9" src="../01_previz_blocking_animation/examples/11_1344_v4fl_marked.jpg" alt="Превиз v4fl_marked 1344x576"><b>01 · Открыть витрину v4fl_marked (1344 &amp; 2K)</b></a>
-<a href="../02_narrated_2d_cartoon/examples/board.html"><img style="width:100%;height:78px;object-fit:cover;display:block;margin-bottom:3px" src="../02_narrated_2d_cartoon/examples/slip.jpg" alt="Потеря опоры"><b>02 · Разобрать сцену по кадрам</b></a>
+<div class="grid2" id="samples">
+<a href="../01_previz_blocking_animation/examples/experiment_showcase.html"><img style="width:100%;height:56px;object-fit:contain;display:block;margin-bottom:2px;background:#f1f5f9" src="../01_previz_blocking_animation/examples/11_1344_v4fl_marked.jpg" alt="Превиз v4fl_marked 1344x576"><b style="font-size:7.6pt">01 · Открыть витрину v4fl_marked (1344 &amp; 2K)</b></a>
+<a href="../02_narrated_2d_cartoon/examples/board.html"><img style="width:100%;height:56px;object-fit:cover;display:block;margin-bottom:2px" src="../02_narrated_2d_cartoon/examples/slip.jpg" alt="Потеря опоры"><b style="font-size:7.6pt">02 · Разобрать сцену по кадрам</b></a>
 </div>
 
 <h2 style="break-before:page;margin-top:0">3. Структура директории <code>M:\Neyrosety\Tela_MiniMax-H3\knowledge_base</code></h2>
@@ -268,9 +282,11 @@
 ├── 05_blender_to_web/                 ← Скилл #05 · blender-by-parts + blender-to-web
 ├── 06_anymachine_rigs_and_shots/      ← Скилл #06 · AnyMachine (0–1 риги) + Spinner шот
 ├── 07_banodoco_hivemind/              ← Скилл #07 · Banodoco Hivemind (read-only поиск по H3)
-├── 08_tessera_and_sam3_refinement/    ← Скилл #08 · Tessera B4p, Motion_Repair 0.5, tile_safe и SAM3
+├── 08_tessera_and_sam3_refinement/    ← Скилл #08 · Tessera HQ6, Motion_Repair 0.5, tile_safe и SAM3 (--audio-mode auto)
 ├── 09_character_and_garment_swap/     ← Скилл #09 · Замена персонажа (12 систем), Try-On v3.2 и WearAct-480p
-└── 10_ref2va_scene_injection_and_glitch/ ← Скилл #10 · Внедрение героя в видео (Ref2VA), ночной грейд и глитч</div>
+├── 10_ref2va_scene_injection_and_glitch/ ← Скилл #10 · Внедрение героя в видео (Ref2VA), ночной грейд и глитч
+├── 11_mannequin_master/                 ← Скилл #11 · Mannequin Master (#00B140 манекены → превиз + LMS 1×)
+└── 12_temporal_desmear/                 ← Скилл #12 · Де-смир H3 (ReTime, HyRo34 V3 NC, De-RoPE; без ComfyUI)</div>
 
 <h2>4. Разделение дисков и обязательные правила</h2>
 <div class="card warn">

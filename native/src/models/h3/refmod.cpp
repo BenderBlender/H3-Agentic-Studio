@@ -390,6 +390,32 @@ std::optional<CurveSpec> parse_legacy_curve(std::string_view text) {
   return std::nullopt;
 }
 
+std::optional<CurveSpec> parse_curve_spec(std::string_view text) {
+  if (text.empty()) return std::nullopt;
+  if (const auto legacy = parse_legacy_curve(text)) return legacy;
+  const std::size_t c1 = text.find(':');
+  if (c1 == std::string_view::npos) return std::nullopt;
+  const std::size_t c2 = text.find(':', c1 + 1);
+  if (c2 != std::string_view::npos && text.find(':', c2 + 1) != std::string_view::npos) return std::nullopt;
+  const std::string_view dir_sv = text.substr(0, c1);
+  const std::string_view shape_sv = text.substr(c1 + 1, c2 == std::string_view::npos ? std::string_view::npos : c2 - c1 - 1);
+  const auto dir = parse_curve_direction(dir_sv);
+  const auto shape = parse_curve_shape(shape_sv);
+  if (!dir || !shape) return std::nullopt;
+  float val = 1.0f;
+  if (c2 != std::string_view::npos) {
+    const std::string_view val_sv = text.substr(c2 + 1);
+    if (val_sv.empty()) return std::nullopt;
+    try {
+      val = parse::number<float>("curve", text, val_sv);
+    } catch (const std::exception&) {
+      return std::nullopt;
+    }
+    if (!std::isfinite(val) || val < 0.0f || val > 1.0f) return std::nullopt;
+  }
+  return CurveSpec{*dir, *shape, val, true};
+}
+
 double ease(CurveShape shape, double x) {
   switch (shape) {
     case CurveShape::linear: return x;

@@ -1079,6 +1079,197 @@
           <span id="swapSuiteStatus" class="sub"></span>
         </div>
       </div>
+      <div class="card" id="mannequinMasterCard" style="margin-top:8px;border-color:rgba(16,185,129,.45);background:rgba(6,78,59,.08);">
+        <div class="step-hd" style="margin-bottom:6px;">
+          <div class="step-t"><span class="badge b-green">Skill #11</span>Mannequin Master (#00B140)</div>
+          <div style="display:flex;gap:6px;">
+            <a class="btn btn-sm" href="/api/mannequin/demos/Compare_Mannequin_Master.html" target="_blank">Витрина тестов (HTML)</a>
+            <a class="btn btn-sm" href="/flow" target="_blank">Tela Flow (15/40/38)</a>
+          </div>
+        </div>
+        <div class="g2" style="gap:8px;">
+          <div>
+            <div class="lbl">Схема ролей (Pass 1)</div>
+            <select id="mmColorScheme">
+              <option value="red_white_blue">3 цвета (RED / WHITE / BLUE)</option>
+              <option value="red_white">2 цвета (RED / WHITE)</option>
+            </select>
+          </div>
+          <div>
+            <div class="lbl">Пост-проход (Pass 3) / Размер</div>
+            <div style="display:flex;gap:6px;">
+              <select id="mmLmsPreset" style="flex:1;">
+                <option value="ours_taomate_ref">LMS 1x (ours_taomate_ref)</option>
+                <option value="author_lms">author_lms (1.0)</option>
+                <option value="author_lms_13">author_lms_13 (1.3)</option>
+                <option value="off">Без LMS</option>
+              </select>
+              <input type="text" id="mmSize" value="auto" style="width:92px;" placeholder="896x512" />
+            </div>
+            <div style="display:flex;gap:6px;margin-top:6px;">
+              <select id="mmLmsPromptPreset" style="flex:1;" onchange="onMmLmsPromptPresetChange(this.value)">
+                <option value="author_photo">Промпт LMS: авторский (фото)</option>
+                <option value="cartoon_2d">2D-мультфильм</option>
+                <option value="stylized_3d">3D / CGI</option>
+                <option value="neutral_preserve">Нейтральный (стиль)</option>
+                <option value="preserve_dialogue">Диалоги / липсинк</option>
+                <option value="custom">Свой промпт</option>
+              </select>
+              <select id="mmLmsAudioMode" style="width:128px;">
+                <option value="auto">Звук: авто</option>
+                <option value="input">Из драфта</option>
+                <option value="none">Без звука</option>
+                <option value="generate">generate</option>
+              </select>
+            </div>
+            <textarea id="mmLmsPrompt" rows="2" style="width:100%;margin-top:6px;" placeholder="Свой промпт для LMS (пусто = выбранный пресет)..."></textarea>
+          </div>
+        </div>
+        <div id="mmStatusHint" class="sub" style="margin-top:6px;">Проверка готовности Mannequin Master...</div>
+        <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="btn btn-sm btn-blue" onclick="launchMannequinPass1()">Pass 1: в манекены</button>
+          <button type="button" class="btn btn-sm" onclick="launchMannequinFixRed()">BT.709 fix_red</button>
+          <button type="button" class="btn btn-sm" onclick="launchMannequinToPreviz()">Pass 2+3: в мульт-превиз</button>
+          <span id="mmRunStatus" class="sub"></span>
+        </div>
+      </div>
+      <div class="card" id="temporalDesmearCard" style="margin-top:8px;border-color:rgba(14,165,233,.45);background:rgba(12,74,110,.08);">
+        <div class="step-hd" style="margin-bottom:6px;flex-wrap:wrap;gap:6px;">
+          <div class="step-t"><span class="badge b-blue">Skill #12</span>Темпоральный де-смир (1-4-4-4, без ComfyUI)</div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <a class="btn btn-sm" href="/api/temporal-desmear/demos/Compare_Temporal_Desmear.html" target="_blank">Витрина демо-видео</a>
+            <a class="btn btn-sm" href="/api/temporal-desmear/demos/Compare_Blind.html" target="_blank">Слепой тест</a>
+            <a class="btn btn-sm" href="/api/temporal-desmear/demos/REPORT.html" target="_blank">Отчёт</a>
+          </div>
+        </div>
+        <div class="sub" style="margin-bottom:8px;line-height:1.45;">
+          Лестница выбора: <b>Ступень 1</b> (~6–9 мин: HyRo34 V3 [NC] / De-RoPE [коммерч., искры]) &rarr;
+          <b>Ступень 2</b> (~12–29 мин: ReTime + 3D VAE). Запускать на <b>1&times; черновике</b> ДО 2K Tessera HQ6 / RelayVSR &times;2.
+        </div>
+        <div class="g2" style="gap:8px;">
+          <div>
+            <div class="lbl">Система (по лестнице эскалации)</div>
+            <select id="tdSystemSel" onchange="onTdSystemChange()"></select>
+          </div>
+          <div>
+            <div class="lbl">Видео 1&times; (пусто = загруженное видео ниже)</div>
+            <input type="text" id="tdVideoOverride" placeholder="путь к .mp4 (авто-поиск .safetensors или encode ~2 с)" />
+          </div>
+        </div>
+        <div id="tdSystemHint" class="sub" style="margin-top:6px;padding:6px 8px;border-radius:6px;background:rgba(15,23,42,.35);line-height:1.45;">Загрузка систем де-смира...</div>
+        <details style="margin-top:8px;" open>
+          <summary style="cursor:pointer;font-size:12px;font-weight:600;margin-bottom:6px;">Регулировки (тонкая настройка)</summary>
+          <div class="g3" style="gap:6px;margin-bottom:6px;">
+            <div>
+              <div class="lbl">Размер реф-картинок</div>
+              <select id="tdRefSize">
+                <option value="comfy_max">comfy_max (:max, по умолч.)</option>
+                <option value="h3_1_5mp">h3_1_5mp (быстрее &times;2 на ReTime)</option>
+                <option value="hd_2mp">hd_2mp (2.0 MP)</option>
+                <option value="comfy_match">comfy_match</option>
+              </select>
+            </div>
+            <div>
+              <div class="lbl">Seed</div>
+              <input type="number" id="tdSeed" class="mono" value="24124" />
+            </div>
+            <div style="display:flex;align-items:flex-end;padding-bottom:6px;">
+              <label style="display:flex;gap:5px;align-items:center;font-size:12px;cursor:pointer;">
+                <input type="checkbox" id="tdSaveCompare" checked /> До | После MP4
+              </label>
+            </div>
+          </div>
+          <div id="tdKnobsHyro" class="g3" style="gap:6px;">
+            <div>
+              <div class="lbl">Режим расширения</div>
+              <select id="tdHyroMode">
+                <option value="auto_adaptive_4x">auto_adaptive_4x (2.4&times;)</option>
+                <option value="auto_adaptive_4x_bursts">auto_adaptive_4x_bursts (1.85&times;)</option>
+                <option value="full_2x">full_2x</option>
+                <option value="full_3x">full_3x</option>
+                <option value="full_4x">full_4x</option>
+              </select>
+            </div>
+            <div>
+              <div class="lbl">Шаги Pass 2</div>
+              <select id="tdHyroPass2">
+                <option value="distilled_2step">2 шага (0.80&rarr;0.42&rarr;0)</option>
+                <option value="distilled_1step_desmear">1 шаг (0.75&rarr;0, быстрее)</option>
+              </select>
+            </div>
+            <div>
+              <div class="lbl">Лимит средн. растяжения</div>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <input type="number" id="tdHyroMaxAvg" class="mono" value="2.4" step="0.1" min="1.2" max="3.0" style="width:68px;" />
+                <label style="display:flex;gap:4px;align-items:center;font-size:11.5px;cursor:pointer;"><input type="checkbox" id="tdHyroFreeze1x" checked /> 1&times; mask</label>
+              </div>
+            </div>
+          </div>
+          <div id="tdKnobsDerope" class="g3 hidden" style="gap:6px;">
+            <div>
+              <div class="lbl">Профиль De-RoPE</div>
+              <select id="tdDeropeProfile">
+                <option value="author_pika">author_pika (3 шага)</option>
+                <option value="author_ref2va_turbo4">author_ref2va_turbo4</option>
+                <option value="legacy_turbo8">legacy_turbo8</option>
+              </select>
+            </div>
+            <div>
+              <div class="lbl">Оракул / метрика</div>
+              <div style="display:flex;gap:4px;">
+                <select id="tdOraclePreset" style="flex:1;">
+                  <option value="balanced">balanced</option>
+                  <option value="max_quality">max_quality</option>
+                  <option value="economy">economy</option>
+                </select>
+                <select id="tdOracleMode" style="flex:1;">
+                  <option value="value_d3">value_d3</option>
+                  <option value="camvalue_d3">camvalue_d3</option>
+                  <option value="trajectory_d3">trajectory_d3</option>
+                  <option value="value_d1">value_d1</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <div class="lbl">Inject / Звук</div>
+              <div style="display:flex;gap:4px;">
+                <input type="number" id="tdInject" class="mono" value="0.48" step="0.02" min="0.2" max="0.85" style="width:64px;" />
+                <select id="tdAudioOutput" style="flex:1;">
+                  <option value="pass1">pass1 (ориг.)</option>
+                  <option value="seeded_foley">seeded_foley</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          <div id="tdKnobsRetime" class="g3 hidden" style="gap:6px;">
+            <div>
+              <div class="lbl">Пост-обработка</div>
+              <select id="tdRetimePost">
+                <option value="vae_roundtrip">vae_roundtrip (&#8470;1)</option>
+                <option value="flow_bilateral">flow_bilateral (мягкий фон)</option>
+                <option value="raw">raw (сырой 1-1-1-1)</option>
+              </select>
+            </div>
+            <div>
+              <div class="lbl">Denoise (SplitSigmas)</div>
+              <input type="number" id="tdDenoise" class="mono" value="0.60" step="0.05" min="0.25" max="1.00" />
+            </div>
+            <div>
+              <div class="lbl">Окно c/b/a &amp; 1-й кадр</div>
+              <div style="display:flex;gap:3px;align-items:center;">
+                <input type="number" id="tdCommit" class="mono" value="4" min="2" max="8" style="width:40px;" title="commit" />
+                <input type="number" id="tdBefore" class="mono" value="2" min="1" max="4" style="width:40px;" title="before" />
+                <input type="number" id="tdAfter" class="mono" value="2" min="1" max="4" style="width:40px;" title="after" />
+                <label style="font-size:11px;display:flex;gap:3px;align-items:center;cursor:pointer;"><input type="checkbox" id="tdPreserveFirst" checked /> f0</label>
+              </div>
+            </div>
+          </div>
+        </details>
+        <div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-blue" onclick="launchTemporalDesmear()">Запустить де-смир</button>
+          <span id="tdRunStatus" class="sub"></span>
+        </div>
+      </div>
       </div>
       <div class="card">
         <div class="step-hd"><div class="step-t"><span class="step-n">1</span>选模式并上传素材</div></div>
@@ -1316,6 +1507,25 @@
               <option value="ours_taomate_ref" selected data-i18n-key="Ours · canvas+ref (TaoMate + LMS 0.85)">Ours · canvas+ref (TaoMate + LMS 0.85)</option>
               <option value="author_lms" data-i18n-key="Author Fixed · AddGuide (LMS 1.0, source color)">Author Fixed · AddGuide (LMS 1.0, source color)</option>
               <option value="author_lms_13" data-i18n-key="Author Fixed · AddGuide (LMS 1.3, max sharp)">Author Fixed · AddGuide (LMS 1.3, max sharp)</option>
+            </select>
+          </label>
+          <label class="lbl"><span data-i18n-key="LMS Prompt Preset">LMS Prompt Preset</span>
+            <select id="bDraftLmsPromptPreset" onchange="setDraftLmsPromptPreset(this.value)">
+              <option value="author_photo" selected>Author · Photorealistic (default)</option>
+              <option value="cartoon_2d">2D Cartoon / Hand-painted</option>
+              <option value="stylized_3d">Stylized 3D / CGI</option>
+              <option value="neutral_preserve">Neutral (keep original style)</option>
+              <option value="preserve_dialogue">Dialogue / Lip-sync</option>
+              <option value="custom">Custom prompt</option>
+            </select>
+          </label>
+          <textarea id="bDraftLmsPrompt" rows="2" style="width:100%;margin-bottom:6px;" oninput="setDraftLmsPrompt(this.value)" placeholder="Leave empty for the selected preset, or write your own LMS prompt..."></textarea>
+          <label class="lbl"><span data-i18n-key="LMS Audio Mode">LMS Audio Mode</span>
+            <select id="bDraftLmsAudioMode" onchange="setDraftLmsAudioMode(this.value)">
+              <option value="auto" selected>Auto (draft audio for ours; generate for author)</option>
+              <option value="input">From draft MP4 (lip-sync)</option>
+              <option value="none">None during sampling</option>
+              <option value="generate">Joint audio generate</option>
             </select>
           </label>
           <div class="field-hint" data-i18n-key="⚠ ON by default (+7–24% 2K detail, +4–12 min). Blends 1-frame VHS/glitch flashes — apply glitches after LMS, pick Author Fixed for color flashes, or set Off.">⚠ ON by default (+7–24% 2K detail, +4–12 min). Blends 1-frame VHS/glitch flashes — apply glitches after LMS, pick Author Fixed for color flashes, or set Off.</div>
@@ -1769,6 +1979,25 @@
               <option value="ours_taomate_ref" selected data-i18n-key="Ours · canvas+ref (TaoMate + LMS 0.85)">Ours · canvas+ref (TaoMate + LMS 0.85)</option>
               <option value="author_lms" data-i18n-key="Author Fixed · AddGuide (LMS 1.0, source color)">Author Fixed · AddGuide (LMS 1.0, source color)</option>
               <option value="author_lms_13" data-i18n-key="Author Fixed · AddGuide (LMS 1.3, max sharp)">Author Fixed · AddGuide (LMS 1.3, max sharp)</option>
+            </select>
+          </label>
+          <label class="lbl"><span data-i18n-key="LMS Prompt Preset">LMS Prompt Preset</span>
+            <select id="pDraftLmsPromptPreset" onchange="setDraftLmsPromptPreset(this.value)">
+              <option value="author_photo" selected>Author · Photorealistic (default)</option>
+              <option value="cartoon_2d">2D Cartoon / Hand-painted</option>
+              <option value="stylized_3d">Stylized 3D / CGI</option>
+              <option value="neutral_preserve">Neutral (keep original style)</option>
+              <option value="preserve_dialogue">Dialogue / Lip-sync</option>
+              <option value="custom">Custom prompt</option>
+            </select>
+          </label>
+          <textarea id="pDraftLmsPrompt" rows="2" style="width:100%;margin-bottom:6px;" oninput="setDraftLmsPrompt(this.value)" placeholder="Leave empty for the selected preset, or write your own LMS prompt..."></textarea>
+          <label class="lbl"><span data-i18n-key="LMS Audio Mode">LMS Audio Mode</span>
+            <select id="pDraftLmsAudioMode" onchange="setDraftLmsAudioMode(this.value)">
+              <option value="auto" selected>Auto (draft audio for ours; generate for author)</option>
+              <option value="input">From draft MP4 (lip-sync)</option>
+              <option value="none">None during sampling</option>
+              <option value="generate">Joint audio generate</option>
             </select>
           </label>
           <div class="field-hint" data-i18n-key="⚠ ON by default (+7–24% 2K detail, +4–12 min). Blends 1-frame VHS/glitch flashes — apply glitches after LMS, pick Author Fixed for color flashes, or set Off.">⚠ ON by default (+7–24% 2K detail, +4–12 min). Blends 1-frame VHS/glitch flashes — apply glitches after LMS, pick Author Fixed for color flashes, or set Off.</div>
@@ -3631,7 +3860,9 @@ const state = {
     shots: [{ prompt: '', seconds: 5, chain: true }, { prompt: '', seconds: 5, chain: true }],
     prompt: '', aspect: '16:9', mp: '0.98', seconds: 5,
     pipeline: 'open_h3_regenerate_ic_up4_nosharp', regenerateAspect: '16:9', draftProfile: 'turbo_8step_dynamic_cfg', draftSigmaRefiner: true,
-    draftDistanceAttention: false, draftLmsEnhance: 'auto', draftLmsPreset: 'ours_taomate_ref', draftX2: false, regenerateRefImageSize: 'comfy_max',
+    draftDistanceAttention: false, draftLmsEnhance: 'auto', draftLmsPreset: 'ours_taomate_ref',
+    draftLmsPromptPreset: 'author_photo', draftLmsPrompt: '', draftLmsAudioMode: 'auto',
+    draftX2: false, regenerateRefImageSize: 'comfy_max',
     regenerateTiles: false, regenerateStartSigma: 0.48, tailFirst: null, tailLast: null,
     audioMode: 'generate', lora: 'auto', loraStr: 1.0, textEnc: '', videoVae: 'default', x2DetailRef: false, x2DetailStr: 1.0, refImageSize: 'comfy_match',
     proCustomized: false,
@@ -4876,6 +5107,16 @@ function setDraftLmsEnhance(mode) {
   schedulePreview(true);
 }
 
+let _lmsPromptPresetsCache = null;
+async function ensureLmsPromptPresetsLoaded() {
+  if (_lmsPromptPresetsCache) return _lmsPromptPresetsCache;
+  try {
+    const r = await fetch('/api/lms/prompt-presets');
+    if (r.ok) _lmsPromptPresetsCache = await r.json();
+  } catch (_) {}
+  return _lmsPromptPresetsCache;
+}
+
 function setDraftLmsPreset(preset) {
   const value = ['ours_taomate_ref', 'author_lms', 'author_lms_13'].includes(preset) ? preset : 'ours_taomate_ref';
   state.video.draftLmsPreset = value;
@@ -4884,6 +5125,65 @@ function setDraftLmsPreset(preset) {
     if (el) el.value = value;
   }
   schedulePreview(true);
+}
+
+async function setDraftLmsPromptPreset(preset) {
+  const allowed = ['author_photo', 'cartoon_2d', 'stylized_3d', 'neutral_preserve', 'preserve_dialogue', 'custom'];
+  const value = allowed.includes(preset) ? preset : 'author_photo';
+  state.video.draftLmsPromptPreset = value;
+  for (const prefix of ['b', 'p']) {
+    const el = document.getElementById(prefix + 'DraftLmsPromptPreset');
+    if (el) el.value = value;
+  }
+  if (value !== 'custom') {
+    state.video.draftLmsPrompt = '';
+    const data = await ensureLmsPromptPresetsLoaded();
+    const entry = data?.prompt_presets?.find(p => p.id === value);
+    const preview = (state.video.draftLmsPreset === 'ours_taomate_ref' ? entry?.ref_prompt : entry?.inband_prompt) || '';
+    for (const prefix of ['b', 'p']) {
+      const ta = document.getElementById(prefix + 'DraftLmsPrompt');
+      if (ta) { ta.value = ''; ta.placeholder = preview || 'Leave empty for preset...'; }
+    }
+  }
+  schedulePreview(true);
+}
+
+function setDraftLmsPrompt(text) {
+  state.video.draftLmsPrompt = text || '';
+  if (text && text.trim()) {
+    state.video.draftLmsPromptPreset = 'custom';
+    for (const prefix of ['b', 'p']) {
+      const sel = document.getElementById(prefix + 'DraftLmsPromptPreset');
+      if (sel) sel.value = 'custom';
+    }
+  }
+  for (const prefix of ['b', 'p']) {
+    const ta = document.getElementById(prefix + 'DraftLmsPrompt');
+    if (ta && ta.value !== (text || '')) ta.value = text || '';
+  }
+  schedulePreview(true);
+}
+
+function setDraftLmsAudioMode(mode) {
+  const value = ['auto', 'input', 'none', 'generate'].includes(mode) ? mode : 'auto';
+  state.video.draftLmsAudioMode = value;
+  for (const prefix of ['b', 'p']) {
+    const el = document.getElementById(prefix + 'DraftLmsAudioMode');
+    if (el) el.value = value;
+  }
+  schedulePreview(true);
+}
+
+async function onMmLmsPromptPresetChange(preset) {
+  const ta = document.getElementById('mmLmsPrompt');
+  if (!ta) return;
+  if (preset === 'custom') return;
+  const data = await ensureLmsPromptPresetsLoaded();
+  const entry = data?.prompt_presets?.find(p => p.id === preset);
+  const mmPreset = document.getElementById('mmLmsPreset')?.value || 'ours_taomate_ref';
+  const preview = (mmPreset === 'ours_taomate_ref' ? entry?.ref_prompt : entry?.inband_prompt) || '';
+  ta.value = '';
+  ta.placeholder = preview || 'Свой промпт для LMS (пусто = выбранный пресет)...';
 }
 
 function setRegenerateStartSigma(value) {
@@ -6821,6 +7121,9 @@ function buildTaskPayload(forSubmit = false) {
         draft_distance_attention: state.video.draftDistanceAttention,
         draft_lms_enhance: state.video.draftLmsEnhance || 'auto',
         draft_lms_preset: state.video.draftLmsPreset || 'ours_taomate_ref',
+        draft_lms_prompt_preset: state.video.draftLmsPromptPreset || 'author_photo',
+        draft_lms_prompt: state.video.draftLmsPrompt || '',
+        draft_lms_audio_mode: state.video.draftLmsAudioMode || 'auto',
         draft_x2: state.video.draftX2,
         ref_image_size: state.video.regenerateRefImageSize || 'comfy_max',
         ...(state.video.pipeline.startsWith('open_h3_regenerate_ic_') ? {} : {
@@ -7751,6 +8054,9 @@ function applyMetaParamsToWorkspace(kind, p) {
       setDraftDistanceAttention(p.draft_distance_attention ?? false);
       setDraftLmsEnhance(p.draft_lms_enhance || 'auto');
       setDraftLmsPreset(p.draft_lms_preset || 'ours_taomate_ref');
+      setDraftLmsPromptPreset(p.draft_lms_prompt_preset || 'author_photo');
+      if (p.draft_lms_prompt) setDraftLmsPrompt(p.draft_lms_prompt);
+      setDraftLmsAudioMode(p.draft_lms_audio_mode || 'auto');
       setDraftX2(p.draft_x2 ?? false);
       setRegenerateTiles(!!p.regenerate_spatial_tiles);
       setRegenerateStartSigma(p.regenerate_start_sigma ?? 0.48);
@@ -9492,6 +9798,8 @@ window.addEventListener('DOMContentLoaded', async () => {
   bindDropZones();
   await Promise.all([loadStatus(), loadRecipes(), loadPromptBank(), loadGallery()]);
   loadSwapSuiteSystems();
+  loadMannequinStatus();
+  loadTemporalDesmearSystems();
   setInterval(() => { refreshWarmServer({ silent: true }); }, 5000);
   if (appStatus?.config?.auto_check_update !== false) {
     checkStudioUpdate(false, { silent: true });
@@ -9501,8 +9809,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 let _swapSuiteMeta = [];
 function mountSwapSuiteCard() {
   const card = document.getElementById('swapSuitePresetCard');
+  const mmCard = document.getElementById('mannequinMasterCard');
+  const tdCard = document.getElementById('temporalDesmearCard');
   const host = document.getElementById(mode === 'pro' ? 'pSwapSuiteMount' : 'bSwapSuiteMount');
   if (card && host && card.parentElement !== host) host.appendChild(card);
+  if (mmCard && host && mmCard.parentElement !== host) host.appendChild(mmCard);
+  if (tdCard && host && tdCard.parentElement !== host) host.appendChild(tdCard);
 }
 async function loadSwapSuiteSystems() {
   try {
@@ -9567,6 +9879,188 @@ async function launchSwapSuitePreset() {
         prompt: promptTxt,
         masks_npz: isNpz ? trkVal : '',
         track_text: isNpz ? '' : trkVal,
+      }),
+    });
+    const out = await resp.json();
+    if (!resp.ok) throw new Error(out.detail || resp.statusText);
+    st.textContent = `Запущено (PID ${out.pid}) -> ${out.output_video}`;
+  } catch (err) {
+    st.textContent = `Ошибка: ${err.message}`;
+  }
+}
+async function loadMannequinStatus() {
+  const hint = document.getElementById('mmStatusHint');
+  if (!hint) return;
+  try {
+    const r = await fetch('/api/mannequin/status');
+    if (!r.ok) return;
+    const d = await r.json();
+    const parts = [
+      `Core: ${d.core_ready ? 'OK' : 'НЕТ'}`,
+      `Previz: ${d.previz_ready ? 'OK' : 'НЕТ'}`,
+      `YOLO/RVM: ${d.precolor_and_swap_ready ? 'OK' : 'НЕТ'}`,
+      `Mocap SMPL-X: ${d.mocap_ready ? 'OK' : 'опц. (нет SMPLX_NEUTRAL.npz)'}`,
+    ];
+    hint.textContent = parts.join(' · ');
+  } catch {
+    hint.textContent = 'Не удалось получить статус /api/mannequin/status';
+  }
+}
+async function launchMannequinPass1() {
+  const st = document.getElementById('mmRunStatus');
+  if (!st) return;
+  if (!state.swap.vidPath) { st.textContent = 'Загрузите исходное видео ниже.'; return; }
+  st.textContent = 'Запуск Pass 1...';
+  try {
+    const promptTxt = (document.getElementById('pSwapCustomPrompt')?.value || document.getElementById('bSwapEditPrompt')?.value || state.swap.customPrompt || '').trim();
+    const resp = await fetch('/api/mannequin/render', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        input_video: state.swap.vidPath,
+        prompt: promptTxt,
+        color_scheme: document.getElementById('mmColorScheme')?.value || 'red_white_blue',
+        size: (document.getElementById('mmSize')?.value || 'auto').trim() || 'auto',
+      }),
+    });
+    const out = await resp.json();
+    if (!resp.ok) throw new Error(out.detail || resp.statusText);
+    st.textContent = `Pass 1 (PID ${out.pid}) -> ${out.output_video}`;
+  } catch (err) {
+    st.textContent = `Ошибка: ${err.message}`;
+  }
+}
+async function launchMannequinFixRed() {
+  const st = document.getElementById('mmRunStatus');
+  if (!st) return;
+  if (!state.swap.vidPath) { st.textContent = 'Загрузите видео манекена ниже.'; return; }
+  st.textContent = 'BT.709 fix_red...';
+  try {
+    const resp = await fetch('/api/mannequin/fix-red', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ input_video: state.swap.vidPath, hue: -12.0, sat: 0.25 }),
+    });
+    const out = await resp.json();
+    if (!resp.ok) throw new Error(out.detail || resp.statusText);
+    st.textContent = `Готово -> ${out.output}`;
+  } catch (err) {
+    st.textContent = `Ошибка: ${err.message}`;
+  }
+}
+async function launchMannequinToPreviz() {
+  const st = document.getElementById('mmRunStatus');
+  if (!st) return;
+  const refs = [state.swap.rolePath, ...(state.swap.extraPaths || [])].filter(Boolean);
+  if (!state.swap.vidPath || !refs.length) {
+    st.textContent = 'Загрузите видео манекена и референсы персонажей ниже.';
+    return;
+  }
+  const promptTxt = (document.getElementById('pSwapCustomPrompt')?.value || document.getElementById('bSwapEditPrompt')?.value || state.swap.customPrompt || '').trim();
+  if (!promptTxt) { st.textContent = 'Введите промпт сцены (6 секций Ref2VA).'; return; }
+  st.textContent = 'Запуск Pass 2+3...';
+  try {
+    const resp = await fetch('/api/mannequin/to-previz', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        mannequin_video: state.swap.vidPath,
+        ref_images: refs,
+        prompt: promptTxt,
+        size: (document.getElementById('mmSize')?.value || '1344x768').trim() || '1344x768',
+        lms_preset: document.getElementById('mmLmsPreset')?.value || 'ours_taomate_ref',
+        lms_prompt_preset: document.getElementById('mmLmsPromptPreset')?.value || 'author_photo',
+        lms_prompt: document.getElementById('mmLmsPrompt')?.value || '',
+        lms_audio_mode: document.getElementById('mmLmsAudioMode')?.value || 'auto',
+      }),
+    });
+    const out = await resp.json();
+    if (!resp.ok) throw new Error(out.detail || resp.statusText);
+    st.textContent = `Pass 2+3 (PID ${out.pid}) -> ${out.output_video}`;
+  } catch (err) {
+    st.textContent = `Ошибка: ${err.message}`;
+  }
+}
+
+let _tdSystemsMeta = [];
+async function loadTemporalDesmearSystems() {
+  const sel = document.getElementById('tdSystemSel');
+  const hint = document.getElementById('tdSystemHint');
+  if (!sel || !hint) return;
+  try {
+    const r = await fetch('/api/temporal-desmear/systems');
+    if (!r.ok) return;
+    const d = await r.json();
+    _tdSystemsMeta = d.systems || [];
+    if (_tdSystemsMeta.length) {
+      sel.innerHTML = _tdSystemsMeta.map(s => `<option value="${s.id}">${s.ready ? '● ' : '○ '}${s.title}</option>`).join('');
+      sel.value = d.default_system || 'hyro_v3_ultra';
+      onTdSystemChange();
+    }
+    mountSwapSuiteCard();
+  } catch {
+    hint.textContent = 'Не удалось получить статус /api/temporal-desmear/systems';
+  }
+}
+function onTdSystemChange() {
+  const sel = document.getElementById('tdSystemSel');
+  const hint = document.getElementById('tdSystemHint');
+  if (!sel || !hint) return;
+  const s = _tdSystemsMeta.find(x => x.id === sel.value);
+  if (!s) return;
+  const kH = document.getElementById('tdKnobsHyro');
+  const kD = document.getElementById('tdKnobsDerope');
+  const kR = document.getElementById('tdKnobsRetime');
+  if (kH) kH.classList.toggle('hidden', s.method !== 'hyro');
+  if (kD) kD.classList.toggle('hidden', s.method !== 'derope');
+  if (kR) kR.classList.toggle('hidden', s.method !== 'retime');
+  const postSel = document.getElementById('tdRetimePost');
+  if (postSel && s.post_mode) postSel.value = s.post_mode;
+  const warnTxt = (s.warnings || []).join(' ');
+  const licTag = s.commercial_ok ? 'Коммерч.: допустимо (H3)' : '⚠ НЕКОММЕРЧ. (CC BY-NC 4.0)';
+  hint.textContent = `${s.ready ? 'Готово' : 'Нет файлов: ' + (s.missing || []).join(', ')} · ${licTag} · ${s.est_time_5s} · ${s.best_for}${warnTxt ? ' — ' + warnTxt : ''}`;
+  hint.style.color = s.commercial_ok ? '' : '#fbbf24';
+}
+async function launchTemporalDesmear() {
+  const st = document.getElementById('tdRunStatus');
+  const sel = document.getElementById('tdSystemSel');
+  if (!st || !sel) return;
+  const vidPath = (document.getElementById('tdVideoOverride')?.value || '').trim() || state.swap.vidPath;
+  if (!vidPath) {
+    st.textContent = 'Укажите путь к .mp4 выше или загрузите видео в блоке «Оригинальное видео».';
+    return;
+  }
+  const refs = [state.swap.rolePath, ...(state.swap.extraPaths || [])].filter(Boolean);
+  const promptTxt = (document.getElementById('pSwapCustomPrompt')?.value || document.getElementById('bSwapEditPrompt')?.value || state.swap.customPrompt || '').trim();
+  st.textContent = 'Запуск де-смира...';
+  try {
+    const resp = await fetch('/api/generate/temporal-desmear', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        input_video: vidPath,
+        prompt: promptTxt,
+        ref_images: refs,
+        system: sel.value,
+        ref_image_size: document.getElementById('tdRefSize')?.value || 'comfy_max',
+        seed: parseInt(document.getElementById('tdSeed')?.value || '24124', 10) || 24124,
+        save_compare: !!document.getElementById('tdSaveCompare')?.checked,
+        keep_audio: true,
+        hyro_mode: document.getElementById('tdHyroMode')?.value || 'auto_adaptive_4x',
+        hyro_pass2: document.getElementById('tdHyroPass2')?.value || 'distilled_2step',
+        max_avg_dilation: parseFloat(document.getElementById('tdHyroMaxAvg')?.value || '2.4') || 2.4,
+        freeze_1x: !!document.getElementById('tdHyroFreeze1x')?.checked,
+        derope_profile: document.getElementById('tdDeropeProfile')?.value || 'author_pika',
+        oracle_preset: document.getElementById('tdOraclePreset')?.value || 'balanced',
+        oracle_mode: document.getElementById('tdOracleMode')?.value || 'value_d3',
+        inject: parseFloat(document.getElementById('tdInject')?.value || '0.48') || 0.48,
+        audio_output: document.getElementById('tdAudioOutput')?.value || 'pass1',
+        post_mode: document.getElementById('tdRetimePost')?.value || 'vae_roundtrip',
+        denoise: parseFloat(document.getElementById('tdDenoise')?.value || '0.60') || 0.60,
+        commit: parseInt(document.getElementById('tdCommit')?.value || '4', 10) || 4,
+        before: parseInt(document.getElementById('tdBefore')?.value || '2', 10) || 2,
+        after: parseInt(document.getElementById('tdAfter')?.value || '2', 10) || 2,
+        preserve_first: !!document.getElementById('tdPreserveFirst')?.checked,
       }),
     });
     const out = await resp.json();

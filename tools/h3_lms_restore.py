@@ -8,7 +8,10 @@ Supports both:
     (Legacy pure-noise ComfyUI mode with `Turbo4` remains testable via `--guide-mode inband_cond --lora-backbone turbo4 --audio-mode none`.)
   - Current Tela Tessera-style baseline (`ours_taomate_ref`):
     `--canvas <guide> --ref <guide>`, `TaoMate-H3:1:branch + LMS:0.85:branch`,
-    `euler`, `knots=0.90,0.74,0.58,0.40,0.20,0.0`, `shift=6/6`, `--audio none`, `cfg=1`, `spark=off`.
+    `euler`, `knots=0.90,0.74,0.58,0.40,0.20,0.0`, `shift=6/6`, `--audio <input_wav>` (falls back to `none` if silent),
+    `cfg=1`, `spark=off`.
+  - Prompt selection is interactive via `--prompt-preset` (default `author_photo`, plus `cartoon_2d`,
+    `stylized_3d`, `neutral_preserve`, `preserve_dialogue`, `custom`) or full override via `--prompt` / `--prompt-file`.
 """
 
 from __future__ import annotations
@@ -56,6 +59,84 @@ OURS_REF_PROMPT = (
     "Enhance this video with sharp, crisp details while preserving a natural photorealistic appearance."
 )
 
+DEFAULT_PROMPT_PRESET = "author_photo"
+LMS_PROMPT_PRESETS: dict[str, dict[str, str]] = {
+    "author_photo": {
+        "label": "Авторский · Фотореализм (по умолч.)",
+        "description": "Точный авторский промпт: чёткие детали с сохранением естественного фотореалистичного вида.",
+        "inband": AUTHOR_PROMPT,
+        "ref": OURS_REF_PROMPT,
+    },
+    "cartoon_2d": {
+        "label": "2D-мультфильм / Рисовка",
+        "description": "Усиливает контуры, мазки и глаза без ухода в фотореализм; бережёт закрытые рты.",
+        "inband": (
+            "Enhance this 2D hand-painted animated video with sharp ink outlines, crisp brushstrokes, clear eyes, "
+            "and rich painted textures while preserving the exact stylized cartoon look, colors, lighting, framing, "
+            "and exact mouth shapes synchronized to the audio. Do not make it photorealistic. "
+            "Do not open closed mouths or invent unprompted facial expressions."
+        ),
+        "ref": (
+            "Enhance <Video 1> into a high-quality version of the same 2D hand-painted animated video. "
+            "Sharpen clean ink outlines, painted brushstrokes, clear eyes, and fabric textures while preserving "
+            "the exact stylized cartoon look, colors, lighting, framing, and exact mouth shapes synchronized to the audio. "
+            "Do not make it photorealistic. Do not open closed mouths or invent unprompted facial expressions."
+        ),
+    },
+    "stylized_3d": {
+        "label": "Стилизованное 3D / CGI",
+        "description": "Чёткие материалы, блики и силуэты 3D-анимации без превращения в живое кино.",
+        "inband": (
+            "Enhance this stylized 3D animated video with crisp surface details, clean specular highlights, "
+            "sharp character silhouettes, and rich materials while preserving the exact CGI art direction, colors, "
+            "lighting, and exact mouth shapes synchronized to the audio. Do not convert to photorealistic live action. "
+            "Do not open closed mouths or invent facial expressions."
+        ),
+        "ref": (
+            "Enhance <Video 1> into a high-quality version of the same stylized 3D animated video. "
+            "Sharpen surface details, clean specular highlights, silhouettes, and materials while preserving "
+            "the exact CGI art direction, colors, lighting, and exact mouth shapes synchronized to the audio. "
+            "Do not convert to photorealistic live action. Do not open closed mouths or invent facial expressions."
+        ),
+    },
+    "neutral_preserve": {
+        "label": "Нейтральный (сохранить исходный стиль)",
+        "description": "Без привязки к фотореализму: чистит сжатие и повышает резкость с сохранением стиля и мимики.",
+        "inband": (
+            "Enhance this video with sharper, cleaner details and reduced compression artifacts while faithfully "
+            "preserving the exact visual style, art medium, color palette, framing, facial expressions, "
+            "and exact lip movements of the original video. Do not invent new expressions or open closed mouths."
+        ),
+        "ref": (
+            "Enhance <Video 1> into a high-quality version of the same video. "
+            "Sharpen details and clean compression artifacts while faithfully preserving the exact visual style, "
+            "art medium, color palette, framing, facial expressions, and exact lip movements of the original video. "
+            "Do not invent new expressions or open closed mouths."
+        ),
+    },
+    "preserve_dialogue": {
+        "label": "Диалоги / Липсинк (строго беречь рты)",
+        "description": "Акцент на точном попадании губ в звук; закрытые рты остаются закрытыми в тишине.",
+        "inband": (
+            "Enhance this video with crisp, clean details while strictly preserving the original visual style, "
+            "colors, lighting, character identity, and exact mouth shapes and lip-sync timing from the audio track. "
+            "Keep closed mouths closed during silence."
+        ),
+        "ref": (
+            "Enhance <Video 1> into a high-quality version of the same video. "
+            "Sharpen details while strictly preserving the original visual style, colors, lighting, character identity, "
+            "and exact mouth shapes and lip-sync timing from the audio track. Keep closed mouths closed during silence."
+        ),
+    },
+    "custom": {
+        "label": "Свой промпт (Custom)",
+        "description": "Полностью свой текст промпта (для агентов, Студии и Flow).",
+        "inband": "",
+        "ref": "",
+    },
+}
+PROMPT_PRESET_CHOICES: tuple[str, ...] = tuple(LMS_PROMPT_PRESETS.keys())
+
 TURBO4_REF2V_LORA = "loras/H3/Minimax-h3-Turbo/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors"
 LMS_LORA = "loras/H3/Minimax-H3-ComfyUI/loras/minimax_h3_lms_v1.0_r64.safetensors"
 TAOMATE_LORA = "loras/H3/TaoMate-H3/KJ/minimax_h3_taomate_3step_lora_avg_rank_19_bf16.safetensors"
@@ -87,7 +168,8 @@ DRAFT_LMS_WARNING_RU = (
 )
 
 GUIDE_MODES = ("canvas_and_ref", "canvas_and_inband_cond", "inband_cond")
-AUDIO_MODES = ("none", "generate")
+AUDIO_MODES = ("input", "none", "generate")
+AUDIO_MODE_ALIASES = {"draft": "input"}
 LORA_BACKBONES = ("preset", "taomate", "turbo4", "none")
 
 PRESETS: dict[str, dict[str, Any]] = {
@@ -101,7 +183,8 @@ PRESETS: dict[str, dict[str, Any]] = {
         "steps": None,
         "knots": (0.90, 0.74, 0.58, 0.40, 0.20, 0.0),
         "shift": "6/6",
-        "audio_mode": "none",
+        "audio_mode": "input",
+        "prompt_preset": DEFAULT_PROMPT_PRESET,
         "prompt": OURS_REF_PROMPT,
         "spark": False,
     },
@@ -116,6 +199,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         "knots": (0.85, 0.70, 0.54, 0.38, 0.20, 0.0),
         "shift": "6/6",
         "audio_mode": "generate",
+        "prompt_preset": DEFAULT_PROMPT_PRESET,
         "prompt": AUTHOR_PROMPT,
         "spark": False,
     },
@@ -130,10 +214,95 @@ PRESETS: dict[str, dict[str, Any]] = {
         "knots": (0.85, 0.70, 0.54, 0.38, 0.20, 0.0),
         "shift": "6/6",
         "audio_mode": "generate",
+        "prompt_preset": DEFAULT_PROMPT_PRESET,
         "prompt": AUTHOR_PROMPT,
         "spark": False,
     },
 }
+
+
+def normalize_prompt_preset(raw: str | None, default: str = DEFAULT_PROMPT_PRESET) -> str:
+    text = str(raw if raw is not None else "").strip().lower()
+    if not text:
+        text = str(default).strip().lower()
+    if text not in LMS_PROMPT_PRESETS:
+        raise ValueError(
+            f"Unsupported --prompt-preset: {raw!r} (choices: {', '.join(PROMPT_PRESET_CHOICES)})"
+        )
+    return text
+
+
+def normalize_audio_mode(raw: str | None, default: str = "auto") -> str:
+    text = str(raw if raw is not None else "").strip().lower()
+    if not text:
+        text = str(default).strip().lower()
+    text = AUDIO_MODE_ALIASES.get(text, text)
+    if text == "auto" or text in AUDIO_MODES:
+        return text
+    raise ValueError(
+        f"Unsupported --audio-mode: {raw!r} (choices: auto, {', '.join(AUDIO_MODES)}, draft)"
+    )
+
+
+def list_prompt_presets() -> list[dict[str, str]]:
+    """Return UI/API-friendly prompt preset metadata."""
+    return [
+        {
+            "id": pid,
+            "label": meta["label"],
+            "description": meta["description"],
+            "inband_prompt": meta["inband"],
+            "ref_prompt": meta["ref"],
+        }
+        for pid, meta in LMS_PROMPT_PRESETS.items()
+    ]
+
+
+def resolve_prompt_text(
+    *,
+    guide_mode: str,
+    prompt_preset: str,
+    prompt_arg: str | None = None,
+    prompt_file: Path | str | None = None,
+    scene_prompt_arg: str | None = None,
+    scene_prompt_file: Path | str | None = None,
+) -> tuple[str, str]:
+    """Return `(effective_prompt_preset, prompt_text)`.
+
+    Explicit `--prompt` / `--prompt-file` always overrides the preset text verbatim
+    (never re-injects photorealistic phrasing).
+    """
+    eff_preset = normalize_prompt_preset(prompt_preset)
+    if prompt_file is not None:
+        pf = Path(prompt_file)
+        if not pf.is_file():
+            raise FileNotFoundError(f"Prompt file not found: {pf}")
+        text = pf.read_text(encoding="utf-8-sig").strip()
+        if not text:
+            raise ValueError("Prompt text cannot be empty")
+        return ("custom", text)
+    if prompt_arg is not None and str(prompt_arg).strip():
+        return ("custom", str(prompt_arg).strip())
+    if eff_preset == "custom":
+        raise ValueError("Prompt preset 'custom' requires non-empty --prompt or --prompt-file")
+
+    preset_entry = LMS_PROMPT_PRESETS[eff_preset]
+    key = "ref" if guide_mode == "canvas_and_ref" else "inband"
+    text = str(preset_entry[key]).strip()
+    if guide_mode == "canvas_and_ref":
+        scene_text = ""
+        if scene_prompt_file is not None:
+            spf = Path(scene_prompt_file)
+            if not spf.is_file():
+                raise FileNotFoundError(f"Scene prompt file not found: {spf}")
+            scene_text = spf.read_text(encoding="utf-8-sig").strip()
+        elif scene_prompt_arg is not None and str(scene_prompt_arg).strip():
+            scene_text = str(scene_prompt_arg).strip()
+        if scene_text:
+            text = f"{text}\n\nScene description: {scene_text}"
+    if not text:
+        raise ValueError("Prompt text cannot be empty")
+    return (eff_preset, text)
 
 
 def padded_frames(count: int) -> int:
@@ -389,45 +558,27 @@ def resolve_run_config(args: argparse.Namespace) -> dict[str, Any]:
     else:
         raise ValueError(f"Unsupported --guide-mode: {raw_guide_mode!r} (choices: auto, {', '.join(GUIDE_MODES)})")
 
-    raw_audio_mode = str(getattr(args, "audio_mode", None) or "auto").strip().lower()
+    raw_audio_mode = normalize_audio_mode(getattr(args, "audio_mode", None), default="auto")
     if raw_audio_mode == "auto":
-        audio_mode = str(base.get("audio_mode", "none"))
-    elif raw_audio_mode in AUDIO_MODES:
+        audio_mode = str(base.get("audio_mode", "input"))
+    else:
         audio_mode = raw_audio_mode
-    else:
-        raise ValueError(f"Unsupported --audio-mode: {raw_audio_mode!r} (choices: auto, {', '.join(AUDIO_MODES)})")
 
-    prompt_file = getattr(args, "prompt_file", None)
-    prompt_arg = getattr(args, "prompt", None)
-    scene_prompt_file = getattr(args, "scene_prompt_file", None)
-    scene_prompt_arg = getattr(args, "scene_prompt", None)
-    if prompt_file is not None:
-        pf = Path(prompt_file)
-        if not pf.is_file():
-            raise FileNotFoundError(f"Prompt file not found: {pf}")
-        prompt_text = pf.read_text(encoding="utf-8-sig").strip()
-    elif prompt_arg is not None and str(prompt_arg).strip():
-        prompt_text = str(prompt_arg).strip()
-    else:
-        prompt_text = str(base["prompt"])
-        if guide_mode == "canvas_and_ref":
-            scene_text = ""
-            if scene_prompt_file is not None:
-                spf = Path(scene_prompt_file)
-                if not spf.is_file():
-                    raise FileNotFoundError(f"Scene prompt file not found: {spf}")
-                scene_text = spf.read_text(encoding="utf-8-sig").strip()
-            elif scene_prompt_arg is not None and str(scene_prompt_arg).strip():
-                scene_text = str(scene_prompt_arg).strip()
-            if scene_text:
-                prompt_text = f"{OURS_REF_PROMPT}\n\nScene description: {scene_text}"
-    if not prompt_text:
-        raise ValueError("Prompt text cannot be empty")
+    raw_prompt_preset = getattr(args, "prompt_preset", None) or base.get("prompt_preset", DEFAULT_PROMPT_PRESET)
+    prompt_preset, prompt_text = resolve_prompt_text(
+        guide_mode=guide_mode,
+        prompt_preset=str(raw_prompt_preset),
+        prompt_arg=getattr(args, "prompt", None),
+        prompt_file=getattr(args, "prompt_file", None),
+        scene_prompt_arg=getattr(args, "scene_prompt", None),
+        scene_prompt_file=getattr(args, "scene_prompt_file", None),
+    )
 
     return {
         "preset": preset_name,
         "guide_mode": guide_mode,
         "audio_mode": audio_mode,
+        "prompt_preset": prompt_preset,
         "loras": tuple(loras),
         "sampler": str(base["sampler"]),
         "steps": steps,
@@ -486,6 +637,27 @@ def build_stage_guide_cmd(
         str(dst_mp4),
     ])
     return cmd
+
+
+def build_extract_audio_cmd(
+    ffmpeg: Path,
+    src_mp4: Path,
+    dst_wav: Path,
+    *,
+    padded: int,
+) -> list[str]:
+    """Extract the input/draft audio track as PCM WAV padded with trailing silence to `padded/FPS`."""
+    target_dur = padded / float(FPS)
+    return [
+        str(ffmpeg), "-nostdin", "-v", "error", "-y",
+        "-i", str(src_mp4),
+        "-map", "0:a:0",
+        "-vn",
+        "-af", f"apad=whole_dur={target_dur:.6f}",
+        "-t", f"{target_dur:.6f}",
+        "-c:a", "pcm_s16le",
+        str(dst_wav),
+    ]
 
 
 def _probe_ref_dims(path: Path, ffprobe: Path) -> tuple[int, int] | None:
@@ -562,6 +734,7 @@ def build_tela_restore_cmd(
     prompt_file: Path,
     output_mp4: Path,
     audio_mode: str = "none",
+    audio_path: Path | None = None,
     extra_ref_args: list[str] | tuple[str, ...] = (),
     window_args: list[str] | tuple[str, ...] = (),
 ) -> list[str]:
@@ -612,12 +785,18 @@ def build_tela_restore_cmd(
 
     if audio_mode not in AUDIO_MODES:
         raise ValueError(f"Unsupported audio_mode: {audio_mode!r}")
+    if audio_mode == "input":
+        if audio_path is None:
+            raise ValueError("audio_path is required when audio_mode='input'")
+        audio_arg = str(audio_path)
+    else:
+        audio_arg = audio_mode
 
     cmd.extend([
         "--shift", shift,
         "--cfg", "1",
         "--spark", spark_mode(spark_on),
-        "--audio", audio_mode,
+        "--audio", audio_arg,
         "--ref-tokens", "full",
         "--seed", str(seed),
         "--prompt", "@" + str(prompt_file),
@@ -813,10 +992,24 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
         temp_root = DEFAULT_TEMP_ROOT
     work_dir = temp_root / f"lms_restore_{uuid4().hex[:10]}"
     guide_mp4 = work_dir / "guide_staged.mp4"
+    input_audio_wav = work_dir / "input_audio.wav"
     prompt_file = work_dir / "prompt.txt"
     raw_latent_path = work_dir / "enhanced_latent.safetensors"
     raw_tela_mp4 = work_dir / "raw_tela_out.mp4"
     staged_pub_mp4 = work_dir / "published_out.mp4"
+
+    requested_audio_mode = str(cfg["audio_mode"])
+    effective_audio_mode = requested_audio_mode
+    audio_fallback_reason: str | None = None
+    audio_extract_cmd: list[str] | None = None
+    if requested_audio_mode == "input":
+        if has_audio:
+            audio_extract_cmd = build_extract_audio_cmd(
+                ffmpeg, src_mp4, input_audio_wav, padded=padded,
+            )
+        else:
+            effective_audio_mode = "none"
+            audio_fallback_reason = "input has no audio stream"
 
     stage_cmd = build_stage_guide_cmd(
         ffmpeg, src_mp4, guide_mp4,
@@ -849,7 +1042,8 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
         seed=int(args.seed),
         prompt_file=prompt_file,
         output_mp4=raw_latent_path if save_latent is not None else raw_tela_mp4,
-        audio_mode=cfg["audio_mode"],
+        audio_mode=effective_audio_mode,
+        audio_path=input_audio_wav if effective_audio_mode == "input" else None,
         extra_ref_args=extra_ref_args,
         window_args=window_args,
     )
@@ -898,7 +1092,10 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
         "padded_frames": padded,
         "window_args": window_args,
         "has_audio": has_audio,
-        "audio_mode": cfg["audio_mode"],
+        "audio_mode": effective_audio_mode,
+        "audio_mode_requested": requested_audio_mode,
+        "audio_fallback_reason": audio_fallback_reason,
+        "input_audio_wav": str(input_audio_wav) if audio_extract_cmd is not None else None,
         "guide_mode": cfg["guide_mode"],
         "guide_description": guide_desc,
         "extra_refs": [str(p) for p in ref_paths],
@@ -909,6 +1106,7 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
         "shift": cfg["shift"],
         "spark": cfg["spark"],
         "seed": int(args.seed),
+        "prompt_preset": cfg["prompt_preset"],
         "prompt": cfg["prompt"],
         "vae_decoder": str(video_decoder),
         "vae_decode_quant": dec_quant,
@@ -917,10 +1115,11 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
         "binary": str(tla),
         "tela_cmd": tela_cmd,
         "decode_cmd": decode_cmd,
-        "ffmpeg_cmds": [stage_cmd, publish_cmd],
+        "ffmpeg_cmds": [stage_cmd, *( [audio_extract_cmd] if audio_extract_cmd is not None else [] ), publish_cmd],
         "warnings": [DRAFT_LMS_WARNING],
     }
 
+    audio_desc = effective_audio_mode + (f" (fallback from {requested_audio_mode}: {audio_fallback_reason})" if audio_fallback_reason else "")
     preflight = format_preflight_summary(
         stage=f"LMS Restore 1x · {cfg['preset']}",
         size=f"{target_w}x{target_h}",
@@ -931,7 +1130,7 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
         spark=spark_mode(cfg["spark"]).upper(),
         ref_tokens="full",
         ref_sizes=(f"count={len(ref_paths)}, default={ref_image_size}" if ref_paths else None),
-        stage2_summary=f"{guide_desc} | audio={cfg['audio_mode']} | {cfg['sampler']} {sched_desc} | shift={cfg['shift']} | dec={video_decoder.name} ({dec_quant}) | padded={padded}f"
+        stage2_summary=f"{guide_desc} | prompt={cfg['prompt_preset']} | audio={audio_desc} | {cfg['sampler']} {sched_desc} | shift={cfg['shift']} | dec={video_decoder.name} ({dec_quant}) | padded={padded}f"
         + (f" | window={window_frames}/{window_overlap}" if window_args else ""),
         warnings=[DRAFT_LMS_WARNING],
     )
@@ -953,8 +1152,13 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
         prompt_file.write_text(cfg["prompt"] + "\n", encoding="utf-8")
         print(f"[lms_restore] staging guide: {src_w}x{src_h}x{count}f -> {target_w}x{target_h}x{padded}f", flush=True)
         subprocess.run(stage_cmd, check=True, env=env)
+        if audio_extract_cmd is not None:
+            print(f"[lms_restore] extracting input/draft audio -> {input_audio_wav.name} (padded to {padded / float(FPS):.3f}s)", flush=True)
+            subprocess.run(audio_extract_cmd, check=True, env=env)
+        elif audio_fallback_reason:
+            print(f"[lms_restore] {audio_fallback_reason}; falling back to --audio none", flush=True)
 
-        print(f"[lms_restore] running {tla.name} ({cfg['preset']})...", flush=True)
+        print(f"[lms_restore] running {tla.name} ({cfg['preset']}, prompt={cfg['prompt_preset']}, audio={effective_audio_mode})...", flush=True)
         proc = subprocess.run(
             tela_cmd,
             env=env,
@@ -1045,14 +1249,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--audio-mode",
-        choices=("auto", *AUDIO_MODES),
+        choices=("auto", *AUDIO_MODES, *sorted(AUDIO_MODE_ALIASES)),
         default="auto",
-        help="Override Tela --audio modality during DiT sampling (default: auto from preset; original audio is still remuxed on publish).",
+        help="Tela --audio modality during DiT sampling: auto (preset default: 'input' for ours_taomate_ref, "
+             "'generate' for author_lms*), input/draft (feed audio directly from --input MP4, falls back to none if silent), "
+             "none, or generate. Original audio is always remuxed on publish.",
     )
-    parser.add_argument("--prompt", type=str, default=None, help="Override prompt text.")
-    parser.add_argument("--prompt-file", type=Path, default=None, help="Override prompt from UTF-8 file.")
-    parser.add_argument("--scene-prompt", type=str, default=None, help="Optional scene description appended to OURS_REF_PROMPT.")
-    parser.add_argument("--scene-prompt-file", type=Path, default=None, help="Optional UTF-8 file appended to OURS_REF_PROMPT.")
+    parser.add_argument(
+        "--prompt-preset",
+        choices=PROMPT_PRESET_CHOICES,
+        default=DEFAULT_PROMPT_PRESET,
+        help="Interactive LMS prompt preset (default: author_photo). Choices: "
+             + ", ".join(PROMPT_PRESET_CHOICES)
+             + ". Overridden verbatim by --prompt / --prompt-file.",
+    )
+    parser.add_argument("--prompt", type=str, default=None, help="Full prompt override (replaces preset text verbatim).")
+    parser.add_argument("--prompt-file", type=Path, default=None, help="Full prompt override from UTF-8 file (replaces preset text verbatim).")
+    parser.add_argument("--scene-prompt", type=str, default=None, help="Optional scene description appended to the selected --prompt-preset.")
+    parser.add_argument("--scene-prompt-file", type=Path, default=None, help="Optional UTF-8 file appended to the selected --prompt-preset.")
     parser.add_argument("--save-latent", type=Path, default=None, help="Optional .safetensors path to save the enhanced video latent.")
     parser.add_argument("--window-frames", type=int, default=WINDOW_FRAMES, help=f"Temporal window width for long clips (default: {WINDOW_FRAMES}).")
     parser.add_argument("--window-overlap", type=int, default=22, help="Temporal window overlap frames (default: 22).")

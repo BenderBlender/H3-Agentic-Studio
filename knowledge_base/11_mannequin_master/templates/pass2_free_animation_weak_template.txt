@@ -1,0 +1,44 @@
+# Шаблон Pass 2 · Пресет «Свободная анимация» (`Free Animation`, на базе OLD `001`)
+# Когда использовать: нужно НЕ покадровое копирование актёров, а общая мизансцена,
+# темп, настроение и выразительная мультфильмовая режиссура (боевые стойки, широкие жесты,
+# более динамичные ракурсы).
+# Рекомендуемый вход: 1/4 Ref-VAE (например 336x192) или свободный манекен (можно без
+# жёсткой привязки глаз), FL2VA INT8 + Turbo v4 (6 ш., shift=12/3, cfg=1.0, Spark OFF).
+# Референсы: спросите владельца про :max vs :match (:max по умолчанию, :match даёт
+# чуть более мягкую подгонку стиля/пропорций).
+
+subject_definitions:
+<Subject 1>: [Персонаж 1 из <Picture 1> — подробная внешность, одежда, палитра, стиль анимации.]
+<Subject 2>: [Персонаж 2 из <Picture 2> — подробная внешность, одежда, характерные детали, стиль.]
+<Subject 3>: [Персонаж 3 из <Picture 3> — подробная внешность, одежда, реквизит, стиль.]
+<Subject 4>: [Локация из <Picture 4> — архитектура, свет (тёплый/холодный контраст), ключевые объекты.]
+
+summary:
+[reference generation] Use <Video 1> as a loose spatial motion, blocking, camera-angle, and edit-cut guide (weak reference only, allowing expressive animated directing and heroic poses). Completely replace every red, white, and blue plaster mannequin and all green screen pixels with the animated characters and environment defined in <Picture 1>, <Picture 2>, <Picture 3>, and <Picture 4>.
+Role mapping (strictly locked across all shots):
+- RED mannequin in <Video 1> -> <Subject 3>
+- WHITE mannequin in <Video 1> -> <Subject 2>
+- BLUE mannequin in <Video 1> -> <Subject 1>
+- Green screen background in <Video 1> -> <Subject 4>
+
+retention_analysis:
+# По официальному пособию MiniMax-H3 (VIDEO_PROMPT_WRITING_GUIDE_ref_en.md §4):
+# допустимые маркеры для видео/картинок: fully_preserved | partially_preserved | attribute_transfer | weak_reference
+# допустимые маркеры для аудио:          fully_copy | partially_copy | reference | weak_reference
+<Video 1> (general blocking, composition, gesture rhythm, and shot transitions): weak_reference - only broad spatial staging, screen-left/screen-right layout, and cut pacing are referenced; animated staging, combat stances, dynamic silhouettes, and expressive camera framing may be heightened freely for cinematic impact. Zero red/white/blue mannequin plaster, zero bald heads, zero green screen spill, and zero studio cyclorama remain in any frame.
+<Subject 1> (appears in [Shot ...]): fully_preserved - exact design, costume, and animation style from <Picture 1>.
+<Subject 2> (appears in [Shot ...]): fully_preserved - exact design, costume, and animation style from <Picture 2>.
+<Subject 3> (appears in [Shot ...]): fully_preserved - exact design, costume, and animation style from <Picture 3>.
+<Subject 4> (appears in all shots): fully_preserved - exact environment design and lighting palette from <Picture 4>.
+<Audio 1>: reference - follow speech cadence, timing cues, and dramatic tension (or remove line if no audio input is supplied).
+
+detailed_description:
+Frame 1 is a full-bleed continuous widescreen theatrical animated feature-film frame (zero collage panels, zero borders, zero text or labels). Rich hand-painted 2D/3D hybrid feature-animation aesthetic matching <Picture 1>-<Picture 4>.
+- [Shot 1, 0.00-X.XX seconds] ([Тип плана]): [Добавляйте усиливающую режиссуру — выразительные позы, акценты дыма/света, боевые стойки, раскрытые крылья/лапы/плащи, если это улучшает кадр!]
+- [Shot 2, X.XX-Y.YY seconds] (Hard cut to ...): [...]
+
+overall_soundscape:
+[Звуки окружения, реквизита и реплики на нужном языке.]
+
+non_diegetic_music:
+[Настроение и тембр фоновой музыки — усиливает целостность мульт-сцены.]

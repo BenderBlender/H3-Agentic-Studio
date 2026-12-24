@@ -25,32 +25,37 @@ from tela_flow.templates import list_templates  # noqa: E402
 TEMP_BASE = Path(r"V:\Tela_Cache\tmp")
 
 
-def _make_test_mp4(path: Path, *, width: int = 256, height: int = 160, frames: int = 12, fps: int = 24) -> None:
+def _make_test_mp4(
+    path: Path,
+    *,
+    width: int = 256,
+    height: int = 160,
+    frames: int = 12,
+    fps: int = 24,
+    with_audio: bool = False,
+) -> None:
     ffmpeg = BIN_DIR / "ffmpeg.exe"
     if not ffmpeg.is_file():
         raise unittest.SkipTest("bin/ffmpeg.exe not available")
     dur = frames / float(fps)
-    subprocess.run(
-        [
-            str(ffmpeg),
-            "-nostdin",
-            "-v",
-            "error",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            f"color=c=#336699:s={width}x{height}:d={dur:.6f}:r={fps}",
-            "-frames:v",
-            str(frames),
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            str(path),
-        ],
-        check=True,
-    )
+    cmd = [
+        str(ffmpeg),
+        "-nostdin",
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        f"color=c=#336699:s={width}x{height}:d={dur:.6f}:r={fps}",
+    ]
+    if with_audio:
+        cmd.extend(["-f", "lavfi", "-i", f"sine=frequency=440:duration={dur:.6f}"])
+    cmd.extend(["-frames:v", str(frames), "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+    if with_audio:
+        cmd.extend(["-c:a", "aac", "-shortest"])
+    cmd.append(str(path))
+    subprocess.run(cmd, check=True)
 
 
 class TestH3LmsRestore(unittest.TestCase):
@@ -268,6 +273,112 @@ class TestH3LmsRestore(unittest.TestCase):
         # Missing dummy file causes input error, while upscale.lms_restore itself must have valid config.
         self.assertIn("lms", plan["nodes"])
         self.assertEqual(plan["nodes"]["lms"]["compiled"]["effective"]["preset"], "ours_taomate_ref")
+
+    def test_prompt_presets_custom_override_and_input_audio(self):
+        TEMP_BASE.mkdir(parents=True, exist_ok=True)
+        old_temp = os.environ.get("TEMP")
+        old_tmp = os.environ.get("TMP")
+        os.environ["TEMP"] = str(TEMP_BASE)
+        os.environ["TMP"] = str(TEMP_BASE)
+        td = Path(tempfile.mkdtemp(prefix="test_lms_pa_", dir=str(TEMP_BASE)))
+        try:
+            src_silent = td / "silent.mp4"
+            src_audio = td / "with_audio.mp4"
+            _make_test_mp4(src_silent, width=256, height=160, frames=12, fps=24, with_audio=False)
+            _make_test_mp4(src_audio, width=256, height=160, frames=12, fps=24, with_audio=True)
+            parser = lms.build_parser()
+
+            # 1. ours_taomate_ref default audio=input falls back cleanly to none on silent video
+            plan_s = lms.restore_video(parser.parse_args([
+                "--input", str(src_silent),
+                "--output", str(td / "out_s.mp4"),
+                "--dry-run",
+            ]))
+            self.assertEqual(plan_s["audio_mode_requested"], "input")
+            self.assertEqual(plan_s["audio_mode"], "none")
+            self.assertEqual(plan_s["audio_fallback_reason"], "input has no audio stream")
+            self.assertEqual(plan_s["prompt_preset"], "author_photo")
+            self.assertIn("natural photorealistic appearance", plan_s["prompt"])
+
+            # 2. ours_taomate_ref with audio stream extracts WAV padded to 22/24s and passes --audio <wav>
+            plan_a = lms.restore_video(parser.parse_args([
+                "--input", str(src_audio),
+                "--output", str(td / "out_a.mp4"),
+                "--prompt-preset", "cartoon_2d",
+                "--scene-prompt", "Two characters sparring in a basement.",
+                "--dry-run",
+            ]))
+            cmd_a = plan_a["tela_cmd"]
+            self.assertEqual(plan_a["audio_mode"], "input")
+            self.assertIsNotNone(plan_a["input_audio_wav"])
+            self.assertTrue(cmd_a[cmd_a.index("--audio") + 1].endswith("input_audio.wav"))
+            self.assertEqual(len(plan_a["ffmpeg_cmds"]), 3)
+            extract_cmd = plan_a["ffmpeg_cmds"][1]
+            self.assertIn(f"apad=whole_dur={22 / 24.0:.6f}", extract_cmd)
+            self.assertEqual(plan_a["prompt_preset"], "cartoon_2d")
+            self.assertNotIn("natural photorealistic appearance", plan_a["prompt"])
+            self.assertIn("Do not make it photorealistic.", plan_a["prompt"])
+            self.assertIn("Scene description: Two characters sparring in a basement.", plan_a["prompt"])
+
+            # 3. Verbatim custom prompt override (also supports --audio-mode draft alias)
+            plan_c = lms.restore_video(parser.parse_args([
+                "--input", str(src_audio),
+                "--output", str(td / "out_c.mp4"),
+                "--preset", "author_lms",
+                "--audio-mode", "draft",
+                "--prompt", "Sharpen ink lines only. Keep mouths completely closed.",
+                "--dry-run",
+            ]))
+            self.assertEqual(plan_c["prompt_preset"], "custom")
+            self.assertEqual(plan_c["prompt"], "Sharpen ink lines only. Keep mouths completely closed.")
+            self.assertEqual(plan_c["audio_mode"], "input")
+            self.assertTrue(plan_c["tela_cmd"][plan_c["tela_cmd"].index("--audio") + 1].endswith("input_audio.wav"))
+
+            # 4. custom preset without text fails fast
+            with self.assertRaises(ValueError):
+                lms.restore_video(parser.parse_args([
+                    "--input", str(src_audio),
+                    "--output", str(td / "out_bad.mp4"),
+                    "--prompt-preset", "custom",
+                    "--dry-run",
+                ]))
+
+            # 5. Tela Flow upscale.lms_restore validates custom empty prompt and accepts cartoon_2d + input
+            reg = FlowRegistry()
+            spec = reg.get_node("upscale.lms_restore")
+            bad = spec.compile(
+                {"prompt_preset": "custom", "custom_prompt": "", "audio_mode": "input"},
+                {"video": {"pending": True}},
+                {},
+            )
+            self.assertTrue(bad["errors"])
+            ok = spec.compile(
+                {"prompt_preset": "cartoon_2d", "custom_prompt": "", "audio_mode": "input"},
+                {"video": {"pending": True}},
+                {},
+            )
+            self.assertEqual(ok["errors"], [])
+            self.assertEqual(ok["effective"]["prompt_preset"], "cartoon_2d")
+            self.assertEqual(ok["effective"]["audio_mode"], "input")
+
+            # 6. Studio API endpoint returns presets metadata
+            from studio.app import api_lms_prompt_presets
+            meta = api_lms_prompt_presets()
+            self.assertEqual(meta["default_prompt_preset"], "author_photo")
+            preset_ids = [p["id"] for p in meta["prompt_presets"]]
+            self.assertIn("cartoon_2d", preset_ids)
+            self.assertIn("custom", preset_ids)
+            self.assertIn("input", meta["audio_modes"])
+        finally:
+            if old_temp is None:
+                os.environ.pop("TEMP", None)
+            else:
+                os.environ["TEMP"] = old_temp
+            if old_tmp is None:
+                os.environ.pop("TMP", None)
+            else:
+                os.environ["TMP"] = old_tmp
+            shutil.rmtree(td, ignore_errors=True)
 
 
 if __name__ == "__main__":

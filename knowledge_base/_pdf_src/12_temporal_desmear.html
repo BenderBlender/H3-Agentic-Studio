@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Скилл 12 · Устранение смаза быстрых движений (Temporal De-Smear H3)</title>
+<style>
+  @page { size: A4; margin: 10mm 11mm 11mm 11mm; }
+  * { box-sizing: border-box; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; background: #fff; font-size: 8.1pt; line-height: 1.34; margin: 0; }
+  .hero { background: linear-gradient(135deg, #0f172a 0%, #1e3a5f 100%); color: #f8fafc; padding: 12px 15px; border-radius: 9px; margin-bottom: 8px; }
+  .hero .kicker { font-size: 7.3pt; letter-spacing: 1.2px; text-transform: uppercase; color: #93c5fd; font-weight: 700; margin-bottom: 2px; }
+  .hero h1 { margin: 0 0 3px 0; font-size: 13.4pt; font-weight: 700; }
+  .hero p { margin: 0; color: #e2e8f0; font-size: 8.0pt; }
+  code { font-family: 'Consolas', monospace; font-size: 7.0pt; background: #f1f5f9; padding: 1px 3px; border-radius: 3px; overflow-wrap: anywhere; }
+  .hero code { background: rgba(255,255,255,0.18); color: #fff; }
+  h2 { font-size: 9.7pt; color: #1e3a5f; border-bottom: 2px solid #cbd5e1; padding-bottom: 2px; margin: 8px 0 4px 0; page-break-after: avoid; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-bottom: 6px; }
+  .card { border: 1px solid #cbd5e1; border-radius: 7px; padding: 6px 8px; background: #f8fafc; break-inside: avoid; }
+  .card.win { border-color: #16a34a; background: #f0fdf4; }
+  .card.warn { border-color: #d97706; background: #fffbeb; }
+  .card h3 { margin: 0 0 2px 0; font-size: 8.4pt; color: #0f172a; }
+  ul { margin: 2px 0 2px 0; padding-left: 14px; }
+  li { margin-bottom: 1.5px; }
+  table { width: 100%; border-collapse: collapse; margin: 4px 0 6px 0; font-size: 6.9pt; break-inside: avoid; }
+  th, td { border: 1px solid #cbd5e1; padding: 3px 4px; text-align: left; vertical-align: top; }
+  th { background: #e2e8f0; font-weight: 700; }
+  tr.win td { background: #ecfdf5; }
+  tr.blue td { background: #eff6ff; }
+  .badge-nc { display: inline-block; padding: 0 4px; border-radius: 4px; font-size: 6.3pt; font-weight: 700; background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; }
+  figure { margin: 3px 0 5px 0; break-inside: avoid; page-break-inside: avoid; }
+  figure img { display: block; margin: 0 auto; max-width: 100%; width: auto; max-height: 235mm; border: 1px solid #cbd5e1; border-radius: 5px; }
+  figure.compact img { max-height: 138mm; }
+  figcaption { font-size: 7.0pt; color: #475569; margin-top: 3px; text-align: center; }
+  td.nowrap { white-space: nowrap; }
+  .sec-wrap { break-inside: avoid; page-break-inside: avoid; }
+  .page-break { break-before: page; margin-top: 0; }
+  a { color: #164b78; }
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <div class="kicker">Knowledge Base · Skill #12 · v1.1 · 2026-12-24 · БЕЗ COMFYUI</div>
+  <h1>Устранение смаза быстрых движений в MiniMax-H3 (Temporal De-Smear)</h1>
+  <p>Независимое сравнение <strong><code>20/20</code></strong> роликов (<code>124к = 5.17 с @ 24 fps</code>, <code>seed=24124</code>, рефы <code>:max</code>, RTX 4090 24 ГБ, <code>TELA_VRAM_BUDGET=18gb</code>). <strong>Лестница выбора (на <code>1×</code> ДО <code>2K Tessera HQ6</code>):</strong> Ступень 1 (~6–9 мин: <code>HyRo34 V3 [NC]</code> / <code>De-RoPE [коммерч.]</code>) &rarr; Ступень 2 (~12–29 мин: <code>ReTime + 3D VAE</code>, <code>h3_1_5mp &times;2</code>). Боевой <code>bin/tela.exe</code> и дефолты не менялись.</p>
+</div>
+
+<div class="grid2">
+  <div class="card win">
+    <h3>🥇 2D-анимация и коммерческие проекты</h3>
+    <ul>
+      <li><strong><code>B: Alex240z ReTime (author_pika) + vae_roundtrip</code></strong> — лучшие контуры туши (<code>f47</code> карман, <code>f61</code> Годзилла), <code>0</code> подмен знаков, <code>ΔE 4.53</code>, минимум мерцания (<code>0.16–0.17</code> на <code>R</code>).</li>
+      <li>Время зависит от Мп референсов: <strong><code>12.5–13.1 мин</code></strong> (<code>2.2 Мп</code>) vs <code>26.5–28.9 мин</code> (<code>14 Мп</code>). Код MIT + LoRA HF/MiniMax.</li>
+    </ul>
+  </div>
+  <div class="card warn">
+    <h3>🥇 Реализм и лучший «качество / время» <span class="badge-nc">CC BY-NC 4.0</span></h3>
+    <ul>
+      <li><strong><code>A: HyRo34 V3 (author_ultra_v2)</code></strong> — <strong><code>7.1–8.9 мин</code></strong> (чистый <code>DiT</code> всего <strong><code>1.6–1.7 мин</code></strong>), <code>+15.5%</code> ср. <code>lap_motion</code> (<code>R_lms +33.6%</code>), <code>50.6 dB / ΔE 3.47</code> на <code>R_raw</code>, знак цел.</li>
+      <li><strong>Строго некоммерческое!</strong> Базовые веса <code>George0667</code> имеют лицензию <strong>CC BY-NC 4.0</strong>.</li>
+    </ul>
+  </div>
+</div>
+
+<h2>1. Рейтинг по качеству и окупаемости (победители сверху, среднее по 4 наборам)</h2>
+<table>
+  <thead>
+    <tr>
+      <th style="width:4%">#</th>
+      <th style="width:20%">Система (авторский стек)</th>
+      <th style="width:12%"><code>R_*</code> (<code>14 Мп</code>)<br>мин / мин на 1 с</th>
+      <th style="width:12%"><code>D_*</code> (<code>2.2 Мп</code>)<br>мин / мин на 1 с</th>
+      <th style="width:8%">DiT, мин<br>(<code>R / D</code>)</th>
+      <th style="width:9%"><code>lap_mot</code><br>vs Base</th>
+      <th style="width:8%"><code>warp</code> /<br><code>flicker</code></th>
+      <th style="width:9%"><code>psnr_s</code> /<br><code>ΔE</code></th>
+      <th style="width:18%">Вердикт</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr class="blue">
+      <td><strong>1</strong></td>
+      <td><strong>B: Alex240z ReTime</strong><br><code>FL2VA+Pika+ReTime+ostris</code></td>
+      <td>27.7 / <strong>5.36</strong></td>
+      <td><strong>12.8 / 2.48</strong></td>
+      <td>23.5 / 7.4</td>
+      <td>-11.8%<br>(<code>rt: -5.3%</code>)</td>
+      <td><strong>-42.3%</strong><br><code>1.19 (rt 1.07)</code></td>
+      <td>40.6 dB<br><strong>4.53</strong></td>
+      <td>Топ-1 по чистоте 2D, позам и знакам. Для <code>&gt;5 Мп</code> рефов лучше лимит <code>h3_1_5mp</code>.</td>
+    </tr>
+    <tr class="win">
+      <td><strong>1–2</strong></td>
+      <td><strong>A: HyRo34 V3</strong> <span class="badge-nc">NC</span><br><code>DopeRef+FlashGen+mask1x</code></td>
+      <td><strong>8.0 / 1.55</strong></td>
+      <td><strong>8.1 / 1.58</strong></td>
+      <td><strong>1.7 / 1.6</strong></td>
+      <td><strong>+15.5%</strong></td>
+      <td>-9.1%<br><code>1.70</code></td>
+      <td><strong>41.1 dB</strong><br>5.21</td>
+      <td>Топ-1 для реализма и по «качество/время». Только некоммерческое!</td>
+    </tr>
+    <tr>
+      <td><strong>3</strong></td>
+      <td><strong>C: MAINodes De-RoPE</strong><br><code>FL2VA+Pika, lcm, 12/3</code></td>
+      <td>6.8 / 1.31</td>
+      <td>8.0 / 1.55</td>
+      <td>3.3 / 4.1</td>
+      <td><strong>+64.0%</strong></td>
+      <td>-11.6%<br><code>2.43</code></td>
+      <td>33.7 dB<br>10.93</td>
+      <td>Макс. искры (<code>f85</code>), но меняет знак (<code>f68/f93</code>), цвет и <code>D_lms f61</code>.</td>
+    </tr>
+    <tr>
+      <td><strong>4</strong></td>
+      <td>Baseline (<code>#10</code> / <code>LMS 1×</code>)</td>
+      <td>—</td>
+      <td>—</td>
+      <td>—</td>
+      <td>0.0%</td>
+      <td>0.0% / <strong>0.75</strong></td>
+      <td>99 / 0.0</td>
+      <td>Исходный смаз <code>1-4-4-4</code> (на <code>f47</code> пропал карман комбинезона).</td>
+    </tr>
+    <tr>
+      <td><strong>5</strong></td>
+      <td>X0 Control (<code>holds=1</code>)</td>
+      <td>4.0 / 0.78</td>
+      <td>6.0 / 1.16</td>
+      <td>1.5 / 0.9</td>
+      <td>+35.1%</td>
+      <td>+9.9% / 1.97</td>
+      <td>34.3 / 10.54</td>
+      <td>Только контроль: портит позы (<code>f47</code> рот на груди, <code>f61</code> сапог).</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>2. Абляции: постобработка <code>ReTime</code>, однокадровый VAE и <code>v1 vs v2</code></h2>
+<div class="grid2">
+  <div>
+    <table>
+      <thead><tr><th><code>ReTime</code> режим (<code>R_raw / D_raw</code>)</th><th><code>lap_mot</code></th><th><code>warp</code></th><th><code>flicker</code></th></tr></thead>
+      <tbody>
+        <tr><td><code>raw_perframe</code></td><td>795 / 3860</td><td>4.63 / 4.63</td><td>0.32 / 1.94</td></tr>
+        <tr><td><code>flow_bilateral</code></td><td>743 / 3713</td><td><strong>3.66 / 3.67</strong></td><td>0.28 / 1.63</td></tr>
+        <tr class="blue"><td><strong><code>vae_roundtrip</code></strong></td><td><strong>814</strong> / 3833</td><td>4.58 / 5.32</td><td><strong>0.16 / 1.47</strong></td></tr>
+      </tbody>
+    </table>
+    <table>
+      <thead><tr><th>Однокадровый VAE (тест <code>f0</code>)</th><th>PSNR</th><th><code>lap</code></th><th><code>124к</code></th></tr></thead>
+      <tbody>
+        <tr class="win"><td><strong><code>ostris_h3_image_vae_fp16</code></strong></td><td><strong>33.54 dB</strong></td><td><strong>-25.5%</strong></td><td><strong>25.3 с</strong></td></tr>
+        <tr><td><code>step1597_int8_convrot</code></td><td>28.95 dB</td><td>-37.6%</td><td>~16 мин</td></tr>
+        <tr><td><code>step1597</code> (<code>fp16</code>)</td><td>28.31 dB</td><td>-39.1%</td><td>~36 мин</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h3>Ключевые инженерные открытия</h3>
+    <ul>
+      <li><strong><code>inpaint::denoise_sigmas()</code> перезаписывает <code>--knots</code></strong> при <code>--denoise &lt; 1.0</code>. Предрасчёт <code>SplitSigmasDenoise(round)</code> в Python + <code>--denoise 1.0</code> ускорил <code>ReTime</code> в <strong><code>2.84×</code></strong> (<code>4508 → 1588 с</code>).</li>
+      <li><strong>Размер <code>:max</code> рефов в <code>ReTime</code>:</strong> <code>13.99 Мп</code> (<code>rows=35 466</code>) → <code>44.7 с/чанк</code>; <code>2.24 Мп</code> (<code>rows=13 362</code>) → <strong><code>14.2 с/чанк</code> (<code>3.1×</code> быстрее)</strong>.</li>
+      <li><strong>Холодная загрузка <code>DopeRef</code>:</strong> <code>~281 с</code> из <code>428–536 с</code> в <code>HyRo34 V3</code>; сам <code>DiT</code> — <code>98–104 с</code>.</li>
+      <li><strong><code>retime_roundtrip_latent.safetensors</code>:</strong> перед <code>bin\tela.exe decode</code> обязательна пересборка в 4D <code>[24,T,H,W]</code> + <code>metadata={family: h3, fps: 24}</code>.</li>
+      <li><strong><code>Sol-H3-VAE</code> (<code>decoder.blocks.*</code>)</strong> пока не реализован в <code>tela</code>; используется штатный causal H3 Video VAE.</li>
+    </ul>
+  </div>
+</div>
+
+<div class="sec-wrap page-break">
+<h2>3. 1:1 кропы · Реализм (<code>R_raw</code>: знак <code>f68/f93</code>, искры <code>f85</code>, лицо Бендера <code>f104</code>)</h2>
+<figure>
+  <img src="../12_temporal_desmear/examples/01_R_raw_peaks.jpg" alt="1:1 кропы R_raw">
+  <figcaption>Слева направо: <code>baseline</code>, <code>x0</code>, <code>hyro</code>, <code>retime</code>, <code>derope</code>. На <code>f68/f93</code> только <code>baseline</code>, <code>hyro</code> и <code>retime</code> сохраняют круглый красно-белый знак; <code>x0</code> и <code>derope</code> подменяют его треугольником. Полные видео: <a href="file:///V:/Tela_Output/Knowledge_Base_Demos/12_temporal_desmear/grid_R_raw.mp4">grid_R_raw.mp4</a> · <a href="file:///V:/Tela_Output/Knowledge_Base_Demos/12_temporal_desmear/Compare_Temporal_Desmear.html">Compare_Temporal_Desmear.html</a>.</figcaption>
+</figure>
+</div>
+
+<div class="sec-wrap page-break">
+<h2>4. 1:1 кропы · 2D Дисней (<code>D_raw</code>: восстановление кармана <code>f47</code> и Годзилла <code>f61</code>)</h2>
+<figure>
+  <img src="../12_temporal_desmear/examples/03_D_raw_peaks.jpg" alt="1:1 кропы D_raw">
+  <figcaption>На <code>f47</code> в <code>baseline</code> карман комбинезона размазан/исчез, <code>x0</code> деформирует позу, а <strong><code>retime</code></strong> и <strong><code>hyro</code></strong> идеально восстанавливают плоский диснеевский рисунок и острые детали Годзиллы (<code>f61</code>). Видео: <a href="file:///V:/Tela_Output/Knowledge_Base_Demos/12_temporal_desmear/grid_D_raw.mp4">grid_D_raw.mp4</a>.</figcaption>
+</figure>
+</div>
+
+<div class="sec-wrap page-break">
+<h2>5. Постобработка <code>ReTime</code> на 2D (<code>D_raw</code>) и полная таблица <code>20/20</code></h2>
+<figure class="compact">
+  <img src="../12_temporal_desmear/examples/06_D_raw_retime_post_ablation.jpg" alt="Абляция постобработки ReTime на D_raw">
+  <figcaption>Слева направо: <code>baseline</code>, <code>raw_perframe</code>, <code>flow_bilateral</code>, <code>vae_roundtrip</code>. Режим <code>vae_roundtrip</code> даёт самый стабильный фон и чистую контрастную линию туши 1940-х. Демо-архив: <a href="file:///V:/Tela_Output/Knowledge_Base_Demos/12_temporal_desmear/REPORT.html">REPORT.html</a> · <a href="file:///V:/Tela_Output/Knowledge_Base_Demos/12_temporal_desmear/Compare_Blind.html">Compare_Blind.html</a>.</figcaption>
+</figure>
+
+<table>
+  <thead>
+    <tr><th>Набор</th><th>Метод</th><th><code>lap_mot</code></th><th><code>ten_mot</code></th><th><code>warp_err</code></th><th><code>ghost</code></th><th><code>flicker</code></th><th><code>psnr_s</code></th><th><code>ΔE</code></th><th>Время, с</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="nowrap"><code>R_raw</code></td><td>Baseline / X0</td><td>897 / 1208</td><td>3985 / 5496</td><td>5.64 / 5.87</td><td>0.214 / 0.226</td><td>0.15 / 0.60</td><td>99 / 40.2</td><td>0 / 9.70</td><td>— / 241</td></tr>
+    <tr class="win"><td class="nowrap"><code>R_raw</code></td><td><strong>HyRo34 V3</strong> / ReTime / De-RoPE</td><td>999 / 743 / <strong>1606</strong></td><td>4502 / 4102 / <strong>6221</strong></td><td>5.37 / <strong>3.66</strong> / 4.96</td><td>0.219 / <strong>0.188</strong> / 0.233</td><td>0.30 / <strong>0.28</strong> / 0.51</td><td><strong>50.6</strong> / 46.0 / 39.8</td><td><strong>3.47</strong> / 3.97 / 10.2</td><td>533 / 1588 / 434</td></tr>
+    <tr><td class="nowrap"><code>R_lms</code></td><td>Baseline / X0</td><td>961 / 1456</td><td>4779 / 6432</td><td>5.64 / 6.08</td><td>0.207 / 0.220</td><td>0.14 / 0.40</td><td>99 / 38.4</td><td>0 / 10.45</td><td>— / 245</td></tr>
+    <tr class="win"><td class="nowrap"><code>R_lms</code></td><td><strong>HyRo34 V3</strong> / ReTime / De-RoPE</td><td>1284 / 870 / <strong>2080</strong></td><td>5740 / 4886 / <strong>7549</strong></td><td>5.36 / <strong>3.56</strong> / 5.35</td><td>0.213 / <strong>0.182</strong> / 0.229</td><td>0.35 / <strong>0.29</strong> / 0.31</td><td>42.7 / <strong>43.2</strong> / 37.6</td><td>5.29 / <strong>4.19</strong> / 11.0</td><td>429 / 1732 / 380</td></tr>
+    <tr><td class="nowrap"><code>D_raw</code></td><td>Baseline / X0</td><td>4383 / 4765</td><td>12973 / 14408</td><td>7.47 / 8.07</td><td>0.251 / 0.272</td><td>1.17 / 2.34</td><td>99 / 29.1</td><td>0 / 10.56</td><td>— / 494</td></tr>
+    <tr class="blue"><td class="nowrap"><code>D_raw</code></td><td>HyRo34 V3 / <strong>ReTime</strong> / De-RoPE</td><td>4596 / 3713 / <strong>5442</strong></td><td>14556 / 12608 / <strong>15266</strong></td><td>6.09 / <strong>3.67</strong> / 6.19</td><td>0.254 / <strong>0.223</strong> / 0.252</td><td>2.50 / <strong>1.63</strong> / 4.92</td><td>35.2 / <strong>36.0</strong> / 27.9</td><td>5.78 / <strong>4.98</strong> / 10.8</td><td>536 / 752 / 475</td></tr>
+    <tr><td class="nowrap"><code>D_lms</code></td><td>Baseline / X0</td><td>3451 / <strong>5016</strong></td><td>12069 / <strong>15476</strong></td><td>6.62 / 7.93</td><td>0.234 / 0.265</td><td>1.53 / 4.55</td><td>99 / 29.5</td><td>0 / 11.43</td><td>— / 225</td></tr>
+    <tr class="blue"><td class="nowrap"><code>D_lms</code></td><td>HyRo34 V3 / <strong>ReTime</strong> / De-RoPE</td><td>3864 / 3276 / 4706</td><td>13909 / 12322 / 15147</td><td>6.08 / <strong>3.55</strong> / 5.83</td><td>0.242 / <strong>0.206</strong> / 0.238</td><td>3.66 / <strong>2.56</strong> / 3.99</td><td>35.9 / <strong>37.3</strong> / 29.5</td><td>6.31 / <strong>4.97</strong> / 11.7</td><td>442 / 784 / 488</td></tr>
+  </tbody>
+</table>
+
+<div class="card">
+  <h3>Файлы, интеграция и запуск</h3>
+  <p style="margin:2px 0">Единый раннер: <code>tools/temporal_desmear_runner.py</code> (авто-<code>tpad/apad</code>, авто-<code>encode</code> через <code>bin_retime/tela_retime.exe encode</code>, <code>DRAFT_BUNDLE</code>) · Порты: <code>tools/temporal_desmear/</code> (<code>20/20</code> тестов) · <strong>Tela Flow (<code>15/40/38</code>):</strong> <code>desmear.hyro_v3</code>, <code>desmear.derope</code>, <code>desmear.retime</code> + 3 шаблона · <strong>Studio:</strong> карточка <code>Skill #12</code> и <code>/api/temporal-desmear/*</code> · <strong>Демо-архив:</strong> <code>V:\Tela_Output\Knowledge_Base_Demos\12_temporal_desmear\</code> · Боевой <code>bin/tela.exe</code> SHA256: <code>8DFF04371D6B59DC5D94ADA408DBA017B42EE9D10200F6E1F96CEA77FA0FCF30</code>.</p>
+</div>
+</div>
+
+</body>
+</html>

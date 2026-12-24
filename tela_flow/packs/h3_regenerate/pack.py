@@ -592,6 +592,12 @@ def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
     prompt_mode = str(params.get("prompt_mode") or "auto").strip().lower()
     if prompt_mode not in ("auto", "tessera_minimal", "scene", "tile_safe"):
         errs.append(f"Неизвестный режим prompt_mode: {prompt_mode!r}")
+    enhance_style = str(params.get("enhance_style") or "author_photo").strip().lower()
+    if enhance_style not in tess.ENHANCE_STYLE_PHRASES:
+        errs.append(f"Неизвестный стиль enhance_style: {enhance_style!r}")
+    audio_mode = str(params.get("audio_mode") or "auto").strip().lower()
+    if audio_mode not in tess.AUDIO_MODES:
+        errs.append(f"Неизвестный режим audio_mode: {audio_mode!r}")
     tile_ref_filter = str(params.get("tile_ref_filter") or "auto").strip().lower()
     if tile_ref_filter not in ("auto", "on", "off"):
         errs.append(f"Неизвестный режим tile_ref_filter: {tile_ref_filter!r}")
@@ -814,6 +820,8 @@ def _compile_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[s
         "frame_match": frame_match,
         "seed_mode": seed_mode,
         "prompt_mode": prompt_mode,
+        "enhance_style": enhance_style,
+        "audio_mode": audio_mode,
         "tile_ref_filter": tile_ref_filter,
         "tile_ref_filter_active": eff_ref_filter,
         "input_grain": input_grain,
@@ -892,6 +900,8 @@ def _execute_tessera(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -
         "--frame-match", eff["frame_match"],
         "--seed-mode", eff["seed_mode"],
         "--prompt-mode", eff.get("prompt_mode", "auto"),
+        "--enhance-style", eff.get("enhance_style", "author_photo"),
+        "--audio-mode", eff.get("audio_mode", "auto"),
         "--tile-ref-filter", eff.get("tile_ref_filter", "auto"),
         "--input-grain", str(eff.get("input_grain", 0)),
         "--guide-soften", f"{float(eff.get('guide_soften', 0.0)):g}",
@@ -1255,6 +1265,34 @@ PACK = PackManifest(
                     ),
                     section="advanced",
                     help="Как передавать текст в каждый тайл. Полный сюжетный промпт сцены на высокой σ может рисовать «мини-героев» в пустых углах (коллаж). Нейтральный промпт Tessera просит лишь резко восстановить <Video 1> без добавления лишних объектов (и автоматически убирает <Video 1>, если видео-реф выключен).",
+                ),
+                WidgetSpec(
+                    "enhance_style",
+                    "select",
+                    "Стиль нейтрального промпта",
+                    default="author_photo",
+                    options=(
+                        {"value": "author_photo", "label": "Авторский · Фотореализм (по умолч.)"},
+                        {"value": "cartoon_2d", "label": "2D-мультфильм / Рисовка (без ухода в фото)"},
+                        {"value": "stylized_3d", "label": "Стилизованное 3D / CGI"},
+                        {"value": "neutral_preserve", "label": "Нейтральный (сохранить исходный стиль)"},
+                        {"value": "preserve_dialogue", "label": "Диалоги / Липсинк (беречь закрытые рты)"},
+                    ),
+                    section="advanced",
+                    help="Используется в режиме tessera_minimal вместо жёсткого фотореализма.",
+                ),
+                WidgetSpec(
+                    "audio_mode",
+                    "select",
+                    "Звук внутри DiT (Tessera/RefVSR)",
+                    default="auto",
+                    options=(
+                        {"value": "auto", "label": "Авто (из черновика, fallback в тишину)"},
+                        {"value": "input", "label": "Из входного черновика MP4 (липсинк)"},
+                        {"value": "silence", "label": "Тишина (старое поведение)"},
+                    ),
+                    section="advanced",
+                    help="Подаёт реальную аудиодорожку черновика внутрь сэмплинга, чтобы не искажались рты и мимика.",
                 ),
                 WidgetSpec(
                     "tile_ref_filter",

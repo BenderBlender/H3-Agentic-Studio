@@ -32,7 +32,7 @@
 <body>
 
 <div class="hero">
-  <div class="kicker">Knowledge Base · Skill #08 · v1.1 · 2026-12-21</div>
+  <div class="kicker">Knowledge Base · Skill #08 · v1.2 · 2026-12-24</div>
   <h1>Tessera <code>B4p</code>, <code>Motion_Repair 0.5</code>, <code>tile_safe</code> и <code>SAM3</code></h1>
   <p>Проверенный стек максимального качества 2K в пропатченном Tela 0.5.20 (<code>PR #15375</code> + <code>PR #15988</code>) / Studio / Tela Flow: Stage 1, тайлы, защита от дубликатов (<code>001_robbie_dream</code>) и локальный монтаж плавающими масками с <code>RUN B</code>, <code>lp_tracked</code> и <code>--reverse-shot</code>.</p>
 </div>
@@ -228,6 +228,16 @@
   <figure><img src="../08_tessera_and_sam3_refinement/examples/30_openjutsu_car_relay_vs_seedvr2_7b.jpg" alt="RelayVSR vs SeedVR2-7B-Sharp"><figcaption><strong><code>RelayVSR ×2</code> vs <code>unsharp(0.35)</code> vs <code>SeedVR2-7B-Sharp</code>:</strong> <code>RelayVSR</code> — лучший быстрый дефолт (104 s); <code>SeedVR2-7B</code> (+25% резкости хрома) — hero opt-in (657 s).</figcaption></figure>
 </div>
 <figure><img src="../08_tessera_and_sam3_refinement/examples/29_openjutsu_car_final_best_relayvsr.jpg" alt="FINAL_BEST zoom QA"><figcaption><strong>Итоговый <code>FINAL_BEST</code> (<code>RelayVSR ×2 COMP + f232..289 ORIG + NEW_s2_flatgrey_rev</code>):</strong> чёткие спицы/решётка, нативные <code>2688×1152</code> доски рампы и клешня робота, ноль шва <code>f115→f116</code>.</figcaption></figure>
+
+<div class="card" style="margin-top:6px;">
+  <h3>Обновление v1.2 (2026-12-23…24): <code>Tessera HQ6</code>, анти-клон <code>Qwen3-VL-8B</code> и звук/стиль промптов</h3>
+  <ul>
+    <li><strong>Новый дефолт Stage 2 — <code>Tessera HQ6</code> (<code>tessera_lms_hq6</code>):</strong> 5 шагов <code>σ=0.90,0.74,0.58,0.40,0.20,0.0</code>, <code>seam-overlap=96</code>, <code>2D_Conv_v1</code> tier 3, <code>H3-VAE-MT FP16</code>, Spark OFF.</li>
+    <li><strong>Фильтр рефов по тайлам (<code>--tile-ref-filter auto</code>):</strong> локальный <code>Qwen3-VL-8B</code> оставляет каждому тайлу только присутствующие <code>&lt;Picture N&gt;</code>; опциональное <code>--input-grain</code> добавляет лёгкий микрорельеф.</li>
+    <li><strong>Звук из входа и стиль промпта в <code>h3_tessera_refine.py</code>:</strong> <code>--audio-mode auto</code> (извлекает реальный звук с <code>apad</code>, fallback в тишину) и интерактивный <code>--enhance-style</code> (<code>author_photo</code>, <code>cartoon_2d</code>, <code>stylized_3d</code>, <code>neutral_preserve</code>, <code>preserve_dialogue</code>).</li>
+    <li><strong>Звук из входа в <code>h3_sam3_crop_stitch.py</code>:</strong> <code>--audio-mode auto</code> (посегментная нарезка с <code>apad</code> + <code>areverse</code> при <code>--reverse-shot</code>, fallback в тишину).</li>
+  </ul>
+</div>
 
 </body>
 </html>

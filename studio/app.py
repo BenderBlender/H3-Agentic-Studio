@@ -37,7 +37,7 @@ import zipfile
 from fastapi import Body, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 import requests
 
 from tools import h3_regenerate_workflow as regenerate
@@ -5051,6 +5051,19 @@ def _compile_regenerate_plan(
     except ValueError as exc:
         require(False, "draft_lms_preset", str(exc))
         lms_preset = regenerate.DEFAULT_DRAFT_LMS_PRESET
+    try:
+        lms_prompt_preset = regenerate.normalize_draft_lms_prompt_preset(req.draft_lms_prompt_preset)
+    except ValueError as exc:
+        require(False, "draft_lms_prompt_preset", str(exc))
+        lms_prompt_preset = regenerate.DEFAULT_DRAFT_LMS_PROMPT_PRESET
+    lms_prompt_text = str(req.draft_lms_prompt or "").strip()
+    if lms_prompt_preset == "custom" and lms_mode != "off" and not lms_prompt_text:
+        require(False, "draft_lms_prompt", "Enter a custom LMS prompt when draft_lms_prompt_preset is 'custom'.")
+    try:
+        lms_audio_mode = regenerate.normalize_draft_lms_audio_mode(req.draft_lms_audio_mode)
+    except ValueError as exc:
+        require(False, "draft_lms_audio_mode", str(exc))
+        lms_audio_mode = regenerate.DEFAULT_DRAFT_LMS_AUDIO_MODE
     lms_assets = regenerate.find_lms_enhance_assets(roots, preset=lms_preset)
     eff_lms = regenerate.resolve_draft_lms_enhance(lms_mode, draft_only=False, has_assets=(lms_assets is not None))
     if lms_mode == "on":
@@ -5085,6 +5098,12 @@ def _compile_regenerate_plan(
         cmd.extend(("--draft-lms-enhance", "off"))
     if lms_preset != regenerate.DEFAULT_DRAFT_LMS_PRESET:
         cmd.extend(("--draft-lms-preset", lms_preset))
+    if lms_prompt_preset != regenerate.DEFAULT_DRAFT_LMS_PROMPT_PRESET:
+        cmd.extend(("--draft-lms-prompt-preset", lms_prompt_preset))
+    if lms_prompt_text:
+        cmd.extend(("--draft-lms-prompt", lms_prompt_text))
+    if lms_audio_mode != regenerate.DEFAULT_DRAFT_LMS_AUDIO_MODE:
+        cmd.extend(("--draft-lms-audio-mode", lms_audio_mode))
     if relay:
         cmd.append("--prompt-by-window")
     if req.regenerate_spatial_tiles:
@@ -5114,6 +5133,9 @@ def _compile_regenerate_plan(
             "draft_distance_attention": req.draft_distance_attention,
             "draft_lms_mode": lms_mode,
             "draft_lms_preset": lms_preset,
+            "draft_lms_prompt_preset": "custom" if lms_prompt_text else lms_prompt_preset,
+            "draft_lms_prompt": lms_prompt_text,
+            "draft_lms_audio_mode": lms_audio_mode,
             "draft_lms_enhance": eff_lms,
             "draft_x2": req.draft_x2, "draft_x2_size": "x".join(str(2 * int(n)) for n in draft_size.split("x")) if req.draft_x2 else None,
             "regenerate_spatial_tiles": req.regenerate_spatial_tiles,
@@ -7365,6 +7387,9 @@ class VideoGenReq(BaseModel):
     draft_distance_attention: bool = regenerate.DEFAULT_DRAFT_DISTANCE_ATTENTION
     draft_lms_enhance: regenerate.DraftLmsMode = regenerate.DEFAULT_DRAFT_LMS_ENHANCE
     draft_lms_preset: regenerate.DraftLmsPreset = regenerate.DEFAULT_DRAFT_LMS_PRESET
+    draft_lms_prompt_preset: regenerate.DraftLmsPromptPreset = regenerate.DEFAULT_DRAFT_LMS_PROMPT_PRESET
+    draft_lms_prompt: str = ""
+    draft_lms_audio_mode: regenerate.DraftLmsAudioMode = regenerate.DEFAULT_DRAFT_LMS_AUDIO_MODE
     draft_x2: bool = False
     regenerate_spatial_tiles: bool = False
     regenerate_start_sigma: float | None = None
@@ -7495,6 +7520,46 @@ class WearActTryonReq(BaseModel):
     save_compare: bool = True
     keep_audio: bool = True
     seed: int = 202622
+    out_name: str = ""
+
+
+class MannequinMasterReq(BaseModel):
+    input_video: str
+    prompt: str = ""
+    color_scheme: str = "red_white_blue"  # red_white | red_white_blue
+    size: str = "auto"
+    precolor: str = "off"  # off | face
+    auto_fix_red: bool = False
+    fix_red_hue: float = -12.0
+    fix_red_sat: float = 0.25
+    swap_ranges: list[str] = Field(default_factory=list)
+    steps: int = 25
+    keep_audio: bool = True
+    seed: int = 202623
+    out_name: str = ""
+
+
+class MannequinFixRedReq(BaseModel):
+    input_video: str
+    hue: float = -12.0
+    sat: float = 0.25
+    frames: int = 0
+    preview_sec: float | None = None
+    out_name: str = ""
+
+
+class MannequinToPrevizReq(BaseModel):
+    mannequin_video: str
+    ref_images: list[str]
+    prompt: str
+    audio_source: str = ""
+    size: str = "1344x768"
+    ref_size: str = "match"
+    lms_preset: str = "ours_taomate_ref"
+    lms_prompt_preset: str = "author_photo"
+    lms_prompt: str = ""
+    lms_audio_mode: str = "auto"
+    seed: int = 202624
     out_name: str = ""
 
 
@@ -10342,6 +10407,9 @@ def _worker_gen_video(req: VideoGenReq, cfg: dict[str, Any], doc: dict[str, Any]
             "draft_distance_attention": eff["draft_distance_attention"],
             "draft_lms_mode": eff.get("draft_lms_mode", regenerate.DEFAULT_DRAFT_LMS_ENHANCE),
             "draft_lms_preset": eff.get("draft_lms_preset", regenerate.DEFAULT_DRAFT_LMS_PRESET),
+            "draft_lms_prompt_preset": eff.get("draft_lms_prompt_preset", regenerate.DEFAULT_DRAFT_LMS_PROMPT_PRESET),
+            "draft_lms_prompt": eff.get("draft_lms_prompt", ""),
+            "draft_lms_audio_mode": eff.get("draft_lms_audio_mode", regenerate.DEFAULT_DRAFT_LMS_AUDIO_MODE),
             "draft_lms_enhance": bool(eff.get("draft_lms_enhance", False)),
             "draft_x2": eff["draft_x2"],
             "draft_x2_preview": f"{out_path.stem}_draft_x2.mp4" if eff["draft_x2"] else None,
@@ -10836,6 +10904,352 @@ def api_gen_wearact(req: WearActTryonReq) -> dict[str, Any]:
     }
 
 
+def _load_mannequin_master():
+    tools_dir = str(Path(__file__).resolve().parents[1] / "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import mannequin_master as _mm
+    return _mm
+
+
+@app.get("/api/mannequin/status")
+def api_mannequin_status() -> dict[str, Any]:
+    """Return health diagnostics for Mannequin Master (H3 core, YOLO/RVM, optional GVHMR/SMPL-X mocap)."""
+    mm = _load_mannequin_master()
+    return mm.check_mannequin_master_health()
+
+
+@app.post("/api/mannequin/render")
+def api_mannequin_render(req: MannequinMasterReq) -> dict[str, Any]:
+    """Launch Mannequin Master Pass 1 (`Ref2VA INT8 base_25` -> green-screen mannequins)."""
+    in_mp4 = Path(req.input_video)
+    if not in_mp4.is_file():
+        in_mp4 = UPLOAD_DIR / req.input_video
+    if not in_mp4.is_file():
+        raise HTTPException(status_code=400, detail=f"Video not found: {req.input_video}")
+    stem = (req.out_name.strip() or f"{in_mp4.stem}_mannequin_{int(time.time())}").replace(" ", "_")
+    out_dir = OUTPUT_DIR / "mannequin_master"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_mp4 = out_dir / f"{stem}.mp4"
+    work_dir = Path(r"V:\Tela_Cache\tmp") / f"studio_{stem}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        sys.executable, "-B", "-u", "-X", "utf8", str(Path(__file__).resolve().parents[1] / "tools" / "mannequin_master.py"), "render",
+        "--input", str(in_mp4), "--output", str(out_mp4),
+        "--color-scheme", req.color_scheme, "--size", req.size,
+        "--precolor", req.precolor, "--fix-red-hue", str(req.fix_red_hue), "--fix-red-sat", str(req.fix_red_sat),
+        "--steps", str(req.steps), "--seed", str(req.seed), "--work-dir", str(work_dir),
+    ]
+    if req.prompt.strip():
+        pf = work_dir / "prompt.txt"
+        pf.write_text(req.prompt.strip() + "\n", encoding="utf-8")
+        cmd.extend(["--prompt-file", str(pf)])
+    if req.auto_fix_red:
+        cmd.append("--auto-fix-red")
+    if not req.keep_audio:
+        cmd.append("--no-audio")
+    for rg in req.swap_ranges:
+        if rg.strip():
+            cmd.extend(["--swap-ranges", rg.strip()])
+    env = dict(os.environ)
+    env.update({"TEMP": r"V:\Tela_Cache\tmp", "TMP": r"V:\Tela_Cache\tmp", "TMPDIR": r"V:\Tela_Cache\tmp", "TELA_CACHE": r"V:\Tela_Cache", "TELA_MODELS": r"V:\Tela_Models", "TELA_VRAM_BUDGET": "18gb", "TELA_GPU_LIMIT": "80"})
+    log_path = work_dir / "run.log"
+    fh = open(log_path, "w", encoding="utf-8")
+    proc = subprocess.Popen(cmd, cwd=str(Path(__file__).resolve().parents[1]), env=env, stdout=fh, stderr=subprocess.STDOUT)
+    return {"ok": True, "pid": proc.pid, "output_video": str(out_mp4), "log": str(log_path), "flow_template_id": "mannequin_master_generate"}
+
+
+@app.post("/api/mannequin/fix-red")
+def api_mannequin_fix_red(req: MannequinFixRedReq) -> dict[str, Any]:
+    """Run BT.709-accurate red hue/saturation correction on a mannequin master MP4."""
+    mm = _load_mannequin_master()
+    in_mp4 = Path(req.input_video)
+    if not in_mp4.is_file():
+        in_mp4 = UPLOAD_DIR / req.input_video
+    if not in_mp4.is_file():
+        raise HTTPException(status_code=400, detail=f"Video not found: {req.input_video}")
+    stem = (req.out_name.strip() or f"{in_mp4.stem}_redfixed_{int(time.time())}").replace(" ", "_")
+    out_dir = OUTPUT_DIR / "mannequin_master"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"{stem}.mp4"
+    res = mm.fix_red_bt709(in_mp4, out_path, hue=req.hue, sat=req.sat, frames=req.frames, preview_sec=req.preview_sec)
+    return {"ok": True, "output": str(res)}
+
+
+@app.get("/api/lms/prompt-presets")
+def api_lms_prompt_presets() -> dict[str, Any]:
+    """Return built-in LMS 1x prompt presets and audio modes for Studio/Flow UI and agents."""
+    tools_dir = str(ROOT_DIR / "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import h3_lms_restore as lms_r
+
+    return {
+        "default_prompt_preset": lms_r.DEFAULT_PROMPT_PRESET,
+        "prompt_presets": lms_r.list_prompt_presets(),
+        "audio_modes": list(lms_r.AUDIO_MODES),
+        "default_audio_mode": "auto",
+    }
+
+
+@app.post("/api/mannequin/to-previz")
+def api_mannequin_to_previz(req: MannequinToPrevizReq) -> dict[str, Any]:
+    """Launch v4fl_marked 1/4 Ref-VAE draft + LMS Enhance 1x from a Mannequin Master clip."""
+    m_mp4 = Path(req.mannequin_video)
+    if not m_mp4.is_file():
+        m_mp4 = UPLOAD_DIR / req.mannequin_video
+    if not m_mp4.is_file():
+        raise HTTPException(status_code=400, detail=f"Mannequin video not found: {req.mannequin_video}")
+    refs: list[Path] = []
+    for raw in req.ref_images:
+        p = Path(raw)
+        if not p.is_file():
+            p = UPLOAD_DIR / raw
+        if p.is_file():
+            refs.append(p)
+    if not refs:
+        raise HTTPException(status_code=400, detail="Provide at least one reference image.")
+    stem = (req.out_name.strip() or f"{m_mp4.stem}_previz_{int(time.time())}").replace(" ", "_")
+    out_dir = OUTPUT_DIR / "mannequin_master"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_mp4 = out_dir / f"{stem}.mp4"
+    work_dir = Path(r"V:\Tela_Cache\tmp") / f"studio_{stem}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    pf = work_dir / "scene_prompt.txt"
+    pf.write_text(req.prompt.strip() + "\n", encoding="utf-8")
+    cmd = [
+        sys.executable, "-B", "-u", "-X", "utf8", str(Path(__file__).resolve().parents[1] / "tools" / "mannequin_master.py"), "to-previz",
+        "--mannequin", str(m_mp4), "--output", str(out_mp4), "--prompt-file", str(pf),
+        "--size", req.size, "--ref-size", req.ref_size, "--lms-preset", req.lms_preset,
+        "--lms-prompt-preset", req.lms_prompt_preset, "--lms-audio-mode", req.lms_audio_mode,
+        *(["--lms-prompt", req.lms_prompt.strip()] if req.lms_prompt.strip() else []),
+        "--seed", str(req.seed), "--work-dir", str(work_dir),
+    ]
+    if req.audio_source.strip() and Path(req.audio_source.strip()).is_file():
+        cmd.extend(["--audio-source", req.audio_source.strip()])
+    for rp in refs:
+        cmd.extend(["--ref", str(rp)])
+    env = dict(os.environ)
+    env.update({"TEMP": r"V:\Tela_Cache\tmp", "TMP": r"V:\Tela_Cache\tmp", "TMPDIR": r"V:\Tela_Cache\tmp", "TELA_CACHE": r"V:\Tela_Cache", "TELA_MODELS": r"V:\Tela_Models", "TELA_VRAM_BUDGET": "18gb", "TELA_GPU_LIMIT": "80"})
+    log_path = work_dir / "run.log"
+    fh = open(log_path, "w", encoding="utf-8")
+    proc = subprocess.Popen(cmd, cwd=str(Path(__file__).resolve().parents[1]), env=env, stdout=fh, stderr=subprocess.STDOUT)
+    return {"ok": True, "pid": proc.pid, "output_video": str(out_mp4), "log": str(log_path), "flow_template_id": "mannequin_master_to_previz_lms"}
+
+
+@app.get("/api/mannequin/demos/{subpath:path}")
+def api_mannequin_demos(subpath: str):
+    """Serve Mannequin Master showcase HTML and archived videos strictly from V:."""
+    from fastapi.responses import FileResponse
+    base_dir = Path(r"V:\Tela_Output\Knowledge_Base_Demos\11_mannequin_master").resolve()
+    if not base_dir.is_dir():
+        raise HTTPException(status_code=404, detail="Mannequin Master demos archive not found on V:")
+    rel = (subpath or "Compare_Mannequin_Master.html").lstrip("/\\")
+    target = (base_dir / rel).resolve()
+    try:
+        target.relative_to(base_dir)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid demo path")
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail=f"Demo file not found: {rel}")
+    return FileResponse(str(target))
+
+
+def _load_temporal_desmear_runner():
+    tools_dir = str(Path(__file__).resolve().parents[1] / "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import temporal_desmear_runner as _tdr
+    return _tdr
+
+
+class TemporalDesmearReq(BaseModel):
+    input_video: str
+    latent_path: str = ""
+    prompt: str = ""
+    ref_images: list[str] = Field(default_factory=list)
+    system: str = "hyro_v3_ultra"
+    ref_image_size: str = "comfy_max"
+    seed: int = 24124
+    save_compare: bool = True
+    keep_audio: bool = True
+    # HyRo34 V3 knobs
+    hyro_preset: str = "author_ultra_v2"
+    hyro_mode: str = "auto_adaptive_4x"
+    hyro_pass2: str = "distilled_2step"
+    max_avg_dilation: float = 2.4
+    freeze_1x: bool = True
+    # De-RoPE knobs
+    derope_profile: str = "author_pika"
+    oracle_preset: str = "balanced"
+    oracle_mode: str = "value_d3"
+    inject: float = 0.48
+    d_max: int = 4
+    audio_output: str = "pass1"
+    # ReTime knobs
+    retime_preset: str = "author_pika"
+    post_mode: str = "vae_roundtrip"
+    denoise: float = 0.60
+    commit: int = 4
+    before: int = 2
+    after: int = 2
+    preserve_first: bool = True
+    out_name: str = ""
+
+
+@app.get("/api/temporal-desmear/systems")
+def api_temporal_desmear_systems() -> dict[str, Any]:
+    """Return Skill #12 temporal de-smear presets in escalation order plus health and demo URLs."""
+    tdr = _load_temporal_desmear_runner()
+    health = tdr.check_temporal_desmear_health()
+    return {
+        **health,
+        "kb_demo_url": "/api/temporal-desmear/demos/Compare_Temporal_Desmear.html",
+        "kb_blind_url": "/api/temporal-desmear/demos/Compare_Blind.html",
+        "kb_report_url": "/api/temporal-desmear/demos/REPORT.html",
+    }
+
+
+@app.post("/api/generate/temporal-desmear")
+def api_generate_temporal_desmear(req: TemporalDesmearReq) -> dict[str, Any]:
+    """Launch a standalone Skill #12 temporal de-smear run asynchronously on V:."""
+    tdr = _load_temporal_desmear_runner()
+    try:
+        spec = tdr.get_system(req.system)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    in_raw = (req.input_video or "").strip()
+    in_mp4 = Path(in_raw)
+    if not in_mp4.is_file():
+        in_mp4 = UPLOAD_DIR / in_raw
+    if not in_mp4.is_file():
+        in_mp4 = OUTPUT_DIR / in_raw
+    if not in_mp4.is_file():
+        raise HTTPException(status_code=400, detail=f"Input video not found: {req.input_video}")
+
+    refs: list[Path] = []
+    for raw_r in req.ref_images:
+        rp = Path(raw_r)
+        if not rp.is_file():
+            rp = UPLOAD_DIR / raw_r
+        if rp.is_file():
+            refs.append(rp)
+
+    stem = (req.out_name.strip() or f"{in_mp4.stem}_{spec['id']}_{int(time.time())}").replace(" ", "_")
+    out_dir = OUTPUT_DIR / "temporal_desmear"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_mp4 = out_dir / f"{stem}.mp4"
+    work_dir = Path(r"V:\Tela_Cache\tmp") / f"studio_desmear_{stem}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    cmd = [
+        sys.executable, "-B", "-u", "-X", "utf8",
+        str(Path(__file__).resolve().parents[1] / "tools" / "temporal_desmear_runner.py"),
+        "run",
+        "--system", spec["id"],
+        "--input", str(in_mp4),
+        "--output", str(out_mp4),
+        "--ref-image-size", req.ref_image_size,
+        "--seed", str(int(req.seed)),
+        "--work-dir", str(work_dir),
+    ]
+    if req.latent_path.strip() and Path(req.latent_path.strip()).is_file():
+        cmd.extend(["--latent", req.latent_path.strip()])
+    if req.prompt.strip():
+        pf = work_dir / "prompt.txt"
+        pf.write_text(req.prompt.strip() + "\n", encoding="utf-8", newline="\n")
+        cmd.extend(["--prompt-file", str(pf)])
+    for rp in refs:
+        cmd.extend(["--ref", str(rp)])
+    if not req.keep_audio:
+        cmd.append("--no-audio")
+    if req.save_compare:
+        cmd.append("--save-compare")
+
+    if spec["method"] == "hyro":
+        cmd.extend([
+            "--hyro-preset", req.hyro_preset,
+            "--hyro-mode", req.hyro_mode,
+            "--hyro-pass2", req.hyro_pass2,
+            "--max-avg-dilation", f"{float(req.max_avg_dilation):.2f}",
+            "--freeze-1x", "1" if req.freeze_1x else "0",
+        ])
+    elif spec["method"] == "derope":
+        cmd.extend([
+            "--derope-profile", req.derope_profile,
+            "--oracle-preset", req.oracle_preset,
+            "--oracle-mode", req.oracle_mode,
+            "--inject", f"{float(req.inject):.4f}",
+            "--d-max", str(int(req.d_max)),
+            "--audio-output", req.audio_output,
+        ])
+    else:
+        cmd.extend([
+            "--retime-preset", req.retime_preset,
+            "--post-mode", req.post_mode or spec.get("post_mode", "vae_roundtrip"),
+            "--denoise", f"{float(req.denoise):.4f}",
+            "--commit", str(int(req.commit)),
+            "--before", str(int(req.before)),
+            "--after", str(int(req.after)),
+        ])
+        if not req.preserve_first:
+            cmd.append("--no-preserve-first")
+
+    env = dict(os.environ)
+    env.update({
+        "TEMP": r"V:\Tela_Cache\tmp",
+        "TMP": r"V:\Tela_Cache\tmp",
+        "TMPDIR": r"V:\Tela_Cache\tmp",
+        "TELA_CACHE": r"V:\Tela_Cache",
+        "TELA_MODELS": r"V:\Tela_Models",
+        "COMFYUI_MODELS": "off",
+        "TELA_VRAM_BUDGET": "18gb",
+        "TELA_GPU_LIMIT": "80",
+    })
+    log_path = work_dir / "run.log"
+    fh = open(log_path, "w", encoding="utf-8")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(Path(__file__).resolve().parents[1]),
+        env=env,
+        stdout=fh,
+        stderr=subprocess.STDOUT,
+        creationflags=flags,
+    )
+    cmp_mp4 = out_mp4.with_name(f"{out_mp4.stem}_compare.mp4")
+    return {
+        "ok": True,
+        "pid": proc.pid,
+        "system": spec["id"],
+        "output_video": str(out_mp4),
+        "compare_video": str(cmp_mp4) if req.save_compare else "",
+        "log": str(log_path),
+        "warnings": list(spec.get("warnings") or []),
+        "flow_template_id": spec.get("flow_template", ""),
+    }
+
+
+@app.get("/api/temporal-desmear/demos/{subpath:path}")
+def api_temporal_desmear_demos(subpath: str):
+    """Serve Skill #12 Temporal De-Smear showcase HTML and archived videos strictly from V:."""
+    from fastapi.responses import FileResponse
+    base_dir = Path(os.environ.get("TELA_OUTPUT_DIR") or r"V:\Tela_Output") / "Knowledge_Base_Demos" / "12_temporal_desmear"
+    base_dir = base_dir.resolve()
+    if not base_dir.is_dir():
+        raise HTTPException(status_code=404, detail="Temporal De-Smear demos archive not found on V:")
+    rel = (subpath or "Compare_Temporal_Desmear.html").lstrip("/\\")
+    target = (base_dir / rel).resolve()
+    try:
+        target.relative_to(base_dir)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid demo path")
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail=f"Demo file not found: {rel}")
+    return FileResponse(str(target))
+
+
 @app.post("/api/extract-last-frame")
 def api_extract_last_frame(req: ExtractLastFrameReq) -> dict[str, Any]:
     ffmpeg_bin = find_tool("ffmpeg")
@@ -11064,6 +11478,9 @@ def _build_mcp_bridge() -> McpBridge:
             draft_distance_attention=args.get("draft_distance_attention", regenerate.DEFAULT_DRAFT_DISTANCE_ATTENTION),
             draft_lms_enhance=args.get("draft_lms_enhance", regenerate.DEFAULT_DRAFT_LMS_ENHANCE),
             draft_lms_preset=args.get("draft_lms_preset", regenerate.DEFAULT_DRAFT_LMS_PRESET),
+            draft_lms_prompt_preset=args.get("draft_lms_prompt_preset", regenerate.DEFAULT_DRAFT_LMS_PROMPT_PRESET),
+            draft_lms_prompt=args.get("draft_lms_prompt", ""),
+            draft_lms_audio_mode=args.get("draft_lms_audio_mode", regenerate.DEFAULT_DRAFT_LMS_AUDIO_MODE),
             draft_x2=args.get("draft_x2", False),
             regenerate_spatial_tiles=args.get("regenerate_spatial_tiles", False),
             regenerate_start_sigma=args.get("regenerate_start_sigma"),

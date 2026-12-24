@@ -247,6 +247,84 @@ def write_silence(path: Path, frames: int) -> None:
         stream.writeframes(bytes(4 * round(frames * SAMPLE_RATE / FPS)))
 
 
+ENHANCE_STYLE_PHRASES: dict[str, str] = {
+    "author_photo": "Enhance this video with sharp, crisp details while preserving a natural photorealistic appearance.",
+    "cartoon_2d": (
+        "Enhance this 2D hand-painted animated video with sharp ink outlines, crisp brushstrokes, clear eyes, "
+        "and rich painted textures while preserving the exact stylized cartoon look, colors, lighting, framing, "
+        "and exact mouth shapes synchronized to the audio. Do not make it photorealistic. "
+        "Do not open closed mouths or invent unprompted facial expressions."
+    ),
+    "stylized_3d": (
+        "Enhance this stylized 3D animated video with crisp surface details, clean specular highlights, "
+        "sharp character silhouettes, and rich materials while preserving the exact CGI art direction, colors, "
+        "lighting, and exact mouth shapes synchronized to the audio. Do not convert to photorealistic live action. "
+        "Do not open closed mouths or invent facial expressions."
+    ),
+    "neutral_preserve": (
+        "Enhance this video with sharper, cleaner details and reduced compression artifacts while faithfully "
+        "preserving the exact visual style, art medium, color palette, framing, facial expressions, "
+        "and exact lip movements of the original video. Do not invent new expressions or open closed mouths."
+    ),
+    "preserve_dialogue": (
+        "Enhance this video with crisp, clean details while strictly preserving the original visual style, "
+        "colors, lighting, character identity, and exact mouth shapes and lip-sync timing from the audio track. "
+        "Keep closed mouths closed during silence."
+    ),
+}
+AUDIO_MODES: tuple[str, ...] = ("auto", "input", "silence")
+
+
+def _has_audio_stream(info: dict[str, Any]) -> bool:
+    return any(item.get("codec_type") == "audio" for item in info.get("streams", []))
+
+
+def prepare_audio_wav(
+    ffmpeg: Path,
+    ffprobe: Path,
+    src_mp4: Path,
+    dst_wav: Path,
+    frames: int,
+    *,
+    start_frame: int = 0,
+    fps: float = FPS,
+    audio_mode: str = "auto",
+    env: dict[str, str] | None = None,
+    dry_run: bool = False,
+) -> tuple[str, str | None]:
+    """Extract time-aligned stereo 32 kHz PCM WAV from `src_mp4` (padded with silence), or write silence."""
+    mode = str(audio_mode or "auto").strip().lower()
+    if mode not in AUDIO_MODES:
+        raise ValueError(f"Unsupported --audio-mode: {audio_mode!r} (choices: {', '.join(AUDIO_MODES)})")
+    if mode == "silence":
+        if not dry_run:
+            write_silence(dst_wav, frames)
+        return "silence", None
+    has_audio = _has_audio_stream(probe(src_mp4, ffprobe))
+    if not has_audio:
+        if not dry_run:
+            write_silence(dst_wav, frames)
+        return "silence", "input has no audio stream"
+    if not dry_run:
+        target_dur = frames / float(fps)
+        cmd = [str(ffmpeg), "-nostdin", "-v", "error", "-y"]
+        if start_frame > 0:
+            cmd.extend(["-ss", f"{start_frame / float(fps):.6f}"])
+        cmd.extend([
+            "-i", str(src_mp4),
+            "-map", "0:a:0",
+            "-vn",
+            "-af", f"apad=whole_dur={target_dur:.6f}",
+            "-t", f"{target_dur:.6f}",
+            "-ar", str(SAMPLE_RATE),
+            "-ac", "2",
+            "-c:a", "pcm_s16le",
+            str(dst_wav),
+        ])
+        command(*cmd, env=env)
+    return "input", None
+
+
 def export_video(
     ffmpeg: Path,
     ffprobe: Path,
@@ -1751,6 +1829,23 @@ def compute_draft_crop(
     return ix0, iy0, sw, sh, exact
 
 
+def resolve_video_ref_spec(gpath: Path, width: int, height: int, mode: str) -> str:
+    """Format `--ref` guide specification, optionally appending `:<mp>mp` up to H3's 0.98 MP cap."""
+    norm = str(mode or "default").strip().lower()
+    if norm in ("default", "0.23", "off", ""):
+        return str(gpath)
+    if norm == "native":
+        mp = min(0.98, max(0.05, (int(width) * int(height)) / (1024.0 * 1024.0)))
+        return f"{gpath}:{mp:.6f}mp"
+    try:
+        mp_val = float(norm)
+    except ValueError as exc:
+        raise ValueError(f"Unsupported --video-ref-mp value: {mode!r} (expected 'default', 'native', or float)") from exc
+    if not (0.05 <= mp_val <= 2.0):
+        raise ValueError(f"--video-ref-mp must lie in [0.05, 2.0], got {mp_val}")
+    return f"{gpath}:{min(0.98, mp_val):.6f}mp"
+
+
 def build_full_grain_guide_cmd(
     ffmpeg: Path,
     draft_mp4: Path,
@@ -2180,13 +2275,14 @@ def adapt_prompt_for_tile_refs(
     *,
     use_video_guide: bool,
     no_enhance_prompt: bool = False,
+    enhance_style: str = "author_photo",
 ) -> str:
     """Prune absent <Subject>/<Picture> clauses and sequentially renumber surviving tags for one tile."""
     kept_sorted = sorted({int(p) for p in kept_pic_indices if 1 <= int(p) <= total_refs})
     all_pics = list(range(1, total_refs + 1))
     if kept_sorted == all_pics:
         if prompt_mode == "tessera_minimal":
-            return build_tessera_minimal_prompt(total_refs, use_video_guide=use_video_guide)
+            return build_tessera_minimal_prompt(total_refs, use_video_guide=use_video_guide, enhance_style=enhance_style)
         if prompt_mode == "tile_safe":
             return build_tile_safe_prompt(prompt_raw, total_refs, use_video_guide=use_video_guide)
         return (
@@ -2196,7 +2292,7 @@ def adapt_prompt_for_tile_refs(
         )
 
     if prompt_mode == "tessera_minimal":
-        return build_tessera_minimal_prompt(len(kept_sorted), use_video_guide=use_video_guide)
+        return build_tessera_minimal_prompt(len(kept_sorted), use_video_guide=use_video_guide, enhance_style=enhance_style)
 
     pic_remap = {old_p: new_i for new_i, old_p in enumerate(kept_sorted, 1)}
     dropped_pics = set(all_pics) - set(kept_sorted)
@@ -2656,8 +2752,14 @@ def build_tile_safe_prompt(scene_text: str, ref_count: int, *, use_video_guide: 
     )
 
 
-def build_tessera_minimal_prompt(ref_count: int, *, use_video_guide: bool) -> str:
+def build_tessera_minimal_prompt(
+    ref_count: int, *, use_video_guide: bool, enhance_style: str = "author_photo",
+) -> str:
     """Build neutral Tessera enhancement prompt matching `tessera_upscaler.json` (#8/#446)."""
+    style_key = str(enhance_style or "author_photo").strip().lower()
+    if style_key not in ENHANCE_STYLE_PHRASES:
+        raise ValueError(f"Unsupported --enhance-style: {enhance_style!r} (choices: {', '.join(ENHANCE_STYLE_PHRASES)})")
+    enhance_line = ENHANCE_STYLE_PHRASES[style_key]
     if use_video_guide:
         defs = [
             "subject_definitions:",
@@ -2679,7 +2781,7 @@ def build_tessera_minimal_prompt(ref_count: int, *, use_video_guide: bool) -> st
             + "\n\nretention_analysis:\n"
             + "<Video 1>: fully_preserved - <Video 1> is reproduced one to one as the target video. "
             + "Every frame matches the source.\n\n"
-            + "Enhance this video with sharp, crisp details while preserving a natural photorealistic appearance."
+            + enhance_line
             + extra
         )
     if ref_count == 1:
@@ -2699,7 +2801,7 @@ def build_tessera_minimal_prompt(ref_count: int, *, use_video_guide: bool) -> st
         extra = ""
     return (
         prefix
-        + "Enhance this video with sharp, crisp details while preserving a natural photorealistic appearance."
+        + enhance_line
         + extra
     )
 
@@ -3356,6 +3458,8 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
     guide_soften_sigma = float(getattr(args, "guide_soften_sigma", 2.5) or 2.5)
     if not (0.1 <= guide_soften_sigma <= 20.0):
         raise ValueError(f"--guide-soften-sigma must lie in [0.1, 20], got {guide_soften_sigma}")
+    video_ref_mp = str(getattr(args, "video_ref_mp", "default") or "default").strip().lower()
+    resolve_video_ref_spec(Path("g.mp4"), 1024, 672, video_ref_mp)
     guide_release = float(getattr(args, "guide_release", 0.8))
     motion_adapt = bool(getattr(args, "motion_adapt", False))
     motion_release_floor = float(getattr(args, "motion_release_floor", 0.0))
@@ -3469,9 +3573,15 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
             env_r = _build_env(work_r)
             prompt_file_r = work_r / "prompt.txt"
             prompt_file_r.write_bytes(prompt_raw.encode("utf-8"))
-            silence_wav_r = work_r / "silence.wav"
-            if not dry_run:
-                write_silence(silence_wav_r, total_frames)
+            audio_mode_r = str(getattr(args, "audio_mode", "auto") or "auto").strip().lower()
+            silence_wav_r = work_r / ("input_audio.wav" if audio_mode_r != "silence" else "silence.wav")
+            eff_audio_r, audio_fb_r = prepare_audio_wav(
+                ffmpeg, ffprobe, args.input, silence_wav_r, total_frames,
+                audio_mode=audio_mode_r, env=env_r, dry_run=dry_run,
+            )
+            plan_summary_r["audio_mode"] = eff_audio_r
+            if audio_fb_r:
+                plan_summary_r["audio_fallback_reason"] = audio_fb_r
             win_args_r = resolve_window_args(
                 total_frames, args.window_frames, args.window_overlap, args.window_blend, cfg["sampler"],
             )
@@ -3640,6 +3750,7 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
         "hero_rect_px": hero_rect,
         "seam_stats": plan.get("seam_stats", {}),
         "video_ref_crop": cfg["video_ref_crop"],
+        "video_ref_mp": video_ref_mp,
         "tile_ref_filter": tile_ref_filter,
         "tile_ref_filter_planned": tile_ref_filter_active,
         "tile_ref_filter_active": False,
@@ -3697,8 +3808,14 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
             cfg["recipe"],
             no_enhance_prompt=bool(getattr(args, "no_enhance_prompt", False)),
         )
+        enhance_style = str(getattr(args, "enhance_style", "author_photo") or "author_photo").strip().lower()
+        if enhance_style not in ENHANCE_STYLE_PHRASES:
+            raise ValueError(f"Unsupported --enhance-style: {enhance_style!r} (choices: {', '.join(ENHANCE_STYLE_PHRASES)})")
+        audio_mode = str(getattr(args, "audio_mode", "auto") or "auto").strip().lower()
+        if audio_mode not in AUDIO_MODES:
+            raise ValueError(f"Unsupported --audio-mode: {audio_mode!r} (choices: {', '.join(AUDIO_MODES)})")
         if prompt_mode == "tessera_minimal":
-            prompt_text = build_tessera_minimal_prompt(len(ref_meta), use_video_guide=use_video_guide)
+            prompt_text = build_tessera_minimal_prompt(len(ref_meta), use_video_guide=use_video_guide, enhance_style=enhance_style)
             if not use_video_guide:
                 warnings.append("prompt_mode=tessera_minimal with video_ref_crop=off omits <Video 1> tag")
         elif prompt_mode == "tile_safe":
@@ -3720,6 +3837,8 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
             knot_desc = ",".join(f"{k:g}" for k in cfg["knots"])
             filt_tag = f"{tile_ref_filter}({'ON' if tile_ref_filter_active else 'OFF'})"
             ref_desc = f"count={len(ref_meta)}, default={getattr(args, 'ref_image_size', DEFAULT_REF_IMAGE_SIZE)}, video_ref_crop={cfg['video_ref_crop']}, tile_ref_filter={filt_tag}"
+            if video_ref_mp != "default":
+                ref_desc += f", video_ref_mp={video_ref_mp}"
             soft_tag = f"{guide_soften:g}(sigma={guide_soften_sigma:g})" if guide_soften > 0.0 else "0"
             print(format_preflight_summary(
                 stage=f"Tessera {cfg['recipe']}",
@@ -3762,9 +3881,15 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
         plan_summary["decode_only"] = use_tess_env
         prompt_file = work / "prompt.txt"
         prompt_file.write_bytes(prompt_text.encode("utf-8"))
-        silence_wav = work / "silence.wav"
-        if not dry_run:
-            write_silence(silence_wav, total_frames)
+        silence_wav = work / ("input_audio.wav" if audio_mode != "silence" else "silence.wav")
+        eff_audio, audio_fb = prepare_audio_wav(
+            ffmpeg, ffprobe, args.input, silence_wav, total_frames,
+            audio_mode=audio_mode, env=env, dry_run=dry_run,
+        )
+        plan_summary["audio_mode"] = eff_audio
+        plan_summary["enhance_style"] = enhance_style
+        if audio_fb:
+            plan_summary["audio_fallback_reason"] = audio_fb
 
         grounding_data: dict[str, Any] | None = None
         parsed_entities: list[dict[str, Any]] = []
@@ -3835,9 +3960,11 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
             ch_frames = int(ch["px_frames"])
             ch_silence = silence_wav
             if len(temporal_chunks) > 1:
-                ch_silence = work / f"silence_c{ci}.wav"
-                if not dry_run:
-                    write_silence(ch_silence, ch_frames)
+                ch_silence = work / (f"input_audio_c{ci}.wav" if eff_audio == "input" else f"silence_c{ci}.wav")
+                prepare_audio_wav(
+                    ffmpeg, ffprobe, args.input, ch_silence, ch_frames,
+                    start_frame=lat_to_px_frame(s_l), audio_mode=eff_audio, env=env, dry_run=dry_run,
+                )
 
             grel_eff = 0.0
             if inband_guide:
@@ -3928,9 +4055,9 @@ def refine(args: argparse.Namespace) -> dict[str, Any]:
                         if not dry_run:
                             command(*gcmd, env=env)
                         crop_cache[ckey] = gpath
-                    ref_args.extend(["--ref", str(gpath)])
+                    ref_args.extend(["--ref", resolve_video_ref_spec(gpath, sw, sh, video_ref_mp)])
                 elif cfg["video_ref_crop"] == "global":
-                    ref_args.extend(["--ref", str(whole_guides[ci])])
+                    ref_args.extend(["--ref", resolve_video_ref_spec(whole_guides[ci], draft_w, draft_h, video_ref_mp)])
 
                 if dry_run:
                     plate_sub = np.zeros((24, e_l - s_l, h_l, w_l), dtype=np.float32)
@@ -4162,6 +4289,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
              "tile_safe prevents full-frame <Picture N> subject cloning into empty tiles at high sigma.",
     )
     parser.add_argument(
+        "--enhance-style",
+        choices=tuple(ENHANCE_STYLE_PHRASES),
+        default="author_photo",
+        help="Style phrasing used by tessera_minimal prompt (default: author_photo; use cartoon_2d, stylized_3d, "
+             "neutral_preserve, or preserve_dialogue to avoid photorealistic drift and protect closed mouths).",
+    )
+    parser.add_argument(
+        "--audio-mode",
+        choices=AUDIO_MODES,
+        default="auto",
+        help="Audio conditioning during sampling: auto (default: extract real audio from --input MP4, fallback to silence), "
+             "input, or silence.",
+    )
+    parser.add_argument(
         "--tile-ref-filter",
         choices=("auto", "on", "off"),
         default="auto",
@@ -4194,6 +4335,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=float,
         default=2.5,
         help="Gaussian blur sigma in draft pixels used when --guide-soften > 0 (default 2.5).",
+    )
+    parser.add_argument(
+        "--video-ref-mp",
+        default="default",
+        help="Target megapixels for <Video 1> guide encoding: 'default' (0.23 MP engine default), "
+             "'native' (exact crop WxH MP up to 0.98 MP for pre-upscaled 2K inputs), or explicit float MP.",
     )
     parser.add_argument("--no-enhance-prompt", action="store_true")
     parser.add_argument(

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -224,12 +226,16 @@ class Sam3CropStitchTests(unittest.TestCase):
         with _make_temp_dir() as tmp:
             t = Path(tmp)
             out = t / "out.mp4"
-            rc = scs.main([
-                "run", "--input", str(t / "in.mp4"), "--text", "woman face",
-                "--mode", "refine_face", "--prompt-file", str(t / "p.txt"),
-                "--output", str(out), "--work-dir", str(t / "work"), "--dry-run",
-            ])
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = scs.main([
+                    "run", "--input", str(t / "in.mp4"), "--text", "woman face",
+                    "--mode", "refine_face", "--prompt-file", str(t / "p.txt"),
+                    "--output", str(out), "--work-dir", str(t / "work"), "--dry-run",
+                ])
             self.assertEqual(rc, 0)
+            plan = json.loads(buf.getvalue())
+            self.assertEqual(plan["audio_mode_requested"], "auto")
             with self.assertRaises(ValueError):
                 scs._parse_knots("0.2,0.5,0.0")
             with self.assertRaises(ValueError):

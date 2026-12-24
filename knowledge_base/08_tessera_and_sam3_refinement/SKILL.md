@@ -42,6 +42,7 @@ status: active
   - `euler`, **`knots=0.90,0.74,0.58,0.40,0.20,0.0`** (`5` шагов), **`seam-overlap=96`**, **`2D_Conv_v1 tier=3`**, авто-декодер **`H3-VAE-MT FP16`** (также по умолчанию в `SAM3`), **Spark OFF**, **`--tile-ref-filter auto`** (по умолч. с 2026-12-23, `Qwen3-VL-8B` 2D-боксы по черновику), `shift=6/6`, `cfg=1`, `dc_match=frame`, `frame_match=dc_transient`, `video_ref_crop=per_tile`, `:max` фото-рефы.
   - Проверено на реализме (`360f`, `2688×1152`): **`lap_var +91.5%`** (`270.7 → 518.3`), **`brick_flat25 −51.7%`** (`3.143 → 1.518`), шов окон `−45%`. На 2D (`120f`, `2560×1440`): `lap_var +36.6%`, `brick_flat25 −29.2%`, `0` дубликатов.
   - **Опц. микрорельеф (`--input-grain 6`):** лёгкий яркостной (Y) `-crf 0` шум до кропа тайлов (`std ≈ 1.9/255`) — на 4-вариантном тесте Sofia `#10` дал `+4.2%` `lap_var` на ржавом корпусе, `+15.4%` на дальних виллах, `-12.7%` на худшем стыке швов без мерцания тёмного неба (`t_std=0.715`).
+  - **Архив исследования (`2026-12-23`, без смены дефолтов):** расширенный 8-вариантный тест Sofia `#10` (`c0s=24`, цветной `OpenJutsu Soft-Guide 0.75`, `4x-UltraSharp 2K → HQ5`, `SeedVR2-7B-Sharp ×2 → HQ5` с `--video-ref-mp native`) сохранён в [`guides/EXPERIMENTS_LOG.md`](guides/EXPERIMENTS_LOG.md) (раздел `M`, превью `examples/31..34_*.jpg`, видео на `V:\Tela_Output\Sessions\2026-12-22\tessera_draft_lms_ab\Compare_MicroRelief_All.html`).
 - **Быстрый бесшовный пресет:** **`--recipe taomate_refvsr`** (`#452` standalone FP32 `r128`, 2 ш., `denoise=0.5`, `Spark OFF`, `H3-VAE-MT FP16`) — **`2.5×` быстрее** (`20.1 мин` на `360f`), `0` тайловых швов. *(⚠ на неточных `2×` масштабах вроде `1344×768 → 2560×1440` даёт центр-кроп `~4.8–6.7%`; для точного 1:1 используйте `tessera_lms_hq6` или точный масштаб `2.0×`.)*
 - **Прежние/доп. пресеты:** `tessera_lms` (`B4p`, 3 ш., `0.90→0`; спокойный `B4o`: `0.75→0`), `tessera_lms_hq5` (`B4m`, 5 ш., `0.75→0`).
 - **Пост-финишер 4K и стабильность 24 GB:** по умолчанию **`RelayVSR ×2`** (`tools/relay_video.py`, `upscale.relayvsr`; `SeedVR2` — опц., дефолт `color-fix=lab`). На Windows 24 GB везде выставлен дефолт **`TELA_VRAM_BUDGET=18gb` + `TELA_GPU_LIMIT=80`**.
@@ -111,6 +112,15 @@ status: active
     5. **Ракурс-специфичный промпт без конфликтующего фото-рефа:** на дальнем плане сзади (`f290..f359`) убирайте переднее фото машины и ставьте **`ref2v_turbo8` + промпт «вид сзади»** (задние круглые фонари, выхлоп, спина/кепка водителя — чинит разворот на `f340..f359` и даже убирает артефакт глаз на затылке исходника!).
     6. *Примечание по производительности:* `1344×576×124f` + 2 `:max` рефа вытолкнули `7/50` блоков DiT в стриминг (`dit=1791.6 s`), тогда как `896×896` с 1 рефом (`flag_v4`) отработал за `dit=50.3 s` (`s0`) / `203.2 s` (`s1`).
 - **Подробности прогонов:** [`guides/EXPERIMENTS_LOG.md`](guides/EXPERIMENTS_LOG.md) и [`guides/TECHNICAL_GUIDE.md`](guides/TECHNICAL_GUIDE.md).
+
+## 5.1. Аудио из входного видео и не-фотореалистичные промпты (`2026-12-24`)
+
+Раньше `h3_lms_restore.py` (`ours_taomate_ref`), `h3_tessera_refine.py` и `h3_sam3_crop_stitch.py` подавали в DiT **тишину** (`--audio none` / `silence.wav`), а `h3_lms_restore.py` и `tessera_minimal` жёстко вшивали `"natural photorealistic appearance"`. На 2D-мультике `D1` (`15с`) это вызывало искажения и паразитные открывания рта (`f110`, `f128`, `f290`) и смягчало тушевую обводку.
+
+Теперь во всех трёх скриптах и соответствующих нодах Tela Flow (`upscale.lms_restore`, `h3.draft`, `h3.tessera_refine`, `h3.sam3_refine`, `mannequin.to_previz`) + Студии (`GET /api/lms/prompt-presets`) + MCP:
+- **`--audio-mode auto` (по умолч.):** автоматически извлекает реальную аудиодорожку из `--input` MP4 (с паддингом тишиной `apad` под `17k+5`, в `SAM3 --reverse-shot` — с `areverse`) и при отсутствии дорожки безопасно откатывается на тишину/`none`.
+- **`--prompt-preset` (`LMS`) / `--enhance-style` (`tessera_minimal`):** `author_photo` (по умолч.), `cartoon_2d`, `stylized_3d`, `neutral_preserve`, `preserve_dialogue`, `custom` (плюс полный ручной `--prompt` / `--prompt-file`, без подмешивания фотореализма).
+- **Всегда переключайте** промпт с `author_photo` на мультяшный/нейтральный для анимации и диалогов! (A/B на `D1`: `sound_ms=671.9`, починил `f110`, `f128` и `f290` без масок и без снижения `knots`; `face_l1 f128: 16.58 → 15.43`.)
 
 ## 6. Гибридный пайплайн замены авто/объектов (`OpenJutsu 15s + FlatGrey + RelayVSR ×2 / SeedVR2-7B-Sharp`, `2026-12-22`)
 

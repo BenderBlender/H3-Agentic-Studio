@@ -42,8 +42,11 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 import uvicorn
 
 from tools.h3_regenerate_workflow import (
-    DEFAULT_DRAFT_DISTANCE_ATTENTION, DEFAULT_DRAFT_LMS_ENHANCE, DEFAULT_DRAFT_LMS_PRESET, DEFAULT_DRAFT_PROFILE,
-    DEFAULT_DRAFT_SIGMA_REFINER, DEFAULT_VIDEO_PIPELINE, DRAFT_LMS_PRESETS, DraftLmsMode,
+    DEFAULT_DRAFT_DISTANCE_ATTENTION,
+    DEFAULT_DRAFT_LMS_AUDIO_MODE, DEFAULT_DRAFT_LMS_ENHANCE, DEFAULT_DRAFT_LMS_PRESET,
+    DEFAULT_DRAFT_LMS_PROMPT_PRESET, DEFAULT_DRAFT_PROFILE,
+    DEFAULT_DRAFT_SIGMA_REFINER, DEFAULT_VIDEO_PIPELINE,
+    DRAFT_LMS_AUDIO_MODES, DRAFT_LMS_PRESETS, DRAFT_LMS_PROMPT_PRESETS, DraftLmsMode,
     IC_PIPELINES, SCHEDULES, StudioDraft, VideoPipeline, default_video_pipeline,
 )
 
@@ -624,6 +627,22 @@ MCP_TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "default": DEFAULT_DRAFT_LMS_PRESET,
                     "description": "1x draft LMS preset: ours_taomate_ref (default, canvas+ref), author_lms (fixed canvas+AddGuide, TaoMate 1.0 + LMS 1.0, best color/flash fidelity, +38% lap_var), or author_lms_13 (canvas+AddGuide, TaoMate 1.0 + LMS 1.3, max sharpness +55% lap_var).",
                 },
+                "draft_lms_prompt_preset": {
+                    "type": "string",
+                    "enum": list(DRAFT_LMS_PROMPT_PRESETS),
+                    "default": DEFAULT_DRAFT_LMS_PROMPT_PRESET,
+                    "description": "1x draft LMS prompt preset: author_photo (default photorealistic), cartoon_2d, stylized_3d, neutral_preserve, preserve_dialogue, or custom (requires draft_lms_prompt).",
+                },
+                "draft_lms_prompt": {
+                    "type": "string",
+                    "description": "Optional full custom prompt for 1x draft LMS (overrides preset text verbatim; never re-injects photorealistic phrases).",
+                },
+                "draft_lms_audio_mode": {
+                    "type": "string",
+                    "enum": list(DRAFT_LMS_AUDIO_MODES),
+                    "default": DEFAULT_DRAFT_LMS_AUDIO_MODE,
+                    "description": "1x draft LMS audio conditioning: auto (default: feeds draft audio in ours_taomate_ref, generate in author_lms*), input (feed audio from draft MP4), none, or generate.",
+                },
                 "regenerate_start_sigma": {"type": "number", "enum": sorted(SCHEDULES),
                                             "description": "Standard Regenerate only (default 0.48). Lower preserves more of the draft. Omit for IC."},
                 "regenerate_spatial_tiles": {"type": "boolean", "description": "Reduce Regenerate working memory with spatial strips. Off by default."},
@@ -1176,6 +1195,15 @@ def _handle_submit_video(bridge: McpBridge, args: dict[str, Any]) -> dict[str, A
     draft_lms_preset = _optional_enum(args, "draft_lms_preset", DRAFT_LMS_PRESETS)
     if draft_lms_preset is not None:
         payload["draft_lms_preset"] = draft_lms_preset
+    draft_lms_prompt_preset = _optional_enum(args, "draft_lms_prompt_preset", DRAFT_LMS_PROMPT_PRESETS)
+    if draft_lms_prompt_preset is not None:
+        payload["draft_lms_prompt_preset"] = draft_lms_prompt_preset
+    draft_lms_prompt = _optional_str(args, "draft_lms_prompt", max_len=8000)
+    if draft_lms_prompt is not None:
+        payload["draft_lms_prompt"] = draft_lms_prompt
+    draft_lms_audio_mode = _optional_enum(args, "draft_lms_audio_mode", DRAFT_LMS_AUDIO_MODES)
+    if draft_lms_audio_mode is not None:
+        payload["draft_lms_audio_mode"] = draft_lms_audio_mode
     for key in ("draft_sigma_refiner", "draft_distance_attention", "draft_x2", "regenerate_spatial_tiles"):
         value = _optional_bool(args, key)
         if value is not None:
@@ -1553,6 +1581,16 @@ def create_mcp_app(
                         "knowledge_base\\09_character_and_garment_swap\\SKILL.md. "
                         "For maskless scene injection & VHS horror glitch, read "
                         "knowledge_base\\10_ref2va_scene_injection_and_glitch\\SKILL.md. "
+                        "For Mannequin Master staging transfer (#00B140 mannequins -> v4fl_marked + LMS 1x), read "
+                        "knowledge_base\\11_mannequin_master\\SKILL.md. "
+                        "For fast-motion temporal de-smear (no ComfyUI; unified runner tools\\temporal_desmear_runner.py, "
+                        "Studio /api/temporal-desmear/systems & /api/generate/temporal-desmear, Flow nodes desmear.hyro_v3 / "
+                        "desmear.derope / desmear.retime, demos at V:\\Tela_Output\\Knowledge_Base_Demos\\12_temporal_desmear\\), "
+                        "read knowledge_base\\12_temporal_desmear\\SKILL.md and follow the two-step escalation rule at 1x BEFORE 2K Tessera HQ6: "
+                        "Step 1 fast (~6-9 min / 5 s): offer HyRo34 V3 first (non-commercial CC BY-NC 4.0, best color/pose/sign fidelity) "
+                        "or MAINodes De-RoPE (commercial-ok per H3 license, sharpest sparks/particles, note dE 10-12 drift); "
+                        "Step 2 max quality (~12-29 min / 5 s): escalate to Alex240z ReTime 1-1-1-1 + vae_roundtrip with upfront time warning "
+                        "(ref_image_size=h3_1_5mp cuts 6-ref runtime ~2x). "
                         "To create a new skill folder, follow knowledge_base\\HOW_TO_ADD_SKILL.md. "
                         "For Studio & prompt guides, read studio\\AGENTS.md, studio\\PROMPT_GUIDES.md, "
                         "and docs\\TELA_FLOW_AGENT_GUIDE.md."

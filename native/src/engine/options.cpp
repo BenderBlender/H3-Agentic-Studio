@@ -289,6 +289,17 @@ void apply_refmod(Options& options, std::string_view value, ParseState& state) {
   options.refmods.push_back(spec);
 }
 
+void apply_refmod_curve(Options& options, std::string_view key, std::string_view value) {
+  const std::string low = ascii_lower(value);
+  if (low == "none" || low == "off") {
+    options.refmod_curve.reset();
+    return;
+  }
+  const auto curve = refmod::parse_curve_spec(value);
+  if (!curve) fail(key, value, "wanted <direction>:<shape>[:<0..1>] or flat|fade_in|fade_out|bump|dip|none");
+  options.refmod_curve = *curve;
+}
+
 bool apply_model_option(Options& options, std::string_view key, std::string_view value, ParseState& state) {
   if (key == "preset") { read_preset(options, value, state); return true; }
   if (key == "checkpoint") {
@@ -316,6 +327,7 @@ bool apply_model_option(Options& options, std::string_view key, std::string_view
   else if (key == "capture-hessians") set_path(options.capture_hessians, key, value);
   else if (key == "lora") apply_lora(options, key, value, state);
   else if (key == "refmod") apply_refmod(options, value, state);
+  else if (key == "refmod-curve") apply_refmod_curve(options, key, value);
   else if (key == "dwd-adapter") {
     if (value == "off" || value == "none") options.dwd_adapter.clear();
     else set_path(options.dwd_adapter, key, value);

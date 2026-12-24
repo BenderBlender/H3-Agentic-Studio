@@ -91,6 +91,7 @@ std::optional<float> parse_retention_preset(std::string_view text);
 std::optional<CurveDirection> parse_curve_direction(std::string_view text);
 std::optional<CurveShape> parse_curve_shape(std::string_view text);
 std::optional<CurveSpec> parse_legacy_curve(std::string_view text);
+std::optional<CurveSpec> parse_curve_spec(std::string_view text);
 
 double ease(CurveShape shape, double x);
 float curve_value_at(const CurveSpec& spec, double x);

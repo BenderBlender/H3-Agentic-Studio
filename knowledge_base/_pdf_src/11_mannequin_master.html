@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Скилл 11 · Mannequin Master (#00B140) → Превиз + LMS 1×</title>
+<style>
+  @page { size: A4; margin: 9mm 10mm 9mm 10mm; }
+  * { box-sizing: border-box; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; background: #fff; font-size: 8.0pt; line-height: 1.32; margin: 0; }
+  .hero { background: linear-gradient(135deg, #064e3b 0%, #0f172a 58%, #1e293b 100%); color: #f8fafc; padding: 10px 14px; border-radius: 9px; margin-bottom: 7px; }
+  .hero .kicker { font-size: 7.2pt; letter-spacing: 1.2px; text-transform: uppercase; color: #6ee7b7; font-weight: 700; margin-bottom: 2px; }
+  .hero h1 { margin: 0 0 3px 0; font-size: 13.2pt; font-weight: 700; }
+  .hero p { margin: 0; color: #e2e8f0; font-size: 8.0pt; }
+  code { font-family: 'Consolas', monospace; font-size: 7.0pt; background: #f1f5f9; padding: 1px 3px; border-radius: 3px; overflow-wrap: anywhere; }
+  .hero code { background: rgba(255,255,255,0.18); color: #fff; }
+  h2 { font-size: 9.6pt; color: #065f46; border-bottom: 2px solid #cbd5e1; padding-bottom: 2px; margin: 7px 0 4px 0; page-break-after: avoid; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-bottom: 5px; }
+  .card { border: 1px solid #cbd5e1; border-radius: 7px; padding: 6px 8px; background: #f8fafc; break-inside: avoid; }
+  .card.accent { border-color: #059669; background: #ecfdf5; }
+  .card.warn { border-color: #d97706; background: #fffbeb; }
+  .card h3 { margin: 0 0 2px 0; font-size: 8.4pt; color: #0f172a; }
+  ul, ol { margin: 2px 0 2px 0; padding-left: 15px; }
+  li { margin-bottom: 1.5px; }
+  table { width: 100%; border-collapse: collapse; margin: 4px 0 6px 0; font-size: 7.2pt; break-inside: avoid; }
+  th, td { border: 1px solid #cbd5e1; padding: 3px 5px; text-align: left; vertical-align: top; }
+  th { background: #e2e8f0; font-weight: 700; }
+  figure { margin: 2px 0; break-inside: avoid; }
+  figure img { width: 100%; border: 1px solid #cbd5e1; border-radius: 5px; display: block; }
+  figcaption { font-size: 6.8pt; color: #475569; margin-top: 2px; }
+  .page-break { break-before: page; margin-top: 0; }
+  .mono-box { font-family: 'Consolas', monospace; font-size: 6.6pt; background: #0f172a; color: #e2e8f0; padding: 6px 8px; border-radius: 6px; line-height: 1.32; white-space: pre-wrap; break-inside: avoid; }
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <div class="kicker">Knowledge Base · Skill #11 · v2.3 · 2026-12-24 · DASungta/mannequin-master</div>
+  <h1><code>Mannequin Master</code>: живое видео → манекены <code>#00B140</code> → новая сцена + <code>LMS 1×</code></h1>
+  <p>3-проходный тест на <em>Dragons Forever</em> (<code>00:32–00:47</code>, <code>360f @ 24 fps</code>, <code>1344×768</code>, AAC <code>647 pkt</code>, без 2K-апскейла). Видео-витрина: <code>V:\Tela_Output\Knowledge_Base_Demos\11_mannequin_master\Compare_Mannequin_Master.html</code>.</p>
+</div>
+
+<div class="grid2">
+  <div class="card accent">
+    <h3>Когда применять <code>11_mannequin_master</code></h3>
+    <ul>
+      <li>Нужно <strong>перенести мизансцену, движения и монтаж</strong> 2–3 актёров из живого клипа в новую мульт- или игровую сцену с другими героями и фоном.</li>
+      <li>Для замены 1 актёра 1:1 в том же кадре берите <code>09_character_and_garment_swap</code> (<code>OpenJutsu GM</code>).</li>
+    </ul>
+  </div>
+  <div class="card warn">
+    <h3>Главный урок теста (точность монтажа)</h3>
+    <ul>
+      <li>15s однооконный <code>Ref2VA base_25</code> сдвигает склейки <strong>без всякой LoRA</strong> (<code>−1.33..−2.04s</code>). Для точного попадания режьте Pass 1 по планам (<code>≤5s</code>).</li>
+      <li>Связка <code>1/4</code> Ref-VAE + <code>weak reference</code> + <code>Turbo v4</code> свободно меняет позы; <strong><code>LMS 1×</code> склейки не сдвигает</strong>.</li>
+    </ul>
+  </div>
+</div>
+
+<h2>1. Чистые одиночные референсы и привязка ролей</h2>
+<figure>
+  <img src="../11_mannequin_master/examples/00_clean_refs_collage.jpg" alt="Чистые референсы">
+  <figcaption>Одиночные кропы без подписей: <code>&lt;Picture 1&gt;</code> Girl (<code>BLUE</code>, <code>338×1255</code>), <code>&lt;Picture 2&gt;</code> Spider-Man (<code>WHITE</code>, <code>422×662</code>), <code>&lt;Picture 3&gt;</code> Big Boss (<code>RED</code>, <code>405×505</code>), <code>&lt;Picture 4&gt;</code> Basement (<code>#00B140 GREEN</code>, <code>998×420</code>).</figcaption>
+</figure>
+
+<h2>2. Телеметрия 3 проходов и точные LoRA (RTX 4090, <code>18gb / 80%</code>)</h2>
+<table>
+  <thead>
+    <tr><th style="width:15%">Проход</th><th style="width:39%">Модель и LoRA</th><th style="width:24%"><code>[tela:perf]</code></th><th style="width:22%">Выход / размер</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Pass 1</strong><br><code>render</code></td>
+      <td><code>Ref2VA INT8 base_25</code> · <strong>LoRA: НЕТ</strong><br><code>25</code> ш. Euler, <code>shift=6/6</code>, <code>cfg=1.0</code>, <code>Spark=OFF</code>, <code>H3-VAE-MT FP16</code></td>
+      <td><code>896×512×360f</code> (1 окно)<br><code>total=1382.79s</code> · <code>19.88 GiB</code><br><code>resident=34/50</code>, <code>stream=16/50</code></td>
+      <td><code>4.15 MB</code> → BT.709 <code>fix_red</code> (<code>−12°, 0.25</code>) → <code>3.90 MB</code></td>
+    </tr>
+    <tr>
+      <td><strong>Pass 2</strong><br><code>v4fl_marked</code></td>
+      <td><code>FL2VA INT8</code> + <code>turbo_v4_overlay:1:fold</code> + <code>turbo_v4:1:branch</code> · <code>6</code> ш., <code>shift=12/3</code>, <code>1/4</code> гайд <code>336×192</code></td>
+      <td><code>1344×768×362f</code> (1 окно)<br><code>total=754.06s</code> · <code>18.97 GiB</code><br><code>resident=24/50</code>, <code>stream=26/50</code></td>
+      <td><code>dragons_basement_lms_15s_draft.mp4</code><br><code>14.27 MB</code> (<code>362f</code>)</td>
+    </tr>
+    <tr>
+      <td><strong>Pass 3</strong><br><code>LMS 1×</code></td>
+      <td><code>Ref2VA INT8</code> + <code>TaoMate:1.0:branch</code> + <code>LMS v1.0 r64:0.85:branch</code> · <code>ours_taomate_ref</code> · без 2K</td>
+      <td><code>1344×768×360f</code> (4 окна)<br><code>total=725.45s</code> · <code>18.98 GiB</code><br><code>resident=35/50</code>, <code>stream=15/50</code></td>
+      <td><code>dragons_basement_lms_15s.mp4</code><br><code>17.63 MB</code> · <code>AAC 647 pkt</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>3. Точный дрейф склеек (<code>ffmpeg scdet=threshold=6</code>, <code>24 fps</code>)</h2>
+<table>
+  <thead>
+    <tr><th style="width:19%">Видео</th><th style="width:21%">Склейка 1</th><th style="width:20%">Склейка 2</th><th style="width:20%">Склейка 3</th><th style="width:20%">Склейка 4</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>SRC</strong> (<code>clip_32_47</code>)</td><td><code>3.833s (f92, 15.8)</code></td><td><code>7.167s (f172, 17.9)</code></td><td><code>9.750s (f234, 20.0)</code></td><td><code>13.125s (f315, 20.3)</code></td></tr>
+    <tr><td><strong>MANNEQUIN</strong> (<code>base_25</code>)</td><td><em>смягчена в зум ~3.25–3.5s</em></td><td><code>5.750s (f138, 19.1)</code> <strong><code>−1.42s</code></strong></td><td><code>8.417s (f202, 15.1)</code> <strong><code>−1.33s</code></strong></td><td><code>11.083s (f266, 10.0)</code> <strong><code>−2.04s</code></strong></td></tr>
+    <tr><td><strong>DRAFT <code>v4fl</code></strong> (<code>Turbo v4</code>)</td><td><code>3.833s (f92, 15.9)</code> <em>+4.25s</em></td><td><code>6.167s (f148, 16.2)</code> <code>−1.00s</code></td><td><code>8.958s (f215, 13.8)</code> <code>−0.79s</code></td><td><code>11.958s (f287, 16.1)</code> <code>−1.17s</code></td></tr>
+    <tr><td><strong>FINAL <code>LMS 1×</code></strong></td><td><code>3.833s (f92, 16.9)</code> <em>+4.33s</em></td><td><code>6.167s (f148, 17.0)</code> <strong><code>= DRAFT</code></strong></td><td><code>8.958s (f215, 15.0)</code> <strong><code>= DRAFT</code></strong></td><td><code>11.958s (f287, 17.0)</code> <strong><code>= DRAFT</code></strong></td></tr>
+  </tbody>
+</table>
+
+<div class="grid2" style="margin-top:4px">
+  <figure>
+    <img style="max-height:46mm;object-fit:contain;margin:0 auto;background:#0f172a" src="../11_mannequin_master/examples/02_fix_red_preview.jpg" alt="BT.709 fix_red preview">
+    <figcaption>BT.709 <code>fix_red</code> (<code>2.0s</code>): убирает кирпично-оранжевый оттенок красного манекена (<code>hue=-12, sat=0.25</code>).</figcaption>
+  </figure>
+  <figure>
+    <img style="max-height:46mm;object-fit:contain;margin:0 auto;background:#0f172a" src="../11_mannequin_master/examples/05_cuts_drift_sheet.jpg" alt="Cuts drift sheet">
+    <figcaption>Карта склеек <code>2 fps</code> Pass 1: чистые цвета без перепутывания ролей, ровный хромакей <code>#00B140</code>, сдвиг монтажа <code>f138 / f202 / f266</code>.</figcaption>
+  </figure>
+</div>
+
+<div class="page-break"></div>
+
+<h2>4. Контакт-листы результата: 4 колонки и <code>Draft v4fl</code> vs <code>LMS 1×</code></h2>
+<div class="grid2">
+  <figure>
+    <img style="max-height:118mm;object-fit:contain;background:#0f172a" src="../11_mannequin_master/examples/03_qa_full_4col.jpg" alt="4-column QA sheet">
+    <figcaption><strong>4-колоночный QA:</strong> <code>SRC | MANNEQUIN | DRAFT v4fl | FINAL LMS 1×</code>. Отчётливо видно сохранение образов, но свободную переинтерпретацию ракурсов и поз.</figcaption>
+  </figure>
+  <figure>
+    <img style="max-height:118mm;object-fit:contain;background:#0f172a" src="../11_mannequin_master/examples/04_qa_draft_vs_lms.jpg" alt="Draft vs LMS">
+    <figcaption><strong>Резкость <code>LMS 1×</code> (<code>cv2.Laplacian.var</code>):</strong> <code>1.5s: 448.0→476.7</code> · <code>4.5s: 378.2→334.4</code> · <code>9.0s: 235.3→240.0</code> · <code>13.5s: 591.5→577.9</code> (среднее <code>413.2→407.2, −1.45%</code>).</figcaption>
+  </figure>
+</div>
+
+<h2 style="margin-top:6px">5. Интеграция в Tela 2.0, Flow и Studio (<code>14 паков / 37 нод / 35 шаблонов</code>)</h2>
+<div class="mono-box">CLI:    tools\mannequin_master.py {status|cuts|hard-cut|precolor|fix-red|swap-roles|compare|render|to-previz}
+Flow:   pack mannequin_master -> mannequin.master, mannequin.to_previz
+        templates: mannequin_master_generate, mannequin_master_to_previz_lms
+Studio: GET /api/mannequin/status | POST /render, /fix-red, /to-previz | GET /demos/{path}
+UI:     вкладка Swap -> карточка «Mannequin Master (#00B140)» + «Витрина тестов (HTML)»
+Веса:   V:\Tela_Models\mannequin_master\ (YOLO11x-seg/pose, RVM, GVHMR, pytorch3d; SMPLX_NEUTRAL.npz вручную, non-commercial)</div>
+
+<div class="card accent" style="margin-top:5px">
+  <h3>Аудит Pass 1: почему у манекенов нет взгляда и сдвиг <code>−1.3..−2.0s</code></h3>
+  <figure style="margin:3px 0">
+    <img style="max-height:46mm;object-fit:contain;margin:0 auto;background:#0f172a" src="../11_mannequin_master/examples/06_gaze_audit_crop.jpg" alt="Кроп-аудит лиц Pass 1">
+    <figcaption>Кроп-аудит <code>1.5s, 2.5s, 4.5s, 6.0s</code>: у <code>RED</code> пустые белые овалы, у <code>WHITE</code> чёрные глазницы без белков, крупный план <code>Shot 2</code> потерян. Причина: автор делал 10–15s multi-cut на облачном <strong><code>MAGI-2 Reference 1080p</code></strong>, а на <code>MiniMax-H3</code> проверял лишь 1 одиночный 4s шот (<code>minimax-h3.md</code>); у нас же было <code>896×512</code>, <code>cfg=1.0</code>, 1 окно <code>15s</code> и сжатый промпт глаз.</figcaption>
+  </figure>
+  <h3 style="margin-top:4px">Гипотезы перед серией <code>002–005</code> (результат — на стр. 3)</h3>
+  <ol>
+    <li><strong>Pass 1 по одному плану (<code>≤5s</code>) в <code>1344×768</code></strong>, <code>cfg=2.5</code>, полный блок глаз/зрачков + запрет пустых глаз + покадровый взгляд (или <code>ControlNet Depth/Canny</code> / <code>MAGI-2</code>).</li>
+    <li><strong>Pass 2 без <code>Turbo v4</code> и без <code>1/4</code>:</strong> переключиться на <code>Ref2VA base_25</code> (либо <code>v4ref</code>) с гайдом <code>1/2</code> или <code>1/1</code>.</li>
+    <li><strong>Жёсткий промпт:</strong> убрать <code>weak reference to &lt;Video 1&gt;</code>, оставив строгую привязку позы/крупности и запрет на гипс/зелёный фон.</li>
+  </ol>
+</div>
+
+<div class="page-break"></div>
+
+<h2>6. Обновление v1.1 (<code>005</code>): эталон <code>A1</code> (15s) и сравнение 4 мульт-версий (<code>C1–C4</code>)</h2>
+<p style="margin:2px 0 4px 0"><strong>Условия Pass 2:</strong> все 4 референса в <code>:max</code>, оригинальное аудио на <code>--audio</code> (нарезанные <code>s1..s5_audio.wav</code> для <code>C1/C4</code>), английский диалог как в <code>001</code>, <code>Spark OFF</code>, <code>CodecOPSD full</code>, <code>LMS 1×</code> (<code>ours_taomate_ref</code>, без 2K), мукс без <code>-shortest</code> (<code>360f</code>).</p>
+<table style="font-size:6.9pt">
+  <thead>
+    <tr><th style="width:12%">Вариант</th><th style="width:26%">Схема / вход манекена</th><th style="width:16%">Draft (<code>dit / total</code>)</th><th style="width:9%">LMS 1×</th><th style="width:10%">Итого</th><th style="width:17%">Склейки</th><th style="width:10%"><code>lap_var</code></th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>MM A1</strong></td><td><code>Ref2VA INT8 base_25</code> · 5 пл. · <code>1344×768</code></td><td><code>1044.5s / 2678.2s</code></td><td>—</td><td><code>44м 38с</code></td><td><code>91, 171, 233, 314</code></td><td><code>29.6</code></td></tr>
+    <tr><td><strong>OLD (001)</strong></td><td><code>FL2VA+Turbo v4</code> · 15s · <code>336×192</code> · <code>:match</code></td><td><code>605.5s / 754.1s</code></td><td><code>725.5s</code></td><td><code>24м 40с</code></td><td><code>92, 148, 215, 287</code></td><td><code>413→407</code></td></tr>
+    <tr><td><strong>C1 🏆</strong></td><td><code>FL2VA+Turbo v4</code> · 5 пл. · <code>1344×768</code> · <code>:max</code></td><td><code>290.8s / 1427.4s</code></td><td><code>601.4s</code></td><td><code>33м 49с</code></td><td><strong><code>91, 171, 233, 314</code></strong></td><td><code>480→423</code></td></tr>
+    <tr><td><strong>C2</strong></td><td><code>FL2VA+Turbo v4</code> · 15s · <code>896×512</code> · <code>:max</code></td><td><code>583.5s / 930.7s</code></td><td><code>602.8s</code></td><td><code>25м 34с</code></td><td><code>102, 172, 191, 237</code></td><td><code>382→366</code></td></tr>
+    <tr><td><strong>C3</strong></td><td><code>FL2VA+Turbo v4</code> · 15s · <code>672×384</code> · <code>:max</code></td><td><code>599.1s / 821.4s</code></td><td><code>611.9s</code></td><td><code>23м 53с</code></td><td><code>96, 170, 191, 236</code></td><td><code>375→354</code></td></tr>
+    <tr><td><strong>C4 🎨</strong></td><td><code>Ref2VA base_25</code> · 5 пл. · <code>1344×768</code> · <code>:max</code></td><td><code>1143.2s / 1813.6s</code>*</td><td><code>866.5s</code></td><td><code>44м 40с</code></td><td><strong><code>91, 171, 233, 314</code></strong></td><td><code>150→185</code></td></tr>
+  </tbody>
+</table>
+<p style="margin:0 0 4px 0;font-size:6.8pt;color:#475569">* У <code>C4</code> сработал кэш текста от <code>C1</code> (<code>enc=14.7s</code>); без кэша +<code>~530s</code>. Поплановые времена <code>MM A1</code>: S1 <code>738s</code>, S2 <code>628s</code>, S3 <code>412s</code>, S4 <code>409s</code>, S5 <code>492s</code>.</p>
+
+<figure>
+  <img style="max-height:74mm;object-fit:contain;margin:0 auto;background:#0f172a" src="../11_mannequin_master/examples/08_cartoons_7row_compare.jpg" alt="7-row comparison">
+  <figcaption><strong>7-рядное сравнение (<code>005</code>):</strong> <code>C1</code> и <code>C4</code> (попланово <code>1344×768</code>) попадают во все 5 планов включая срыв пиджака на <code>14.0s</code>; цельные <code>C2 (896)</code> и <code>C3 (672)</code> путают планы 3–4 и теряют финал <code>f314</code>.</figcaption>
+</figure>
+
+<div class="grid2" style="margin-top:5px">
+  <figure>
+    <img style="max-height:54mm;object-fit:contain;margin:0 auto;background:#0f172a" src="../11_mannequin_master/examples/09_c1_vs_c4_closeup.jpg" alt="C1 vs C4 closeup">
+    <figcaption><strong><code>C1</code> vs <code>C4</code>:</strong> <code>C1</code> быстрее по <code>dit</code> в <strong>3.9×</strong> и резче (гибрид 2D/3D); <code>C4</code> мягче и ближе к классическому 2D-рисунку (<code>LMS 1×</code> добавил <strong>+23.0%</strong> резкости!).</figcaption>
+  </figure>
+  <figure>
+    <img style="max-height:54mm;object-fit:contain;margin:0 auto;background:#0f172a" src="../11_mannequin_master/examples/10_shot2_lipsync_c1_vs_c4.jpg" alt="Shot 2 lipsync">
+    <figcaption><strong>Липсинк <code>Shot 2</code> (<code>f100–f160</code>):</strong> точный поворот головы, взгляд и открытие рта по манекену; на <code>f160</code> оба повторяют ~8-кадровый хвост ухмылки манекена.</figcaption>
+  </figure>
+</div>
+
+<div class="card accent" style="margin-top:5px">
+  <h3>Ключевые правила продакшн-версии <code>v1.1</code></h3>
+  <ul>
+    <li><strong>Всегда режьте по планам (<code>≤5s</code>) в <code>1344×768</code></strong> — и Pass 1 (<code>A1</code>), и Pass 2 (<code>C1</code>/<code>C4</code>). Поплановый <code>C1</code> в <strong>2× быстрее</strong> по <code>dit</code>, чем цельные <code>C2/C3</code> (<code>290.8s</code> vs <code>583–599s</code>), и даёт <code>0f</code> дрейфа!</li>
+    <li><strong>Аудио-срезы:</strong> <code>tela.exe --audio wav:START-END</code> считает время <em>внутри выходного клипа</em> — режьте отдельные <code>sN_audio.wav</code> через <code>ffmpeg</code>.</li>
+    <li><strong><code>LMS 1×</code> выборочно:</strong> для <code>C4/C4w (Ref2VA base_25)</code> оставлять ON (<code>+23..28%</code> резкости); для <code>FL2VA+Turbo v4</code> отключать OFF (смягчает <code>−4..13%</code> и меняет рот, см. стр. 4).</li>
+  </ul>
+</div>
+
+<div class="page-break"></div>
+
+<h2>7. Итог v2.0 (<code>2026-12-24</code>): тест <code>weak_reference</code> (<code>C1w–C4w</code>), прямой вход без манекенов (<code>D1/D2</code>) и аудит <code>LMS</code></h2>
+<table style="font-size:6.6pt">
+  <thead>
+    <tr><th style="width:14%">Вариант</th><th style="width:27%">Схема / вход</th><th style="width:15%">Draft (<code>dit/tot</code>)</th><th style="width:9%">LMS 1×</th><th style="width:9%">Итого</th><th style="width:16%">Склейки</th><th style="width:10%"><code>lap_var</code></th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>D1 🏆 (прямой)</strong></td><td>Фильм <code>672×384</code> · 15s · <code>:match</code> · без аудио</td><td><code>611 / 962s</code></td><td><code>714s</code></td><td><strong><code>16м 02с</code></strong>*</td><td><strong><code>96,172,270,310</code></strong></td><td><strong><code>493→446</code></strong></td></tr>
+    <tr><td><strong>D2 (прямой)</strong></td><td>Фильм <code>336×192</code> · 15s · <code>:match</code> · без аудио</td><td><code>625 / 991s</code></td><td><code>724s</code></td><td><strong><code>16м 31с</code></strong>*</td><td><code>96,172,270,308</code></td><td><code>487→454</code></td></tr>
+    <tr><td><strong>C1w 🏆</strong></td><td><code>FL2VA</code> · 5 пл. <code>1344</code> · <code>weak_reference</code></td><td><code>326 / 2080s</code></td><td><code>873s</code></td><td><code>49м 13с</code></td><td><strong><code>91,171,233,314</code></strong></td><td><strong><code>595→532</code></strong></td></tr>
+    <tr><td><strong>C4w 🎨</strong></td><td><code>Ref2VA 25ш</code> · 5 пл. <code>1344</code> · <code>weak_reference</code></td><td><code>1284 / 1727s</code>†</td><td><code>680s</code></td><td><code>40м 06с</code>†</td><td><strong><code>91,171,233,314</code></strong></td><td><code>180→230</code></td></tr>
+    <tr><td><strong>C2w / C3w</strong></td><td><code>FL2VA</code> · 15s <code>896 / 672</code> · <code>weak_reference</code></td><td><code>638/1022 · 624/916</code></td><td><code>641/647</code></td><td><code>28/26м</code></td><td><code>102/100..236/237</code></td><td><code>462→425</code></td></tr>
+  </tbody>
+</table>
+<p style="margin:0 0 3px 0;font-size:6.5pt;color:#475569">* Без <code>LMS 1×</code> (с <code>LMS</code>: <code>27м 56с</code> / <code>28м 34с</code>), и <strong>без 44м 38с на Pass 1 манекены!</strong> † У <code>C4w</code> кэш текста от <code>C1w</code> (<code>enc=15.8s</code>).</p>
+
+<figure>
+  <img style="max-height:84mm;object-fit:contain;margin:0 auto;background:#0f172a" src="../11_mannequin_master/examples/15_master_13row_all_variants.jpg" alt="Master 13-row sheet">
+  <figcaption><strong>Мастер-лист 13 строк:</strong> <code>SRC | MM A1 | OLD | D1 | D2 | C1 | C1w | C4 | C4w | C2 | C2w | C3 | C3w</code>. Прямые <code>D1/D2</code> без манекенов держат все 5 планов включая финал; поплановые <code>C1w/C4w</code> сочетают <code>0f</code> дрейфа с боевой стойкой и паучьим приседом.</figcaption>
+</figure>
+
+<div class="grid2" style="margin-top:4px">
+  <figure>
+    <img style="max-height:50mm;object-fit:contain;margin:0 auto;background:#0f172a" src="../11_mannequin_master/examples/14_mouth_draft_vs_lms_audit.jpg" alt="Mouth draft vs LMS audit">
+    <figcaption><strong>Почему <code>LMS 1×</code> ломает рот (<code>D1 f110, f128</code>):</strong> <code>knots=0.90→0</code>, <code>denoise=1.00</code>, <code>audio=none</code> и промпт <code>«photorealistic»</code> в <code>h3_lms_restore.py</code>. Для <code>FL2VA</code> отключать; для <code>Ref2VA base_25</code> оставлять ON (<code>+27.6%</code>).</figcaption>
+  </figure>
+  <figure>
+    <img style="max-height:50mm;object-fit:contain;margin:0 auto;background:#0f172a" src="../11_mannequin_master/examples/13_direct_vs_old_4row.jpg" alt="Direct vs OLD">
+    <figcaption><strong>Прямой вход без манекенов (<code>D1 672</code>, <code>D2 336</code>) vs <code>OLD MM336</code>:</strong> <code>0</code> живых лиц/стен склада, точные 5 сцен, склейки <code>96,172,270,310</code> vs <code>SRC 92,172,234,315</code>.</figcaption>
+  </figure>
+</div>
+
+<div class="card accent" style="margin-top:4px">
+  <h3>Ключи управления (подробно: <code>guides/USER_GUIDE_H3_CONTROLS_RU.md</code>) и <code>RefMod</code>-кривые</h3>
+  <ul>
+    <li><strong>Маркеры H3 (<code>retention_analysis:</code>):</strong> <code>fully_preserved</code> · <code>partially_preserved</code> · <code>attribute_transfer</code> · <code>weak_reference</code> (аудио: <code>fully_copy</code>, <code>partially_copy</code>, <code>reference</code>, <code>weak_reference</code>).</li>
+    <li><strong>Флажки <code>tela.exe</code>:</strong> размер видеорефа · <code>:prompt</code> (только VLM) · <code>:max/:match</code> · <code>:w0-2</code> · <code>--ref-tokens full</code> · <code>--canvas/--mask/--denoise/--controlnet</code> · <code>--audio sN_audio.wav</code>.</li>
+    <li><strong><code>RefMod</code> (покадровая кривая <code>5 × 11</code>):</strong> <code>strength × retention</code> смешивает чёткий и размытый латент. Утилита <code>tools/refmod_curve.py</code> (работает на текущем <code>v0.5.26</code>) + флаги <code>--curve</code> / <code>--refmod-curve</code> в <code>native/</code>.</li>
+  </ul>
+</div>
+
+<div class="page-break"></div>
+
+<h2>8. Фикс <code>LMS 1×</code> (<code>audio=input</code> + 2D-промпт) и боевая 2D-сцена 15 с (<code>2026-12-24/003–004</code>)</h2>
+<div class="card accent" style="margin-bottom:5px">
+  <h3>Интеграция во всю экосистему Tela</h3>
+  <ul>
+    <li><strong>Подача реального аудио из входного видео (<code>--audio-mode auto/input</code>):</strong> включено по умолчанию в <code>ours_taomate_ref</code> (<code>h3_lms_restore.py</code>), <code>h3_tessera_refine.py</code> (<code>HQ6</code> / <code>RefVSR</code>), <code>h3_sam3_crop_stitch.py</code> (с <code>areverse</code> на <code>--reverse-shot</code>), <code>h3_regenerate_workflow.py</code>, <code>mannequin_master.py</code>, Студии, Tela Flow и MCP.</li>
+    <li><strong>Интерактивные пресеты промпта (<code>--prompt-preset</code> / <code>--enhance-style</code>):</strong> <code>author_photo</code> (по умолч.), <code>cartoon_2d</code>, <code>stylized_3d</code>, <code>neutral_preserve</code>, <code>preserve_dialogue</code>, <code>custom</code> + ручной <code>--prompt/--prompt-file</code> (без фотореализма). API Студии: <code>GET /api/lms/prompt-presets</code>.</li>
+  </ul>
+</div>
+
+<figure style="margin-bottom:5px">
+  <img style="max-height:70mm;object-fit:contain;margin:0 auto;background:#0f172a" src="../11_mannequin_master/examples/16_d1_lms_audio_prompt_zoom_ab.jpg" alt="D1 zoom A/B">
+  <figcaption><strong>A/B на <code>D1 draft_15s.mp4</code> (<code>003</code>, <code>sound_ms=671.9 мс</code>, те же <code>knots=0.90→0</code> и 4 рефа <code>:match</code>):</strong> <code>f110</code> (рот снова приоткрыт), <code>f128</code> (дыра «О» ушла → улыбка с зубами, <code>face_l1 16.58→15.43</code>), <code>f290</code> (у девушки рот остался закрытым) — <strong>без масок и без снижения <code>knots</code></strong>!</figcaption>
+</figure>
+
+<figure style="margin-bottom:4px">
+  <img style="max-height:66mm;object-fit:contain;margin:0 auto;background:#0f172a" src="../11_mannequin_master/examples/17_fight_2d_3row_sheet.jpg" alt="Fight 2D 3-row">
+  <figcaption><strong>Боевая 2D-сцена 15 с (<code>004</code>, <em>Dragons Forever</em> <code>02:07–02:22</code>, прямой исходник <code>672×384</code>, <code>:max</code> рефы, чисто 2D тушь + cel-shading):</strong> прыжок Босса по лестнице, высокий пинок над столом, ближний бой со вспышками ударов, прыжок через верстак и обрушение стены картонных коробок.</figcaption>
+</figure>
+
+<figure>
+  <img style="max-height:56mm;object-fit:contain;margin:0 auto;background:#0f172a" src="../11_mannequin_master/examples/18_fight_2d_detail_2row.jpg" alt="Fight 2D detail">
+  <figcaption><strong>Крупный план (<code>2D DRAFT</code> <code>14м 17с</code> vs <code>2D LMS+audio</code> <code>10м 37с</code>, итог <code>24м 54с</code> на свободной RTX 4090):</strong> <code>sound_ms=644.9 мс</code>, <code>seam=0.031/0.040</code>, <code>0</code> паразитных открываний рта и <code>0</code> 3D-пластика; <code>lap_var 326.5→279.6 (−14.4%)</code> — лёгкое смягчение чёрной обводки на <code>FL2VA</code> при <code>σ=0.90→0</code>. Честные нюансы: повтор похожей позы на <code>6.0–7.6s</code> и серые панели цеха ближе к аниме, чем к камню подвала.</figcaption>
+</figure>
+
+<div class="page-break"></div>
+
+<h2>9. Памятка агентам (v2.2): сетка кадров <code>5 + 17k</code>, реальные тайминги по планам, риск <code>1344×768</code> и <code>ControlNet Depth</code></h2>
+
+<div class="card warn" style="margin-bottom:6px">
+  <h3>Двойная ловушка сетки кадров <code>F_grid = 5 + 17 × k</code> (<code>native/src/engine/geometry.cpp</code>)</h3>
+  <p style="margin:2px 0">Видео-кодек MiniMax-H3 принимает только длины <code>5, 22, 39, 56, 73, 90, 107, 124, ..., 345, 362</code> (<code>24 fps</code>). Без дополнения хвоста плана срабатывают сразу две проблемы: <strong>(A)</strong> <code>--frames N</code> округляет <strong>выход вверх</strong> (<code>round_up_frames</code> — накопительный сдвиг склеек, например <code>+27f = +1.125 с</code> на 6 планах драки); <strong>(B)</strong> обычный <code>--ref &lt;video&gt;</code> молча обрезает <strong>вход вниз</strong> (<code>clip_frames</code>, без ошибки!) и выбрасывает реальный конец плана. В <code>tools/mannequin_master.py</code> (<code>render</code> и <code>to-previz</code>) паддинг теперь выполняется автоматически.</p>
+</div>
+
+<table style="font-size:7.0pt">
+  <thead>
+    <tr><th style="width:18%">Длина плана <code>N</code></th><th style="width:20%">Выход <code>round_up_frames(N)</code></th><th style="width:22%"><code>--ref</code> без паддинга (<code>clip_frames</code>)</th><th style="width:40%">Что теряется без <code>tpad</code></th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong><code>17</code></strong> (<code>0.71 с</code>)</td><td><code>22</code> (<code>+5f</code>)</td><td><strong><code>5</code></strong></td><td><strong><code>−12</code> из <code>17</code> кадров (<code>70%</code> плана!)</strong></td></tr>
+    <tr><td><strong><code>33</code></strong> (<code>1.38 с</code>)</td><td><code>39</code> (<code>+6f</code>)</td><td><strong><code>22</code></strong></td><td><code>−11f</code> (<code>0.46 с</code>)</td></tr>
+    <tr><td><strong><code>39</code></strong> (<code>1.63 с</code>)</td><td><code>39</code> (<code>0f</code>)</td><td><code>39</code></td><td><code>0f</code> (точно на сетке)</td></tr>
+    <tr><td><strong><code>46</code></strong> (<code>005 S5</code>)</td><td><code>56</code> (<code>+10f</code>, <code>2.33 с</code>)</td><td><strong><code>39</code></strong></td><td><code>−7f</code> реальных + <code>17f</code> хвоста без гайда</td></tr>
+    <tr><td><strong><code>85 / 86</code></strong></td><td><code>90</code> (<code>+5/+4f</code>)</td><td><strong><code>73</code></strong></td><td><code>−12 / −13f</code> (<code>~0.5 с</code>)</td></tr>
+    <tr><td><strong><code>100</code></strong> (<code>4.17 с</code>)</td><td><code>107</code> (<code>+7f</code>)</td><td><strong><code>90</code></strong></td><td><code>−10f</code> (<code>0.42 с</code>)</td></tr>
+    <tr><td><strong><code>360</code></strong> (<code>15.0 с</code>)</td><td><code>362</code> (<code>+2f</code>)</td><td><strong><code>345</code></strong></td><td><strong><code>−15f</code> (<code>0.625 с</code>)</strong></td></tr>
+  </tbody>
+</table>
+
+<div class="mono-box" style="margin:6px 0">Обязательный 3-шаговый протокол поплановой нарезки (0 потерянных кадров, 0f сдвига склеек):
+1. Нарезать строго по границам склеек start_f..end_f (ровно N кадров — НЕ заходить на соседний план).
+2. F_pad = 5 + 17 * max(0, (N - 5 + 16) // 17);  DUR_PAD = F_pad / 24.0
+   • Видеогайд:  -vf "...scale...,tpad=stop_mode=clone:stop=(F_pad-N)"  (повтор последнего кадра)
+   • Звук плана: sK_audio.wav (НЕ full.wav:START-END!) -> -af apad=whole_dur=DUR_PAD -t DUR_PAD
+   • Запуск:     tela.exe render ... --frames F_pad
+3. Обрезка:     -frames:v N (BT.709, -an) перед склейкой; итоговый мукс аудио БЕЗ -shortest.</div>
+
+<div class="grid2" style="margin-top:6px">
+  <div class="card accent">
+    <h3>Честное время поплановых запусков (5–6 планов)</h3>
+    <p style="margin:2px 0;font-size:7.1pt">Каждый запуск <code>tela.exe</code> на план с нуля кодирует текст через <code>Qwen3-VL-32B</code> (<code>~85–155 с</code> на холодном кэше vs <code>~2.2–3.7 с</code> на тёплом <code>V:\Tela_Cache</code>):</p>
+    <ul style="font-size:7.1pt">
+      <li><strong><code>1А</code> (<code>FL2VA+Turbo v4</code>, без LMS):</strong> <code>~22–28 мин</code> (<code>+10–14 мин</code> с LMS).</li>
+      <li><strong><code>1Б</code> (<code>Ref2VA base_25 + LMS 1×</code>):</strong> <code>~45–52 мин</code> (<code>~35–40 мин</code> с тёплым кэшем).</li>
+      <li><strong><code>Mannequin A1 → C1/C4</code>:</strong> <code>~70–85 мин</code> (<code>A1 ≈ 45 мин</code>).</li>
+    </ul>
+  </div>
+  <div class="card warn">
+    <h3>Риск <code>1344×768</code> и <code>ControlNet Union 2.0 Depth</code></h3>
+    <ul style="font-size:7.1pt">
+      <li><strong>Утечка живого видео:</strong> <code>1344×768</code> проверено чисто <em>только</em> на манекенах <code>A1</code>. Живой исходник для 2D-мультфильма подавайте в <code>672×384</code> / <code>896×512</code> по планам, через <code>A1</code> или через <code>ControlNet Depth</code>.</li>
+      <li><strong><code>ControlNet Depth</code>:</strong> веса уже на диске (<code>V:\Tela_Models\model_patches\...</code>, Depth Anything V2 ViT-L в <code>M:\Models\</code>). Извлечение глубины — через ComfyUI GPU Python (<code>C:\Python310</code> только CPU). Конвенция: <strong>ближе=светло, дальше=темно</strong>; паддинг <code>5+17k</code>; <code>window-frames=0</code>, <code>step-cache=off</code>, <code>ref-cache=off</code>, <code>ref-tokens=full</code>, <code>spark=off</code>, Native VAE.</li>
+    </ul>
+  </div>
+</div>
+
+<div class="page-break"></div>
+
+<h2>10. Полный 4-вариантный тест удержания движения на 2D-драке 15 с (<code>005_fight_motion_lock_ab</code>, v2.3)</h2>
+<p style="margin:2px 0 4px 0;font-size:6.8pt">Исходник: <em>Dragons Forever</em> <code>02:07–02:22</code> (<code>360f</code>, 6 планов: <code>86, 17, 33, 100, 39, 85</code> → паддинг <code>5+17k</code>). Все рефы <code>:max</code>, <code>Spark OFF</code>, <code>CodecOPSD full</code>, <code>18gb/80%</code>, мукс без <code>-shortest</code>. Полная матрица: <code>guides/FIGHT_MOTION_LOCK_MATRIX.md</code> · Витрина: <code>Compare_Fight_Motion_Lock.html</code>.</p>
+
+<table style="font-size:6.1pt">
+  <thead>
+    <tr><th style="width:15%">Вариант</th><th style="width:24%">Схема / вход</th><th style="width:7%">pkts</th><th style="width:6%">Скл.</th><th style="width:6%"><code>mot_r</code></th><th style="width:6%"><code>edge_r</code></th><th style="width:8%"><code>lap_var</code></th><th style="width:9%">Время</th><th style="width:19%">Честный вердикт</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>004_DRF</strong></td><td>1 окно 15с, <code>672</code>, <code>FL2VA+v4</code></td><td><code>468</code></td><td><code>1/5</code></td><td><code>0.261</code></td><td><code>0.017</code></td><td><code>319.2</code></td><td><code>14.3 м</code></td><td>Свой звук; монтаж сбит.</td></tr>
+    <tr><td><strong>004_LMS</strong></td><td><code>004_DRF</code> + <code>LMS 1×</code></td><td><code>468</code></td><td><code>1/5</code></td><td><code>0.253</code></td><td><code>0.018</code></td><td><code>252.5</code></td><td><code>24.9 м</code>‡</td><td>Серые стены цеха <code>f128/f255</code>.</td></tr>
+    <tr><td><strong>1А ⚡</strong></td><td>6 пл. <code>672</code>, <code>FL2VA+v4</code>, <code>LMS OFF</code></td><td><code>646</code></td><td><strong><code>5/5</code></strong></td><td><code>0.645</code></td><td><strong><code>0.043</code></strong></td><td><strong><code>499.9</code></strong></td><td><strong><code>28.0 м</code></strong></td><td>Лучший быстрый; <code>f255</code> стоит, серый край <code>f330</code>.</td></tr>
+    <tr><td><strong>1Б_DRF</strong></td><td>6 пл. <code>672</code>, <code>Ref2VA base_25</code></td><td><code>646</code></td><td><strong><code>5/5</code></strong></td><td><code>0.728</code></td><td><code>0.015</code></td><td><code>144.3</code></td><td><code>28.6 м</code>*</td><td>Чистый 2D-фон; <code>6/6</code> cache hit.</td></tr>
+    <tr><td><strong>1Б + LMS 🏆</strong></td><td><code>1Б_DRF</code> + <code>LMS cartoon_2d</code></td><td><code>645</code></td><td><strong><code>5/5</code></strong></td><td><strong><code>0.735</code></strong></td><td><code>0.016</code></td><td><code>153.5</code></td><td><code>41.7 м</code>*‡</td><td>№1 2D-фон и движение; 0 серых стен.</td></tr>
+    <tr><td><strong>2 (Depth)</strong></td><td>6 пл. <code>depth 1344</code> (<code>0.75</code>)+<code>:prompt</code></td><td><code>646</code></td><td><strong><code>5/5</code></strong></td><td><strong><code>0.689</code></strong></td><td><strong><code>0.042</code></strong></td><td><strong><code>268.0</code></strong></td><td><code>36.4 м</code></td><td>Резерв: визуально слабее остальных (владелец).</td></tr>
+    <tr><td><strong>3-A1</strong></td><td>Pass 1 манекены <code>1344</code> (6 пл.)</td><td><code>646</code></td><td><strong><code>5/5</code></strong></td><td><code>0.641</code></td><td><code>0.064</code></td><td><code>16.5</code></td><td><code>37.6 м</code></td><td>Чистый красный (<code>fix_red</code> пропущен).</td></tr>
+    <tr><td><strong>3-C1 👍</strong></td><td><code>A1 1344</code> → <code>FL2VA+v4</code>, <code>LMS OFF</code></td><td><code>646</code></td><td><strong><code>5/5</code></strong></td><td><code>0.541</code></td><td><code>0.003</code></td><td><strong><code>646.7</code></strong></td><td><code>63.7 м</code>†</td><td>Свои коробки, рекорд туши; <code>f255</code> Паук у пола.</td></tr>
+    <tr><td><strong>3-C4_DRF</strong></td><td><code>A1 1344</code> → <code>Ref2VA base_25</code></td><td><code>646</code></td><td><strong><code>5/5</code></strong></td><td><code>0.613</code></td><td><code>0.005</code></td><td><code>181.4</code></td><td><code>70.0 м</code>*†</td><td>Брак: <code>S1 BLUE→Girl</code>; <code>S6</code> розовые коробки.</td></tr>
+    <tr><td><strong>3-C4 + LMS ⚠</strong></td><td><code>3-C4_DRF</code> + <code>LMS cartoon_2d</code></td><td><code>645</code></td><td><strong><code>5/5</code></strong></td><td><code>0.630</code></td><td><code>0.003</code></td><td><code>187.9</code></td><td><code>84.1 м</code>*†‡</td><td>Брак: <code>S1</code> без Босса; <code>S6</code> пурпурные коробки!</td></tr>
+  </tbody>
+</table>
+<p style="margin:0 0 3px 0;font-size:6.1pt;color:#475569">* Тёплый кэш промптов <code>6/6 hit</code> (экономия <code>~10–12 м</code>). † Включает Pass 1 <code>A1 = 37.6 м</code>. ‡ Суммарное время цепочки. Peak VRAM: <code>19.00–19.54 GiB</code>.</p>
+
+<figure style="margin-bottom:5px">
+  <img style="max-height:78mm;object-fit:contain;margin:0 auto;background:#0f172a" src="../11_mannequin_master/examples/19_fight_lock_master_9row.jpg" alt="Master 9-row fight lock">
+  <figcaption><strong>9-рядное сравнение (<code>f20..f355</code>):</strong> <code>SRC | 004_LMS | 1A | 1B_DRF | 1B_LMS | V2_CNET | V3_A1 | V3_C1 | V3_C4_LMS</code>. На всех поплановых вариантах <code>0f</code> дрейфа склеек; в <code>V3_C4_LMS</code> хорошо виден брак роли на <code>f20</code> и розовые коробки на <code>f296/f355</code>.</figcaption>
+</figure>
+
+<figure>
+  <img style="max-height:72mm;object-fit:contain;margin:0 auto;background:#0f172a" src="../11_mannequin_master/examples/20_fight_lock_closeup_6pt.jpg" alt="Closeup 6-pt fight lock">
+  <figcaption><strong>Крупный план (<code>f128..f355</code>) — вердикт владельца (<code>2026-12-25</code>):</strong> свободный режим как есть (<code>D1/D2</code>); в точном подбираем/комбинируем под задачу <strong><code>1B_LMS</code></strong> (2D-фон, <code>mot_r=0.735</code>), <strong><code>1A</code></strong> (быстрый, <code>28.0 м</code>) и <strong><code>3-C1</code></strong> (перерисовка реквизита/коробок вместо копии исходника). <code>ControlNet Depth</code> оставлен только в резерве.</figcaption>
+</figure>
+
+</body>
+</html>

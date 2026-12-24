@@ -223,6 +223,52 @@ void test_blur_curves_and_mask() {
           "concept_at_middle peaks in middle");
   require(std::abs(refmod::curve_value_at(mid_c, 0.5) - 0.8f) < 1e-6f, "curve_value_at continuous");
 
+  const auto c_full = refmod::parse_curve_spec("concept_at_start:sigmoid:0.75");
+  require(c_full && c_full->active && c_full->direction == refmod::CurveDirection::concept_at_start &&
+              c_full->shape == refmod::CurveShape::sigmoid && std::abs(c_full->value - 0.75f) < 1e-6f,
+          "parse_curve_spec full syntax");
+  const auto c_def = refmod::parse_curve_spec("increase:ease");
+  require(c_def && c_def->active && c_def->direction == refmod::CurveDirection::concept_at_end &&
+              c_def->shape == refmod::CurveShape::ease && std::abs(c_def->value - 1.0f) < 1e-6f,
+          "parse_curve_spec alias + default value 1.0");
+  const auto c_leg = refmod::parse_curve_spec("fade_out");
+  require(c_leg && c_leg->active && c_leg->direction == refmod::CurveDirection::concept_at_start &&
+              c_leg->shape == refmod::CurveShape::linear && std::abs(c_leg->value - 1.0f) < 1e-6f,
+          "parse_curve_spec legacy alias");
+  for (const char* bad : {"", "bad:linear:1", "constant:bad:1", "constant:linear:1.5", "constant:linear:-0.1",
+                          "constant:linear:nan", "constant:linear:", "constant:linear:0.5:extra"}) {
+    require(!refmod::parse_curve_spec(bad).has_value(), std::string("parse_curve_spec rejects: ") + bad);
+  }
+
+  refmod::Item vid_curve = make_visual(refmod::Kind::video, 5, 16, 16, "curve_vid", 0.0f);
+  const auto vid_blur = refmod::blur_visual(vid_curve.latent, 5, 16, 16, 8);
+  vid_curve.frame_curve = {refmod::CurveDirection::concept_at_start, refmod::CurveShape::linear, 1.0f, true};
+  const auto ov_curve = refmod::parse_curve_spec("concept_at_end:linear:0.8");
+  const auto overridden = refmod::weaken(vid_curve, 1.0f, ov_curve);
+  require(overridden.has_value(), "weaken curve_override returns latent");
+  const std::size_t hw = 16 * 16;
+  for (int k = 0; k < 5; ++k) {
+    const float w = 0.8f * (float(k) / 4.0f);
+    const std::size_t idx = std::size_t(k) * hw + 5;
+    require(std::abs((*overridden)[idx] - (w * vid_curve.latent[idx] + (1.0f - w) * vid_blur[idx])) < 1e-5f,
+            "weaken curve_override blends per-frame weight");
+  }
+
+  const std::array<std::string_view, 1> curve_on = {"refmod-curve=concept_at_middle:bump:0.9"};
+  const engine::Options opts_c = engine::parse(curve_on);
+  require(opts_c.refmod_curve && opts_c.refmod_curve->active &&
+              opts_c.refmod_curve->direction == refmod::CurveDirection::concept_at_middle &&
+              opts_c.refmod_curve->shape == refmod::CurveShape::bump &&
+              std::abs(opts_c.refmod_curve->value - 0.9f) < 1e-6f,
+          "engine::parse refmod-curve");
+  const std::array<std::string_view, 1> curve_off = {"refmod-curve=none"};
+  require(!engine::parse(curve_off, opts_c).refmod_curve.has_value(), "refmod-curve=none clears");
+  require(!check::error_of([] {
+            const std::array<std::string_view, 1> bad_pair = {"refmod-curve=bogus"};
+            (void)engine::parse(bad_pair);
+          }).empty(),
+          "engine::parse rejects invalid refmod-curve");
+
   refmod::Item masked = detailed;
   std::vector<std::uint8_t> rgb_mask(16 * 16 * 3, 0);
   for (int y = 0; y < 8; ++y)

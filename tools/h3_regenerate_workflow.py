@@ -74,9 +74,15 @@ MOTION_REPAIR_WARNING = (
 )
 DraftLmsMode = Literal["auto", "on", "off"]
 DraftLmsPreset = Literal["ours_taomate_ref", "author_lms", "author_lms_13"]
+DraftLmsPromptPreset = Literal["author_photo", "cartoon_2d", "stylized_3d", "neutral_preserve", "preserve_dialogue", "custom"]
+DraftLmsAudioMode = Literal["auto", "input", "none", "generate"]
 DEFAULT_DRAFT_LMS_ENHANCE: DraftLmsMode = "auto"
 DEFAULT_DRAFT_LMS_PRESET: DraftLmsPreset = "ours_taomate_ref"
+DEFAULT_DRAFT_LMS_PROMPT_PRESET: DraftLmsPromptPreset = "author_photo"
+DEFAULT_DRAFT_LMS_AUDIO_MODE: DraftLmsAudioMode = "auto"
 DRAFT_LMS_PRESETS: tuple[DraftLmsPreset, ...] = get_args(DraftLmsPreset)
+DRAFT_LMS_PROMPT_PRESETS: tuple[DraftLmsPromptPreset, ...] = get_args(DraftLmsPromptPreset)
+DRAFT_LMS_AUDIO_MODES: tuple[DraftLmsAudioMode, ...] = get_args(DraftLmsAudioMode)
 LMS_RESTORE_LORA = "loras/H3/Minimax-H3-ComfyUI/loras/minimax_h3_lms_v1.0_r64.safetensors"
 TAOMATE_RESTORE_LORA = "loras/H3/TaoMate-H3/KJ/minimax_h3_taomate_3step_lora_avg_rank_19_bf16.safetensors"
 DRAFT_LMS_WARNING = (
@@ -228,6 +234,34 @@ def normalize_draft_lms_preset(raw: str | None, default: str = DEFAULT_DRAFT_LMS
     if text not in DRAFT_LMS_PRESETS:
         raise ValueError(
             f"Unsupported draft LMS preset: {raw!r} (expected {', '.join(DRAFT_LMS_PRESETS)})"
+        )
+    return text  # type: ignore[return-value]
+
+
+def normalize_draft_lms_prompt_preset(
+    raw: str | None, default: str = DEFAULT_DRAFT_LMS_PROMPT_PRESET,
+) -> DraftLmsPromptPreset:
+    text = str(raw if raw is not None else "").strip().lower()
+    if not text:
+        text = str(default).strip().lower()
+    if text not in DRAFT_LMS_PROMPT_PRESETS:
+        raise ValueError(
+            f"Unsupported draft LMS prompt preset: {raw!r} (expected {', '.join(DRAFT_LMS_PROMPT_PRESETS)})"
+        )
+    return text  # type: ignore[return-value]
+
+
+def normalize_draft_lms_audio_mode(
+    raw: str | None, default: str = DEFAULT_DRAFT_LMS_AUDIO_MODE,
+) -> DraftLmsAudioMode:
+    text = str(raw if raw is not None else "").strip().lower()
+    if not text:
+        text = str(default).strip().lower()
+    if text == "draft":
+        text = "input"
+    if text not in DRAFT_LMS_AUDIO_MODES:
+        raise ValueError(
+            f"Unsupported draft LMS audio mode: {raw!r} (expected {', '.join(DRAFT_LMS_AUDIO_MODES)})"
         )
     return text  # type: ignore[return-value]
 
@@ -700,6 +734,15 @@ def run(args: argparse.Namespace) -> None:
     else:
         lms_mode = "off"
     lms_preset = normalize_draft_lms_preset(getattr(args, "draft_lms_preset", DEFAULT_DRAFT_LMS_PRESET))
+    lms_prompt_preset = normalize_draft_lms_prompt_preset(
+        getattr(args, "draft_lms_prompt_preset", DEFAULT_DRAFT_LMS_PROMPT_PRESET)
+    )
+    lms_prompt_text = str(getattr(args, "draft_lms_prompt", "") or "").strip()
+    if lms_prompt_preset == "custom" and lms_mode != "off" and not lms_prompt_text:
+        raise ValueError("--draft-lms-prompt is required when --draft-lms-prompt-preset is 'custom'")
+    lms_audio_mode = normalize_draft_lms_audio_mode(
+        getattr(args, "draft_lms_audio_mode", DEFAULT_DRAFT_LMS_AUDIO_MODE)
+    )
     lms_roots = [args.models, *((args.draft_lora_dir.parent,) if args.draft_lora_dir else ())]
     lms_assets = find_lms_enhance_assets(lms_roots, preset=lms_preset)
     lms_active = resolve_draft_lms_enhance(lms_mode, draft_only=bool(args.draft_only), has_assets=(lms_assets is not None))
@@ -856,7 +899,7 @@ def run(args: argparse.Namespace) -> None:
                   if ic else f"Classic ({args.refine_steps} steps, σ={start:g}→0, spark={spark_mode(REFINE_SPARK)})")
         )
         lms_label = (
-            f"ON ({lms_preset}, mode={lms_mode})"
+            f"ON ({lms_preset}, prompt={lms_prompt_preset}, audio={lms_audio_mode}, mode={lms_mode})"
             if lms_active
             else ("OFF (auto: LMS weights not installed)" if lms_mode == "auto" else "OFF (mode=off)")
         )
@@ -918,6 +961,9 @@ def run(args: argparse.Namespace) -> None:
                             "distance_attention": bool(distance),
                             "lms_enhance": lms_mode,
                             "lms_preset": lms_preset,
+                            "lms_prompt_preset": lms_prompt_preset,
+                            "lms_custom_prompt": lms_prompt_text,
+                            "lms_audio_mode": lms_audio_mode,
                             "ref_image_size": ref_default,
                             "prompt_by_window": bool(args.prompt_by_window),
                             "window_frames": 0 if args.prompt_by_window else int(window[0]),
@@ -985,19 +1031,33 @@ def run(args: argparse.Namespace) -> None:
                 raw_draft_latent = work / "draft_raw.safetensors"
                 (draft / "draft.mp4").replace(raw_draft_mp4)
                 (draft / "draft.safetensors").replace(raw_draft_latent)
+                lms_prompt_args: list[str] = []
+                if lms_prompt_text:
+                    lms_prompt_file = work / "lms_prompt.txt"
+                    lms_prompt_file.write_text(lms_prompt_text + "\n", encoding="utf-8")
+                    lms_prompt_args = ["--prompt-preset", "custom", "--prompt-file", str(lms_prompt_file)]
+                else:
+                    lms_prompt_args = ["--prompt-preset", lms_prompt_preset]
+                    if lms_preset == "ours_taomate_ref":
+                        lms_prompt_args.extend(["--scene-prompt-file", str(prompt)])
                 lms_cmd = runtime + [
                     str(lms_script), *common,
                     "--preset", lms_preset,
+                    "--audio-mode", lms_audio_mode,
+                    *lms_prompt_args,
                     "--input", str(raw_draft_mp4),
                     "--output", str(draft / "draft.mp4"),
                     "--save-latent", str(draft / "draft.safetensors"),
                     "--seed", str(args.seed),
                     "--device", str(args.device),
                     "--export-crf", "16",
-                    *(["--scene-prompt-file", str(prompt), *ref_args, *ref_size_args]
-                      if lms_preset == "ours_taomate_ref" else []),
+                    *([*ref_args, *ref_size_args] if lms_preset == "ours_taomate_ref" else []),
                 ]
-                print(f"[open-h3] Enhancing draft 1x via {lms_preset}...", flush=True)
+                print(
+                    f"[open-h3] Enhancing draft 1x via {lms_preset} "
+                    f"(prompt={lms_prompt_preset}, audio={lms_audio_mode})...",
+                    flush=True,
+                )
                 subprocess.run(lms_cmd, check=True, env=env)
         except Exception as exc:
             if ext_rec is not None:
@@ -1031,6 +1091,9 @@ def run(args: argparse.Namespace) -> None:
             "draft_distance_params": distance,
             "draft_lms_mode": lms_mode,
             "draft_lms_preset": lms_preset,
+            "draft_lms_prompt_preset": "custom" if lms_prompt_text else lms_prompt_preset,
+            "draft_lms_prompt": lms_prompt_text,
+            "draft_lms_audio_mode": lms_audio_mode,
             "draft_lms_enhance": lms_active,
             "refine_distance_attention": False,
             "prompt_by_window": args.prompt_by_window,
@@ -1181,6 +1244,16 @@ def parse_args() -> argparse.Namespace:
                         help="1x draft LMS preset: ours_taomate_ref (default, canvas+ref), "
                              "author_lms (canvas+AddGuide, TaoMate 1.0 + LMS 1.0, best color/flash fidelity, +38%% lap_var), "
                              "author_lms_13 (canvas+AddGuide, TaoMate 1.0 + LMS 1.3, max sharpness +55%% lap_var).")
+    parser.add_argument("--draft-lms-prompt-preset", choices=DRAFT_LMS_PROMPT_PRESETS,
+                        default=DEFAULT_DRAFT_LMS_PROMPT_PRESET,
+                        help="1x draft LMS prompt preset (default: author_photo). "
+                             "Choices: author_photo, cartoon_2d, stylized_3d, neutral_preserve, preserve_dialogue, custom.")
+    parser.add_argument("--draft-lms-prompt", type=str, default="",
+                        help="Optional full custom prompt override for 1x draft LMS (replaces preset text verbatim).")
+    parser.add_argument("--draft-lms-audio-mode", choices=(*DRAFT_LMS_AUDIO_MODES, "draft"),
+                        default=DEFAULT_DRAFT_LMS_AUDIO_MODE,
+                        help="1x draft LMS audio mode: auto (preset default: input for ours_taomate_ref, generate for author_lms*), "
+                             "input/draft (feed audio directly from the generated draft MP4), none, or generate.")
     add_refine_step_options(parser)
     parser.add_argument("--draft-x2", nargs="?", const="auto", metavar="VAE",
                         help="Also decode the native draft with MiniMax H3 X2 Detail v1 (optional checkpoint path)")

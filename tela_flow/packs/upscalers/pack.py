@@ -287,6 +287,21 @@ def _compile_lms_restore(params: dict[str, Any], inputs: dict[str, Any], ctx: di
     if vae_decode not in ("auto", "mt_fp16", "stock_fp16", "int8"):
         errs.append(f"Неизвестный декодер vae_decode: {vae_decode!r}")
         vae_decode = "auto"
+    raw_prompt_preset = str(params.get("prompt_preset") or lms_r.DEFAULT_PROMPT_PRESET).strip().lower()
+    try:
+        prompt_preset = lms_r.normalize_prompt_preset(raw_prompt_preset)
+    except ValueError as exc:
+        errs.append(str(exc))
+        prompt_preset = lms_r.DEFAULT_PROMPT_PRESET
+    custom_prompt = str(params.get("custom_prompt") or "").strip()
+    if prompt_preset == "custom" and not custom_prompt:
+        errs.append("Для режима prompt_preset='custom' заполните поле «Свой промпт LMS».")
+    raw_audio_mode = str(params.get("audio_mode") or "auto").strip().lower()
+    try:
+        audio_mode = lms_r.normalize_audio_mode(raw_audio_mode, default="auto")
+    except ValueError as exc:
+        errs.append(str(exc))
+        audio_mode = "auto"
     try:
         seed_str = normalize_seed_str(params.get("seed"), "42")
     except ValueError as exc:
@@ -321,9 +336,13 @@ def _compile_lms_restore(params: dict[str, Any], inputs: dict[str, Any], ctx: di
         eff_guide = "canvas+AddGuide"
     else:
         eff_guide = "canvas+ref"
+    eff_prompt_preset = "custom" if custom_prompt else prompt_preset
+    eff_audio_label = f"auto→{preset_cfg['audio_mode']}" if audio_mode == "auto" else audio_mode
     features = [
         make_feature("preset", f"LMS: {preset}", "on" if weights_ok else "missing"),
         make_feature("guide", eff_guide, "on"),
+        make_feature("prompt", f"Промпт: {eff_prompt_preset}", "on"),
+        make_feature("audio", f"Звук: {eff_audio_label}", "on" if audio_mode != "none" else "off"),
         make_feature("size", "0.59 MP" if size_mode == "mp_059" else "1:1 Match", "on"),
         make_feature("vae", f"VAE: {vae_decode}", "auto" if vae_decode == "auto" else "on"),
         make_feature("budget", f"VRAM: {budget}", "auto"),
@@ -337,6 +356,9 @@ def _compile_lms_restore(params: dict[str, Any], inputs: dict[str, Any], ctx: di
     return {
         "effective": {
             "preset": preset,
+            "prompt_preset": eff_prompt_preset,
+            "custom_prompt": custom_prompt,
+            "audio_mode": audio_mode,
             "lms_strength": lms_strength,
             "size_mode": size_mode,
             "vae_decode": vae_decode,
@@ -376,6 +398,8 @@ def _execute_lms_restore(params: dict[str, Any], inputs: dict[str, Any], ctx: An
         str(out_mp4),
         "--preset",
         str(eff["preset"]),
+        "--audio-mode",
+        str(eff.get("audio_mode") or "auto"),
         "--models",
         str(resolve_base_models_root()),
         "--bin",
@@ -389,6 +413,13 @@ def _execute_lms_restore(params: dict[str, Any], inputs: dict[str, Any], ctx: An
         "--gpu-limit",
         str(eff["gpu_limit"]),
     ]
+    if str(eff.get("custom_prompt") or "").strip():
+        pf = ctx.temp_dir / f"{ctx.node_id}_lms_prompt.txt"
+        pf.parent.mkdir(parents=True, exist_ok=True)
+        pf.write_text(str(eff["custom_prompt"]).strip() + "\n", encoding="utf-8")
+        cmd.extend(["--prompt-preset", "custom", "--prompt-file", str(pf)])
+    else:
+        cmd.extend(["--prompt-preset", str(eff.get("prompt_preset") or lms_r.DEFAULT_PROMPT_PRESET)])
     if float(eff["lms_strength"]) >= 0.0:
         cmd.extend(["--lms-strength", f"{float(eff['lms_strength']):g}"])
     if eff["size_mode"] == "mp_059":
@@ -504,6 +535,38 @@ PACK = PackManifest(
                         {"value": "author_lms_13", "label": "Author Fixed · TaoMate + AddGuide + LMS 1.3 (1:1, макс. резкость, +55%)"},
                     ),
                     help=lms_r.DRAFT_LMS_WARNING_RU,
+                ),
+                WidgetSpec(
+                    "prompt_preset",
+                    "select",
+                    "Пресет промпта LMS",
+                    default=lms_r.DEFAULT_PROMPT_PRESET,
+                    options=tuple(
+                        {"value": item["id"], "label": item["label"]}
+                        for item in lms_r.list_prompt_presets()
+                    ),
+                    help="Выберите стиль промпта для LMS (по умолчанию точный авторский фотореализм) или 'custom', чтобы написать свой.",
+                ),
+                WidgetSpec(
+                    "custom_prompt",
+                    "multiline",
+                    "Свой промпт LMS (перекрывает пресет)",
+                    default="",
+                    placeholder="Оставьте пустым для выбранного пресета или введите свой текст (например, для агента/2D-мультика)...",
+                    help="Если заполнено — передаётся в LMS целиком без добавления фотореалистичных фраз.",
+                ),
+                WidgetSpec(
+                    "audio_mode",
+                    "select",
+                    "Звук внутри LMS",
+                    default="auto",
+                    options=(
+                        {"value": "auto", "label": "Авто (из входного видео для ours; generate для author)"},
+                        {"value": "input", "label": "Из входного видео (для липсинка)"},
+                        {"value": "none", "label": "Без звука во время сэмплинга"},
+                        {"value": "generate", "label": "Совместная генерация звука (author)"},
+                    ),
+                    help="В ours_taomate_ref звук теперь подаётся прямо из входного/чернового MP4 (если дорожка есть); при публикации исходная дорожка всегда возвращается без потерь.",
                 ),
                 WidgetSpec(
                     "lms_strength",

@@ -92,16 +92,34 @@ def _compile_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str
     else:
         sigma_refiner = wf.DEFAULT_DRAFT_SIGMA_REFINER and profile != "pdd_8step"
     distance_attn = bool(params.get("distance_attention", wf.DEFAULT_DRAFT_DISTANCE_ATTENTION))
+    lms_errs: list[str] = []
     try:
         lms_mode = wf.normalize_draft_lms_mode(params.get("lms_enhance"), default=wf.DEFAULT_DRAFT_LMS_ENHANCE)
     except ValueError as exc:
-        errs.append(str(exc))
+        lms_errs.append(str(exc))
         lms_mode = wf.DEFAULT_DRAFT_LMS_ENHANCE
     try:
         lms_preset = wf.normalize_draft_lms_preset(params.get("lms_preset"), default=wf.DEFAULT_DRAFT_LMS_PRESET)
     except ValueError as exc:
-        errs.append(str(exc))
+        lms_errs.append(str(exc))
         lms_preset = wf.DEFAULT_DRAFT_LMS_PRESET
+    try:
+        lms_prompt_preset = wf.normalize_draft_lms_prompt_preset(
+            params.get("lms_prompt_preset"), default=wf.DEFAULT_DRAFT_LMS_PROMPT_PRESET,
+        )
+    except ValueError as exc:
+        lms_errs.append(str(exc))
+        lms_prompt_preset = wf.DEFAULT_DRAFT_LMS_PROMPT_PRESET
+    lms_custom_prompt = str(params.get("lms_custom_prompt") or "").strip()
+    if lms_prompt_preset == "custom" and lms_mode != "off" and not lms_custom_prompt:
+        lms_errs.append("Для lms_prompt_preset='custom' заполните поле «Свой промпт LMS».")
+    try:
+        lms_audio_mode = wf.normalize_draft_lms_audio_mode(
+            params.get("lms_audio_mode"), default=wf.DEFAULT_DRAFT_LMS_AUDIO_MODE,
+        )
+    except ValueError as exc:
+        lms_errs.append(str(exc))
+        lms_audio_mode = wf.DEFAULT_DRAFT_LMS_AUDIO_MODE
     downstream_types = set(ctx.get("downstream_types") or ())
     has_stage2_downstream = bool(downstream_types & _STAGE2_2K_NODE_TYPES)
     base_models = resolve_base_models_root()
@@ -118,6 +136,7 @@ def _compile_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str
     win_overlap = 22 if (raw_overlap is None or raw_overlap == "") else int(raw_overlap)
 
     draft_size, output_size, errs = resolve_draft_sizes(params, raw_params)
+    errs.extend(lms_errs)
 
     if profile not in wf.DRAFT_PROFILES:
         errs.append(f"Неизвестный профиль черновика: {profile}")
@@ -300,6 +319,9 @@ def _compile_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: dict[str
         "distance_attention": distance_attn,
         "lms_enhance_mode": lms_mode,
         "lms_preset": lms_preset,
+        "lms_prompt_preset": "custom" if lms_custom_prompt else lms_prompt_preset,
+        "lms_custom_prompt": lms_custom_prompt,
+        "lms_audio_mode": lms_audio_mode,
         "draft_lms_enhance": eff_lms,
         "prompt_by_window": prompt_by_window,
         "window_frames": win_frames,
@@ -428,6 +450,9 @@ def _execute_draft(params: dict[str, Any], inputs: dict[str, Any], ctx: Any) -> 
         "--draft-distance-attention" if eff["distance_attention"] else "--no-draft-distance-attention",
         "--draft-lms-enhance", "on" if eff.get("draft_lms_enhance") else "off",
         "--draft-lms-preset", str(eff.get("lms_preset") or wf.DEFAULT_DRAFT_LMS_PRESET),
+        "--draft-lms-prompt-preset", str(eff.get("lms_prompt_preset") or wf.DEFAULT_DRAFT_LMS_PROMPT_PRESET),
+        "--draft-lms-audio-mode", str(eff.get("lms_audio_mode") or wf.DEFAULT_DRAFT_LMS_AUDIO_MODE),
+        *(["--draft-lms-prompt", str(eff["lms_custom_prompt"])] if str(eff.get("lms_custom_prompt") or "").strip() else []),
     ]
     if not eff.get("legacy_size_cli", True):
         cmd.extend(["--draft-size", eff["draft_size"], "--size", eff["output_size"]])
@@ -622,6 +647,39 @@ PACK = PackManifest(
                     ),
                     section="advanced",
                     help="Выбор схемы LMS для черновика: author_lms / author_lms_13 (canvas+AddGuide, audio=generate, s0=0.85, shift=6/6) лучше сохраняют колористику и вспышки исходника.",
+                ),
+                WidgetSpec(
+                    "lms_prompt_preset",
+                    "select",
+                    "Пресет промпта LMS",
+                    default=wf.DEFAULT_DRAFT_LMS_PROMPT_PRESET,
+                    options=tuple(
+                        {"value": item["id"], "label": item["label"]}
+                        for item in lms_r.list_prompt_presets()
+                    ),
+                    section="advanced",
+                    help="Промпт для 1× прохода LMS (по умолч. точный авторский фотореализм). Выберите cartoon_2d/neutral_preserve для анимации или custom для своего текста.",
+                ),
+                WidgetSpec(
+                    "lms_custom_prompt",
+                    "multiline",
+                    "Свой промпт LMS (необязательно)",
+                    default="",
+                    placeholder="Если заполнено — целиком перекрывает пресет промпта LMS...",
+                    section="advanced",
+                ),
+                WidgetSpec(
+                    "lms_audio_mode",
+                    "select",
+                    "Звук внутри LMS",
+                    default=wf.DEFAULT_DRAFT_LMS_AUDIO_MODE,
+                    options=(
+                        {"value": "auto", "label": "Авто (из черновика для ours; generate для author)"},
+                        {"value": "input", "label": "Из черновика MP4 (синхрон губ)"},
+                        {"value": "none", "label": "Без звука во время сэмплинга"},
+                        {"value": "generate", "label": "Совместная генерация звука (author)"},
+                    ),
+                    section="advanced",
                 ),
                 WidgetSpec("sigma_refiner", "bool", "Draft Sigma Refiner", default=wf.DEFAULT_DRAFT_SIGMA_REFINER, section="advanced"),
                 WidgetSpec("distance_attention", "bool", "Distance Attention (Preset B)", default=False, section="advanced"),

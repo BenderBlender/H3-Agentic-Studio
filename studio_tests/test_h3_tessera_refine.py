@@ -1172,6 +1172,19 @@ class TesseraIOAndEndToEndTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 tess.refine(ns)
 
+    def test_video_ref_mp_spec_and_validation(self):
+        parser = tess.build_arg_parser()
+        default_args = parser.parse_args(["--input", "d.mp4", "--prompt-file", "p.txt", "--output", "o.mp4"])
+        self.assertEqual(default_args.video_ref_mp, "default")
+        self.assertEqual(tess.resolve_video_ref_spec(Path("g.mp4"), 1024, 672, "default"), "g.mp4")
+        self.assertEqual(tess.resolve_video_ref_spec(Path("g.mp4"), 1024, 672, "native"), "g.mp4:0.656250mp")
+        self.assertEqual(tess.resolve_video_ref_spec(Path("g.mp4"), 2688, 1152, "native"), "g.mp4:0.980000mp")
+        self.assertEqual(tess.resolve_video_ref_spec(Path("g.mp4"), 1024, 672, "0.5"), "g.mp4:0.500000mp")
+        with self.assertRaises(ValueError):
+            tess.resolve_video_ref_spec(Path("g.mp4"), 1024, 672, "bogus")
+        with self.assertRaises(ValueError):
+            tess.resolve_video_ref_spec(Path("g.mp4"), 1024, 672, "0.01")
+
 
 if __name__ == "__main__":
     unittest.main()

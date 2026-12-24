@@ -3236,6 +3236,8 @@ def main(argv: list[str] | None = None) -> int:
                        help="Gaussian blur sigma for --detail-contrast (default: 6.0).")
     p_run.add_argument("--cfg", type=float, default=1.0,
                        help="CFG scale (default: 1.0; >1.0 requires non-empty --prompt-neg).")
+    p_run.add_argument("--audio-mode", choices=("auto", "input", "silence"), default="auto",
+                       help="Audio conditioning during DiT sampling: auto (default: feed time-aligned audio from --input MP4, fallback to silence), input, or silence.")
     p_run.add_argument("--prompt-neg", default="",
                        help="Negative prompt (required when --cfg > 1.0).")
     p_run.add_argument("--seed", type=int, default=202620)
@@ -3427,7 +3429,12 @@ def main(argv: list[str] | None = None) -> int:
     union_list = [Path(p) for p in (args.union_masks or [])]
     masks_npz = args.masks or (work_dir / "masks.npz")
 
+    audio_mode = str(getattr(args, "audio_mode", "auto") or "auto").strip().lower()
     if args.dry_run:
+        try:
+            src_has_audio = bool(probe_video(args.input, args.bin / "ffprobe.exe").get("has_audio", False))
+        except Exception:
+            src_has_audio = False
         plan_info = {
             "mode": args.mode,
             "input": str(args.input),
@@ -3448,6 +3455,8 @@ def main(argv: list[str] | None = None) -> int:
             "detail_contrast": float(args.detail_contrast),
             "detail_contrast_sigma": float(args.detail_contrast_sigma),
             "cfg": float(args.cfg),
+            "audio_mode_requested": audio_mode,
+            "audio_mode_effective": "input" if (audio_mode != "silence" and src_has_audio) else "silence",
             "prompt_neg": str(args.prompt_neg),
             "knots": list(knots),
             "grow_px": grow_px,
@@ -3659,15 +3668,33 @@ def main(argv: list[str] | None = None) -> int:
 
     preview_jpg = mask_preview_jpg
 
-    # Create silent WAV for tela.exe audio port (original AAC is copied back at stitch time)
+    # Prepare fallback silent WAV; real audio is extracted from args.input when audio_mode != 'silence'.
+    src_has_audio = bool(probe_video(args.input, args.bin / "ffprobe.exe").get("has_audio", False))
     silence_wav = work_dir / "silence.wav"
     if not silence_wav.is_file():
         subprocess.run([
             str(args.bin / "ffmpeg.exe"), "-y", "-nostdin", "-v", "error",
-            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
-            "-t", f"{h3_padded_frames(max(s.frame_count for s in plans)) / max(1.0, fps):.3f}",
+            "-f", "lavfi", "-i", "anullsrc=r=32000:cl=stereo",
+            "-t", f"{h3_padded_frames(max(s.frame_count for s in plans)) / max(1.0, fps):.6f}",
             str(silence_wav),
         ], check=True)
+
+    def _seg_audio_wav(tag: str, start_f: int, total_f: int, *, reverse: bool = False) -> Path:
+        if audio_mode == "silence" or not src_has_audio:
+            return silence_wav
+        dst = work_dir / f"audio_{tag}.wav"
+        dur = total_f / max(1.0, fps)
+        af = f"apad=whole_dur={dur:.6f}" + (",areverse" if reverse else "")
+        cmd_a = [str(args.bin / "ffmpeg.exe"), "-y", "-nostdin", "-v", "error"]
+        if start_f > 0:
+            cmd_a.extend(["-ss", f"{start_f / max(1.0, fps):.6f}"])
+        cmd_a.extend([
+            "-i", str(args.input), "-map", "0:a:0", "-vn",
+            "-af", af, "-t", f"{dur:.6f}",
+            "-ar", "32000", "-ac", "2", "-c:a", "pcm_s16le", str(dst),
+        ])
+        subprocess.run(cmd_a, check=True)
+        return dst
 
     seg_outputs: list[tuple[SegmentPlan, Path]] = []
     env = dict(os.environ)
@@ -3733,7 +3760,8 @@ def main(argv: list[str] | None = None) -> int:
             grow_shape=grow_shape, feather_mode=feather_mode,
             lora_preset=args.lora_preset,
             lora_strength=float(args.lora_strength), lora_file=args.lora_file,
-            lora_mode=args.lora_mode, lora_specs=resolved_lora_specs, audio_path=silence_wav,
+            lora_mode=args.lora_mode, lora_specs=resolved_lora_specs,
+            audio_path=_seg_audio_wav("full", 0, src_info["frames"]),
             vae_decode=str(args.vae_decode), video_vae_decode=args.video_vae,
             video_refs=[gm_guide_mp4] if gm_guide_mp4 is not None else None,
             cfg=float(args.cfg), prompt_neg=str(args.prompt_neg),
@@ -3884,7 +3912,13 @@ def main(argv: list[str] | None = None) -> int:
                 feather_mode=feather_mode,
                 lora_preset=args.lora_preset,
                 lora_strength=float(args.lora_strength), lora_file=args.lora_file,
-                lora_mode=args.lora_mode, lora_specs=resolved_lora_specs, audio_path=silence_wav,
+                lora_mode=args.lora_mode, lora_specs=resolved_lora_specs,
+                audio_path=_seg_audio_wav(
+                    f"s{seg.index:02d}{'_rev' if seg_rev else ''}",
+                    max(0, int(seg.start_frame) - (0 if seg_rev else ctx_n)),
+                    total_run_f,
+                    reverse=bool(seg_rev),
+                ),
                 vae_decode=str(args.vae_decode),
                 video_vae_decode=args.video_vae,
                 video_refs=seg_vrefs,
@@ -3952,6 +3986,8 @@ def main(argv: list[str] | None = None) -> int:
             "detail_contrast": float(args.detail_contrast),
             "detail_contrast_sigma": float(args.detail_contrast_sigma),
             "cfg": float(args.cfg),
+            "audio_mode_requested": audio_mode,
+            "audio_mode_effective": "input" if (audio_mode != "silence" and src_has_audio) else "silence",
             "prompt_neg": str(args.prompt_neg),
             "knots": list(knots),
             "grow_px": grow_px,

@@ -44,6 +44,7 @@ struct Options {
   std::filesystem::path capture_hessians;
   std::vector<lora::File> loras;
   std::vector<refmod::Spec> refmods;
+  std::optional<refmod::CurveSpec> refmod_curve;
   int device = 0;
   bool is_cache = true;
   bool is_vae_encode_int8 = true;
@@ -130,6 +131,7 @@ struct RefModBuildConfig {
   std::string description;
   std::filesystem::path mask;
   float retention = 1.0f;
+  refmod::CurveSpec frame_curve;
   double max_seconds = 30.0;
   int max_frames = 0;
   Dtype dtype = Dtype::f32;
