@@ -380,6 +380,49 @@ class TestH3LmsRestore(unittest.TestCase):
                 os.environ["TMP"] = old_tmp
             shutil.rmtree(td, ignore_errors=True)
 
+    def test_chrono_trigger_helpers_and_dry_run(self):
+        self.assertEqual(lms.resolve_chrono_dilated_cap(362, 0, 124, 22), 1042)
+        self.assertEqual(lms.resolve_chrono_dilated_cap(124, 0, 124, 22), 362)
+        self.assertEqual(lms.resolve_chrono_dilated_cap(22, 0, 124, 22), 73)
+        self.assertEqual(lms.resolve_chrono_dilated_cap(362, 500, 124, 22), 500)
+        self.assertEqual(lms.recover_chrono_indices([1, 3, 2, 4], 4, pos="center"), [0, 2, 4, 7])
+        self.assertEqual(lms.recover_chrono_indices([1, 3, 2, 4], 4, pos="first"), [0, 1, 4, 6])
+        self.assertEqual(
+            lms.recover_chrono_indices([1, 3, 4], 3, pos="center", holds_orig=[1, 3, 2]),
+            [0, 2, 4],
+        )
+
+        TEMP_BASE.mkdir(parents=True, exist_ok=True)
+        td = Path(tempfile.mkdtemp(prefix="test_lms_chrono_", dir=str(TEMP_BASE)))
+        try:
+            src_24 = td / "src_24.mp4"
+            _make_test_mp4(src_24, width=256, height=160, frames=22, fps=24, with_audio=True)
+            parser = lms.build_parser()
+            plan = lms.restore_video(parser.parse_args([
+                "--input", str(src_24),
+                "--output", str(td / "out_chrono.mp4"),
+                "--preset", "ours_taomate_ref",
+                "--chrono-trigger",
+                "--dry-run",
+            ]))
+            self.assertTrue(plan["chrono_trigger"])
+            self.assertEqual(plan["chrono_retime_boost"], 0.4)
+            self.assertEqual(plan["chrono_recover_pos"], "center")
+            self.assertEqual(plan["chrono_dilated_cap"], 73)
+            self.assertEqual(Path(plan["binary"]).name, "tela_retime.exe")
+            self.assertEqual(Path(plan["decode_binary"]).name, "tela.exe")
+            lora_names = [(Path(l["path"]).name, l["strength"], l["mode"]) for l in plan["loras"]]
+            self.assertIn(("minimax_h3_taomate_3step_lora_avg_rank_19_bf16.safetensors", 1.0, "branch"), lora_names)
+            self.assertIn(("minimax_h3_lms_v1.0_r64.safetensors", 0.85, "branch"), lora_names)
+            self.assertIn(("H3-Re-Time-v1.safetensors", 0.4, "branch"), lora_names)
+            cmd = plan["tela_cmd"]
+            self.assertEqual(cmd[cmd.index("--frames") + 1], "73")
+            self.assertTrue(cmd[cmd.index("-o") + 1].endswith(".safetensors"))
+            self.assertIsNotNone(plan["decode_cmd"])
+            self.assertIn("minimax_h3_video_vae_mt_fp16.safetensors", " ".join(plan["decode_cmd"]))
+        finally:
+            shutil.rmtree(td, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

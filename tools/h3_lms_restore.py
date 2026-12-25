@@ -145,6 +145,13 @@ VIDEO_VAE_FP16 = MODEL_FILES["vae"]
 VIDEO_VAE_INT8 = MODEL_FILES["video_decoder"]
 VIDEO_VAE_MT_FP16 = "vae/minimax_h3_video_vae_mt_fp16.safetensors"
 VIDEO_VAE_MT_ALT = "vae/H3/minimax_h3_video_vae_mt_fp16.safetensors"
+RETIME_LORA_REL = "temporal_desmear/weights/H3-Re-Time-v1.safetensors"
+
+RETIME_TLA = ROOT / "bin_retime" / "tela_retime.exe"
+REGEN_PYTHON = ROOT / "work" / "regenerate" / "python" / "python.exe"
+STUDIO_PYTHON = Path(r"C:\Python310\python.exe")
+CHRONO_ORACLE = _TOOLS_DIR / "temporal_desmear" / "chrono_oracle.py"
+DEFAULT_CHRONO_RETIME_BOOST = 0.40
 
 DEFAULT_TEMP_ROOT = Path(r"V:\Tela_Cache\tmp")
 UNIT = 32
@@ -313,6 +320,85 @@ def padded_frames(count: int) -> int:
     if n == 5:
         return 5
     return 5 + 17 * ((n - 5 + 16) // 17)
+
+
+def chrono_legal_ceil(count: int) -> int:
+    """Round frame count up to legal 17*k + 5 >= 39 matching `chrono_oracle.legal_ceil`."""
+    k = max(2, -(-(int(count) - 5) // 17))
+    return 17 * k + 5
+
+
+def chrono_latent_t(frames: int) -> int:
+    """Convert legal 17*k + 5 pixel frame count to H3 latent token count."""
+    if frames == 1:
+        return 1
+    if frames < 5 or (frames - 5) % 17 != 0:
+        raise ValueError(f"Frame count {frames} is not on the 17*k + 5 grid")
+    return ((frames - 5) // 17) * 5 + 2
+
+
+def chrono_frames_for_latent_t(t_lat: int) -> int:
+    """Convert H3 latent token count (5*k + 2) back to pixel frames."""
+    if t_lat <= 2:
+        return 5
+    return ((t_lat - 2) // 5) * 17 + 5
+
+
+def _snap_window_tokens(window_frames: int) -> int:
+    j = max(2, (int(window_frames) - 5 + 8) // 17)
+    return 5 * j + 2
+
+
+def _choose_window_stride(win_t: int, window_overlap: int) -> int:
+    if window_overlap > 0:
+        want_o = max(5, min(win_t - 5, int(round(float(window_overlap) * 5.0 / 17.0))))
+        return max(5, min(win_t - 5, ((win_t - want_o + 2) // 5) * 5))
+    if win_t >= 27:
+        return win_t - 12
+    if win_t == 22:
+        return 15
+    return max(5, ((win_t - 7) // 5) * 5)
+
+
+def resolve_chrono_dilated_cap(
+    n_frames: int,
+    user_max: int = 0,
+    window_frames: int = WINDOW_FRAMES,
+    window_overlap: int = 22,
+) -> int:
+    """Resolve dilated frame cap (~2.92x), snapping >124f down to avoid thin window spillovers."""
+    if int(user_max) > 0:
+        return int(user_max)
+    raw = chrono_legal_ceil(int(round(float(n_frames) * (362.0 / 124.0))))
+    if n_frames <= 124:
+        return min(362, raw)
+    t_lat = chrono_latent_t(raw)
+    if int(window_frames) > 0:
+        win_t = _snap_window_tokens(int(window_frames))
+        stride_t = _choose_window_stride(win_t, int(window_overlap))
+        if t_lat > win_t:
+            rem = (t_lat - win_t) % stride_t
+            if 0 < rem <= max(5, stride_t // 6):
+                t_lat -= rem
+    return chrono_frames_for_latent_t(t_lat)
+
+
+def recover_chrono_indices(
+    holds_used: list[int],
+    n_frames: int,
+    pos: str = "center",
+    holds_orig: list[int] | None = None,
+) -> list[int]:
+    """Return frame indices into the dilated clip for each original frame ('center' or 'first')."""
+    out: list[int] = []
+    cur = 0
+    for i, h in enumerate(holds_used[:n_frames]):
+        hi = int(h)
+        hi_off = int(holds_orig[i]) if holds_orig is not None else hi
+        off = 0 if pos == "first" else (hi_off - 1) // 2
+        out.append(cur + min(off, max(0, hi - 1)))
+        cur += hi
+    return out
 
 
 def parse_size_arg(raw: str) -> tuple[int, int]:
@@ -916,6 +1002,211 @@ def _build_env(work_dir: Path, vram_budget: str, gpu_limit: int) -> dict[str, st
     )
 
 
+def _run_py_helper(python_exe: Path, code: str, args_list: list[str], env: dict[str, str]) -> str:
+    proc = subprocess.run(
+        [str(python_exe), "-B", "-c", code, *args_list],
+        env=env,
+        cwd=str(ROOT),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"Python helper failed ({proc.returncode}):\n{proc.stdout}")
+    return proc.stdout
+
+
+def _stream_ffmpeg_frames(
+    ffmpeg: Path,
+    src_mp4: Path,
+    dst_mp4: Path,
+    *,
+    width: int,
+    height: int,
+    write_fn: Any,
+    err_log: Path,
+    env: dict[str, str],
+    max_input_frames: int | None = None,
+) -> None:
+    """Stream raw rgb24 frames from `ffmpeg` decode to `ffmpeg` lossless encode (<10 MB RAM)."""
+    dec_cmd = [
+        str(ffmpeg), "-nostdin", "-v", "error",
+        "-i", str(src_mp4),
+        *([ "-frames:v", str(int(max_input_frames)) ] if max_input_frames is not None else []),
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+    ]
+    enc_cmd = [
+        str(ffmpeg), "-nostdin", "-v", "error", "-y",
+        "-f", "rawvideo", "-pix_fmt", "rgb24",
+        "-s", f"{width}x{height}", "-r", str(FPS), "-i", "-",
+        "-c:v", "libx264", "-crf", "0", "-preset", "veryfast", "-pix_fmt", "yuv444p",
+        "-movflags", "+faststart", str(dst_mp4),
+    ]
+    frame_bytes = width * height * 3
+    with err_log.open("wb") as efh:
+        dec = subprocess.Popen(dec_cmd, stdout=subprocess.PIPE, stderr=efh, env=env)
+        enc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stderr=efh, env=env)
+        assert dec.stdout is not None and enc.stdin is not None
+        try:
+            write_fn(dec.stdout, enc.stdin, frame_bytes)
+        finally:
+            try:
+                enc.stdin.close()
+            except OSError:
+                pass
+            dec.stdout.close()
+        dec_rc = dec.wait()
+        enc_rc = enc.wait()
+    if dec_rc != 0 or enc_rc != 0:
+        tail = err_log.read_text(encoding="utf-8", errors="replace")[-2000:] if err_log.is_file() else ""
+        raise RuntimeError(f"ffmpeg frame stream failed (dec={dec_rc}, enc={enc_rc}): {tail}")
+
+
+def _read_exact(stream: Any, size: int) -> bytes:
+    chunks: list[bytes] = []
+    got = 0
+    while got < size:
+        part = stream.read(size - got)
+        if not part:
+            break
+        chunks.append(part)
+        got += len(part)
+    return b"".join(chunks) if len(chunks) != 1 else chunks[0]
+
+
+def _stream_dilate_video(
+    ffmpeg: Path,
+    src_mp4: Path,
+    dst_mp4: Path,
+    *,
+    width: int,
+    height: int,
+    holds_used: list[int],
+    err_log: Path,
+    env: dict[str, str],
+) -> None:
+    def _pipe(dec_out: Any, enc_in: Any, frame_bytes: int) -> None:
+        written = 0
+        for i, h in enumerate(holds_used):
+            buf = _read_exact(dec_out, frame_bytes)
+            if len(buf) != frame_bytes:
+                raise RuntimeError(f"Short frame read while dilating at frame {i}/{len(holds_used)}")
+            for _ in range(int(h)):
+                enc_in.write(buf)
+                written += 1
+    _stream_ffmpeg_frames(
+        ffmpeg, src_mp4, dst_mp4, width=width, height=height, write_fn=_pipe,
+        err_log=err_log, env=env, max_input_frames=len(holds_used),
+    )
+
+
+def _stream_recover_video(
+    ffmpeg: Path,
+    src_mp4: Path,
+    dst_mp4: Path,
+    *,
+    width: int,
+    height: int,
+    target_indices: list[int],
+    err_log: Path,
+    env: dict[str, str],
+) -> None:
+    needed_map: dict[int, int] = {}
+    for idx in target_indices:
+        needed_map[int(idx)] = needed_map.get(int(idx), 0) + 1
+    max_idx = max(needed_map)
+
+    def _pipe(dec_out: Any, enc_in: Any, frame_bytes: int) -> None:
+        written = 0
+        for d in range(max_idx + 1):
+            buf = _read_exact(dec_out, frame_bytes)
+            if len(buf) != frame_bytes:
+                raise RuntimeError(f"Short frame read while recovering dilated frame {d}/{max_idx}")
+            copies = needed_map.get(d, 0)
+            for _ in range(copies):
+                enc_in.write(buf)
+                written += 1
+        if written != len(target_indices):
+            raise RuntimeError(f"Recovered frame count mismatch: {written} != {len(target_indices)}")
+
+    _stream_ffmpeg_frames(
+        ffmpeg, src_mp4, dst_mp4, width=width, height=height, write_fn=_pipe,
+        err_log=err_log, env=env, max_input_frames=max_idx + 1,
+    )
+
+
+def _normalize_4d_latent_file(
+    src_latent: Path,
+    dst_latent: Path,
+    *,
+    env: dict[str, str],
+) -> None:
+    """Save `[24, T, H/16, W/16]` float32 latent with `family=h3, fps=24` for `bin/tela.exe decode`."""
+    code = (
+        "import sys, torch\n"
+        "from safetensors.torch import load_file, save_file\n"
+        "src, dst = sys.argv[1], sys.argv[2]\n"
+        "t = load_file(src)\n"
+        "k = next(x for x in ('video', 'latent', 'samples') if x in t)\n"
+        "v = t[k].float()\n"
+        "if v.ndim == 5 and v.shape[0] == 1:\n"
+        "    v = v[0]\n"
+        "if not torch.isfinite(v).all():\n"
+        "    raise ValueError(f'Non-finite values in dilated latent {src}')\n"
+        "save_file({'video': v.contiguous()}, dst, metadata={'family': 'h3', 'fps': '24'})\n"
+        "print(f'shape={tuple(v.shape)}')\n"
+    )
+    _run_py_helper(REGEN_PYTHON, code, [str(src_latent), str(dst_latent)], env)
+
+
+def _build_chrono_dilate_plan(
+    oracle_npz: Path,
+    plan_json: Path,
+    *,
+    n_frames: int,
+    max_dilated: int,
+    env: dict[str, str],
+) -> dict[str, Any]:
+    code = (
+        "import json, sys, numpy as np\n"
+        f"sys.path.insert(0, {str(_TOOLS_DIR / 'temporal_desmear')!r})\n"
+        "import chrono_oracle\n"
+        "npz_p, out_p, n_f, max_d = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])\n"
+        "data = np.load(npz_p)\n"
+        "dplan = chrono_oracle.plan_dilate_holds(\n"
+        "    data['slot_scores'], n_f, max_dilated_frames=max_d, ramp=True, bridge=2, pin_first=True\n"
+        ")\n"
+        "with open(out_p, 'w', encoding='utf-8') as fh:\n"
+        "    json.dump(dplan, fh)\n"
+    )
+    _run_py_helper(STUDIO_PYTHON, code, [str(oracle_npz), str(plan_json), str(n_frames), str(max_dilated)], env)
+    return json.loads(plan_json.read_text(encoding="utf-8"))
+
+
+def _dilate_audio_chrono(
+    src_wav: Path,
+    dst_wav: Path,
+    *,
+    holds_used: list[int],
+    n_dil: int,
+    env: dict[str, str],
+) -> None:
+    holds_json = json.dumps([int(h) for h in holds_used])
+    code = (
+        "import json, sys\n"
+        f"sys.path.insert(0, {str(_TOOLS_DIR / 'temporal_desmear')!r})\n"
+        "import derope_port\n"
+        "src, dst, holds_j, n_d, fps = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])\n"
+        "holds = json.loads(holds_j)\n"
+        "aud_x, aud_sr = derope_port.wav_to_tensor(src)\n"
+        "aud_y = derope_port.audio_smear(aud_x, aud_sr, holds, fps)\n"
+        "derope_port.tensor_to_wav(dst, aud_y, aud_sr, int(round(n_d / float(fps) * aud_sr)))\n"
+    )
+    _run_py_helper(REGEN_PYTHON, code, [str(src_wav), str(dst_wav), holds_json, str(n_dil), str(FPS)], env)
+
+
 def restore_video(args: argparse.Namespace) -> dict[str, Any]:
     """Plan, dry-run, or execute LMS sharpness restoration."""
     cfg = resolve_run_config(args)
@@ -925,6 +1216,16 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
     bin_dir = Path(args.bin)
     tla = resolve_tela_binary(bin_dir)
     ffmpeg, ffprobe = _resolve_ffmpeg_tools(bin_dir)
+
+    chrono_on = bool(getattr(args, "chrono_trigger", False))
+    chrono_retime_boost = float(getattr(args, "chrono_retime_boost", DEFAULT_CHRONO_RETIME_BOOST))
+    if not math.isfinite(chrono_retime_boost) or chrono_retime_boost < 0.0:
+        raise ValueError(f"--chrono-retime-boost must be finite and >= 0 (got {chrono_retime_boost!r})")
+    chrono_max_dilated = int(getattr(args, "chrono_max_dilated_frames", 0) or 0)
+    chrono_recover_pos = str(getattr(args, "chrono_recover_pos", "center") or "center").strip().lower()
+    if chrono_recover_pos not in ("center", "first"):
+        raise ValueError(f"--chrono-recover-pos must be 'center' or 'first' (got {chrono_recover_pos!r})")
+    render_tla = RETIME_TLA if (chrono_on and chrono_retime_boost > 0.0) else tla
 
     src_mp4 = Path(args.input)
     out_mp4 = Path(args.output)
@@ -970,19 +1271,39 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
         if (window_frames > 0 and padded > window_frames)
         else []
     )
+    chrono_dilated_cap = (
+        resolve_chrono_dilated_cap(count, chrono_max_dilated, window_frames, window_overlap)
+        if chrono_on
+        else 0
+    )
+    chrono_window_args = (
+        ["--window-frames", str(window_frames), "--window-overlap", str(window_overlap), "--window-blend", "average"]
+        if (chrono_on and window_frames > 0 and chrono_dilated_cap > window_frames)
+        else []
+    )
 
     checkpoint = _resolve_asset(models, v_models, MODEL_FILES["curve_base"])
     text_encoder = _resolve_asset(models, v_models, MODEL_FILES["text"])
     video_vae = _resolve_asset(models, v_models, VIDEO_VAE_FP16)
     audio_vae = _resolve_asset(models, v_models, MODEL_FILES["audio_vae"])
     dec_quant, video_decoder = resolve_vae_decoder(models, v_models, getattr(args, "vae_decode", "auto"))
+    # `tela_retime.exe` only renders latents in Chrono mode (decoded via `bin/tela.exe decode`),
+    # and accepts int8/int8:bf16/int4 for --quant vae-video-dec.
+    if chrono_on and chrono_retime_boost > 0.0 and dec_quant == "fp16":
+        render_dec_quant, render_video_decoder = resolve_vae_decoder(models, v_models, "int8")
+    else:
+        render_dec_quant, render_video_decoder = dec_quant, video_decoder
     resolved_loras = [(_resolve_asset(models, v_models, rel), s, m) for rel, s, m in cfg["loras"]]
+    if chrono_on and chrono_retime_boost > 0.0:
+        resolved_loras.append((_resolve_asset(models, v_models, RETIME_LORA_REL), chrono_retime_boost, "branch"))
 
     required_files = [
         src_mp4, *ref_paths, tla, ffmpeg, ffprobe,
-        checkpoint, text_encoder, video_vae, video_decoder, audio_vae,
+        checkpoint, text_encoder, video_vae, video_decoder, render_video_decoder, audio_vae,
         *(lp for lp, _, _ in resolved_loras),
     ]
+    if chrono_on:
+        required_files.extend([render_tla, CHRONO_ORACLE, STUDIO_PYTHON, REGEN_PYTHON])
     missing = [str(p) for p in dict.fromkeys(required_files) if not p.is_file()]
     if missing:
         raise FileNotFoundError("Missing required file(s):\n" + "\n".join(missing))
@@ -991,12 +1312,19 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
     if temp_root.drive.upper() == "C:":
         temp_root = DEFAULT_TEMP_ROOT
     work_dir = temp_root / f"lms_restore_{uuid4().hex[:10]}"
+    src_norm_mp4 = work_dir / "src_norm.mp4"
     guide_mp4 = work_dir / "guide_staged.mp4"
+    src_audio_wav = work_dir / "src_audio_exact.wav"
     input_audio_wav = work_dir / "input_audio.wav"
     prompt_file = work_dir / "prompt.txt"
     raw_latent_path = work_dir / "enhanced_latent.safetensors"
+    clean_dilated_latent_path = work_dir / "enhanced_dilated_4d.safetensors"
+    raw_dilated_mp4 = work_dir / "raw_dilated_out.mp4"
     raw_tela_mp4 = work_dir / "raw_tela_out.mp4"
     staged_pub_mp4 = work_dir / "published_out.mp4"
+    oracle_npz = work_dir / "oracle.npz"
+    dilate_plan_json = work_dir / "dilate_plan.json"
+    ffmpeg_err_log = work_dir / "ffmpeg_stream_err.log"
 
     requested_audio_mode = str(cfg["audio_mode"])
     effective_audio_mode = requested_audio_mode
@@ -1019,13 +1347,13 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
         force_24fps=bool(getattr(args, "force_24fps", False)),
     )
     tela_cmd = build_tela_restore_cmd(
-        tla=tla,
+        tla=render_tla,
         models=models,
         checkpoint=checkpoint,
         text_encoder=text_encoder,
         video_vae=video_vae,
-        video_decoder=video_decoder,
-        video_decode_quant=dec_quant,
+        video_decoder=render_video_decoder,
+        video_decode_quant=render_dec_quant,
         audio_vae=audio_vae,
         device=int(args.device),
         loras=resolved_loras,
@@ -1033,7 +1361,7 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
         guide_mp4=guide_mp4,
         target_w=target_w,
         target_h=target_h,
-        padded=padded,
+        padded=chrono_dilated_cap if chrono_on else padded,
         sampler=cfg["sampler"],
         steps=cfg["steps"],
         knots=cfg["knots"],
@@ -1041,11 +1369,11 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
         spark_on=cfg["spark"],
         seed=int(args.seed),
         prompt_file=prompt_file,
-        output_mp4=raw_latent_path if save_latent is not None else raw_tela_mp4,
+        output_mp4=raw_latent_path if (chrono_on or save_latent is not None) else raw_tela_mp4,
         audio_mode=effective_audio_mode,
         audio_path=input_audio_wav if effective_audio_mode == "input" else None,
         extra_ref_args=extra_ref_args,
-        window_args=window_args,
+        window_args=chrono_window_args if chrono_on else window_args,
     )
     decode_cmd = (
         build_tela_decode_cmd(
@@ -1054,10 +1382,10 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
             video_decoder=video_decoder,
             video_decode_quant=dec_quant,
             device=int(args.device),
-            latent_path=raw_latent_path,
-            output_mp4=raw_tela_mp4,
+            latent_path=clean_dilated_latent_path if chrono_on else raw_latent_path,
+            output_mp4=raw_dilated_mp4 if chrono_on else raw_tela_mp4,
         )
-        if save_latent is not None
+        if (chrono_on or save_latent is not None)
         else None
     )
     publish_cmd = build_publish_cmd(
@@ -1090,7 +1418,12 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
         "target_size": f"{target_w}x{target_h}",
         "frames": count,
         "padded_frames": padded,
-        "window_args": window_args,
+        "window_args": chrono_window_args if chrono_on else window_args,
+        "chrono_trigger": chrono_on,
+        "chrono_retime_boost": chrono_retime_boost if chrono_on else 0.0,
+        "chrono_recover_pos": chrono_recover_pos if chrono_on else None,
+        "chrono_max_dilated_frames": chrono_max_dilated if chrono_on else 0,
+        "chrono_dilated_cap": chrono_dilated_cap if chrono_on else None,
         "has_audio": has_audio,
         "audio_mode": effective_audio_mode,
         "audio_mode_requested": requested_audio_mode,
@@ -1112,16 +1445,18 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
         "vae_decode_quant": dec_quant,
         "vram_budget": str(args.vram_budget),
         "gpu_limit": int(args.gpu_limit),
-        "binary": str(tla),
+        "binary": str(render_tla),
+        "decode_binary": str(tla),
         "tela_cmd": tela_cmd,
         "decode_cmd": decode_cmd,
-        "ffmpeg_cmds": [stage_cmd, *( [audio_extract_cmd] if audio_extract_cmd is not None else [] ), publish_cmd],
+        "ffmpeg_cmds": [stage_cmd, *([audio_extract_cmd] if audio_extract_cmd is not None else []), publish_cmd],
         "warnings": [DRAFT_LMS_WARNING],
     }
 
     audio_desc = effective_audio_mode + (f" (fallback from {requested_audio_mode}: {audio_fallback_reason})" if audio_fallback_reason else "")
+    chrono_desc = f" | chrono=ON(rt={chrono_retime_boost:g}, cap={chrono_dilated_cap}f, rec={chrono_recover_pos})" if chrono_on else ""
     preflight = format_preflight_summary(
-        stage=f"LMS Restore 1x · {cfg['preset']}",
+        stage=f"LMS Restore 1x · {cfg['preset']}{' + Chrono Trigger' if chrono_on else ''}",
         size=f"{target_w}x{target_h}",
         frames=count,
         seed=int(args.seed),
@@ -1130,8 +1465,8 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
         spark=spark_mode(cfg["spark"]).upper(),
         ref_tokens="full",
         ref_sizes=(f"count={len(ref_paths)}, default={ref_image_size}" if ref_paths else None),
-        stage2_summary=f"{guide_desc} | prompt={cfg['prompt_preset']} | audio={audio_desc} | {cfg['sampler']} {sched_desc} | shift={cfg['shift']} | dec={video_decoder.name} ({dec_quant}) | padded={padded}f"
-        + (f" | window={window_frames}/{window_overlap}" if window_args else ""),
+        stage2_summary=f"{guide_desc} | prompt={cfg['prompt_preset']} | audio={audio_desc} | {cfg['sampler']} {sched_desc} | shift={cfg['shift']} | dec={video_decoder.name} ({dec_quant}) | padded={padded}f{chrono_desc}"
+        + (f" | window={window_frames}/{window_overlap}" if (chrono_window_args if chrono_on else window_args) else ""),
         warnings=[DRAFT_LMS_WARNING],
     )
     print(preflight, flush=True)
@@ -1150,35 +1485,222 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
     t0 = time.perf_counter()
     try:
         prompt_file.write_text(cfg["prompt"] + "\n", encoding="utf-8")
-        print(f"[lms_restore] staging guide: {src_w}x{src_h}x{count}f -> {target_w}x{target_h}x{padded}f", flush=True)
-        subprocess.run(stage_cmd, check=True, env=env)
-        if audio_extract_cmd is not None:
-            print(f"[lms_restore] extracting input/draft audio -> {input_audio_wav.name} (padded to {padded / float(FPS):.3f}s)", flush=True)
-            subprocess.run(audio_extract_cmd, check=True, env=env)
-        elif audio_fallback_reason:
-            print(f"[lms_restore] {audio_fallback_reason}; falling back to --audio none", flush=True)
+        used_chrono_dilation = False
+        if chrono_on:
+            t_c0 = time.perf_counter()
+            need_norm = (target_w, target_h) != (src_w, src_h) or bool(getattr(args, "force_24fps", False))
+            if need_norm:
+                norm_cmd = build_stage_guide_cmd(
+                    ffmpeg, src_mp4, src_norm_mp4,
+                    src_w=src_w, src_h=src_h, target_w=target_w, target_h=target_h,
+                    count=count, padded=count, force_24fps=bool(getattr(args, "force_24fps", False)),
+                )
+                subprocess.run(norm_cmd, check=True, env=env)
+                oracle_src = src_norm_mp4
+            else:
+                oracle_src = src_mp4
 
-        print(f"[lms_restore] running {tla.name} ({cfg['preset']}, prompt={cfg['prompt_preset']}, audio={effective_audio_mode})...", flush=True)
-        proc = subprocess.run(
-            tela_cmd,
-            env=env,
-            cwd=str(ROOT),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        if proc.stdout:
-            print(proc.stdout, end="" if proc.stdout.endswith("\n") else "\n", flush=True)
-        if proc.returncode != 0:
-            raise RuntimeError(f"tela render failed with exit code {proc.returncode}")
-        if decode_cmd is not None and save_latent is not None:
-            if not raw_latent_path.is_file():
-                raise RuntimeError(f"tela render did not produce expected latent: {raw_latent_path}")
-            print(f"[lms_restore] decoding enhanced latent -> {raw_tela_mp4.name}", flush=True)
-            dproc = subprocess.run(
-                decode_cmd,
+            print(f"[lms_restore:chrono] analyzing optical flow ({count}f @ {target_w}x{target_h})...", flush=True)
+            subprocess.run(
+                [str(STUDIO_PYTHON), "-B", str(CHRONO_ORACLE), "analyze", "--video", str(oracle_src), "--out-npz", str(oracle_npz)],
+                check=True,
+                env=env,
+            )
+            dplan = _build_chrono_dilate_plan(
+                oracle_npz, dilate_plan_json, n_frames=count, max_dilated=chrono_dilated_cap, env=env,
+            )
+            oracle_s = round(time.perf_counter() - t_c0, 2)
+            holds_orig = [int(x) for x in dplan["holds_orig"]]
+            holds_used = [int(x) for x in dplan["holds_used"]]
+            n_dil = int(dplan["n_dilated"])
+            print(
+                f"[lms_restore:chrono] plan: {count}f -> {n_dil}f "
+                f"(avg={dplan['avg_dilation']}x, held={dplan['held_frames']}/{count}, tail_pad={dplan['tail_pad']}, oracle={oracle_s:.1f}s)",
+                flush=True,
+            )
+            if any(h > 1 for h in holds_orig):
+                used_chrono_dilation = True
+                t_prep = time.perf_counter()
+                print(f"[lms_restore:chrono] streaming dilated guide ({count}f -> {n_dil}f, lossless)...", flush=True)
+                _stream_dilate_video(
+                    ffmpeg, oracle_src, guide_mp4,
+                    width=target_w, height=target_h, holds_used=holds_used,
+                    err_log=ffmpeg_err_log, env=env,
+                )
+                if effective_audio_mode == "input" and has_audio:
+                    exact_aud_cmd = build_extract_audio_cmd(ffmpeg, src_mp4, src_audio_wav, padded=count)
+                    subprocess.run(exact_aud_cmd, check=True, env=env)
+                    print(f"[lms_restore:chrono] dilating audio track -> {n_dil}f duration", flush=True)
+                    _dilate_audio_chrono(src_audio_wav, input_audio_wav, holds_used=holds_used, n_dil=n_dil, env=env)
+                elif audio_fallback_reason:
+                    print(f"[lms_restore:chrono] {audio_fallback_reason}; falling back to --audio none", flush=True)
+                dilate_prep_s = round(time.perf_counter() - t_prep, 2)
+
+                eff_win_args = (
+                    ["--window-frames", str(window_frames), "--window-overlap", str(window_overlap), "--window-blend", "average"]
+                    if (window_frames > 0 and n_dil > window_frames)
+                    else []
+                )
+                tela_cmd = build_tela_restore_cmd(
+                    tla=render_tla,
+                    models=models,
+                    checkpoint=checkpoint,
+                    text_encoder=text_encoder,
+                    video_vae=video_vae,
+                    video_decoder=render_video_decoder,
+                    video_decode_quant=render_dec_quant,
+                    audio_vae=audio_vae,
+                    device=int(args.device),
+                    loras=resolved_loras,
+                    guide_mode=cfg["guide_mode"],
+                    guide_mp4=guide_mp4,
+                    target_w=target_w,
+                    target_h=target_h,
+                    padded=n_dil,
+                    sampler=cfg["sampler"],
+                    steps=cfg["steps"],
+                    knots=cfg["knots"],
+                    shift=cfg["shift"],
+                    spark_on=cfg["spark"],
+                    seed=int(args.seed),
+                    prompt_file=prompt_file,
+                    output_mp4=raw_latent_path,
+                    audio_mode=effective_audio_mode,
+                    audio_path=input_audio_wav if effective_audio_mode == "input" else None,
+                    extra_ref_args=extra_ref_args,
+                    window_args=eff_win_args,
+                )
+                decode_cmd = build_tela_decode_cmd(
+                    tla=tla,
+                    models=models,
+                    video_decoder=video_decoder,
+                    video_decode_quant=dec_quant,
+                    device=int(args.device),
+                    latent_path=clean_dilated_latent_path,
+                    output_mp4=raw_dilated_mp4,
+                )
+                plan["tela_cmd"] = tela_cmd
+                plan["decode_cmd"] = decode_cmd
+                plan["window_args"] = eff_win_args
+
+                t_dit = time.perf_counter()
+                print(f"[lms_restore:chrono] running {render_tla.name} ({cfg['preset']}, {n_dil}f, prompt={cfg['prompt_preset']}, audio={effective_audio_mode})...", flush=True)
+                proc = subprocess.run(
+                    tela_cmd, env=env, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, encoding="utf-8", errors="replace",
+                )
+                if proc.stdout:
+                    print(proc.stdout, end="" if proc.stdout.endswith("\n") else "\n", flush=True)
+                if proc.returncode != 0:
+                    raise RuntimeError(f"{render_tla.name} render failed with exit code {proc.returncode}")
+                dit_s = round(time.perf_counter() - t_dit, 2)
+                if not raw_latent_path.is_file():
+                    raise RuntimeError(f"{render_tla.name} did not produce expected latent: {raw_latent_path}")
+
+                t_dec = time.perf_counter()
+                _normalize_4d_latent_file(raw_latent_path, clean_dilated_latent_path, env=env)
+                print(f"[lms_restore:chrono] decoding {n_dil}f latent with {tla.name} ({video_decoder.name}, {dec_quant})...", flush=True)
+                dproc = subprocess.run(
+                    decode_cmd, env=env, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, encoding="utf-8", errors="replace",
+                )
+                if dproc.stdout:
+                    print(dproc.stdout, end="" if dproc.stdout.endswith("\n") else "\n", flush=True)
+                if dproc.returncode != 0:
+                    raise RuntimeError(f"{tla.name} decode failed with exit code {dproc.returncode}")
+                mt_decode_s = round(time.perf_counter() - t_dec, 2)
+
+                t_rec = time.perf_counter()
+                r_idx = recover_chrono_indices(holds_used, count, pos=chrono_recover_pos, holds_orig=holds_orig)
+                print(f"[lms_restore:chrono] recovering all {count}f ({chrono_recover_pos} of hold, full-frame LMS)...", flush=True)
+                _stream_recover_video(
+                    ffmpeg, raw_dilated_mp4, raw_tela_mp4,
+                    width=target_w, height=target_h, target_indices=r_idx,
+                    err_log=ffmpeg_err_log, env=env,
+                )
+                if save_latent is not None:
+                    enc_src = raw_tela_mp4
+                    if padded > count:
+                        enc_src = work_dir / "rec_padded_for_enc.mp4"
+                        pad_cmd = build_stage_guide_cmd(
+                            ffmpeg, raw_tela_mp4, enc_src,
+                            src_w=target_w, src_h=target_h, target_w=target_w, target_h=target_h,
+                            count=count, padded=padded, force_24fps=False,
+                        )
+                        subprocess.run(pad_cmd, check=True, env=env)
+                    rec_lat_tmp = work_dir / "rec_encoded_latent.safetensors"
+                    enc_cmd = [
+                        str(RETIME_TLA), "encode", str(enc_src), "-o", str(rec_lat_tmp),
+                        "--video-vae", str(video_vae), "--models", str(models),
+                        "--device", str(args.device), "--vram-budget", str(args.vram_budget),
+                    ]
+                    eproc = subprocess.run(
+                        enc_cmd, env=env, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        text=True, encoding="utf-8", errors="replace",
+                    )
+                    if eproc.returncode != 0:
+                        raise RuntimeError(f"Re-encode for --save-latent failed ({eproc.returncode}): {eproc.stdout}")
+                    _save_normalized_latent(rec_lat_tmp, save_latent, target_w=target_w, target_h=target_h)
+                recover_s = round(time.perf_counter() - t_rec, 2)
+                plan["chrono_stats"] = {
+                    "passthrough_undilated": False,
+                    "n_dilated": n_dil,
+                    "avg_dilation": dplan["avg_dilation"],
+                    "held_frames": dplan["held_frames"],
+                    "tail_pad": dplan["tail_pad"],
+                    "recover_pos": chrono_recover_pos,
+                    "stages_s": {
+                        "oracle_s": oracle_s,
+                        "dilate_prep_s": dilate_prep_s,
+                        "dit_s": dit_s,
+                        "mt_decode_s": mt_decode_s,
+                        "recover_s": recover_s,
+                    },
+                }
+            else:
+                print("[lms_restore:chrono] calm clip detected -> standard un-dilated LMS pass", flush=True)
+                plan["chrono_stats"] = {
+                    "passthrough_undilated": True,
+                    "n_dilated": padded,
+                    "oracle_s": oracle_s,
+                }
+                tela_cmd = build_tela_restore_cmd(
+                    tla=tla, models=models, checkpoint=checkpoint, text_encoder=text_encoder,
+                    video_vae=video_vae, video_decoder=video_decoder, video_decode_quant=dec_quant,
+                    audio_vae=audio_vae, device=int(args.device),
+                    loras=[(_resolve_asset(models, v_models, rel), s, m) for rel, s, m in cfg["loras"]],
+                    guide_mode=cfg["guide_mode"], guide_mp4=guide_mp4,
+                    target_w=target_w, target_h=target_h, padded=padded,
+                    sampler=cfg["sampler"], steps=cfg["steps"], knots=cfg["knots"], shift=cfg["shift"],
+                    spark_on=cfg["spark"], seed=int(args.seed), prompt_file=prompt_file,
+                    output_mp4=raw_latent_path if save_latent is not None else raw_tela_mp4,
+                    audio_mode=effective_audio_mode,
+                    audio_path=input_audio_wav if effective_audio_mode == "input" else None,
+                    extra_ref_args=extra_ref_args, window_args=window_args,
+                )
+                decode_cmd = (
+                    build_tela_decode_cmd(
+                        tla=tla, models=models, video_decoder=video_decoder, video_decode_quant=dec_quant,
+                        device=int(args.device), latent_path=raw_latent_path, output_mp4=raw_tela_mp4,
+                    )
+                    if save_latent is not None
+                    else None
+                )
+                plan["tela_cmd"] = tela_cmd
+                plan["decode_cmd"] = decode_cmd
+
+        if not used_chrono_dilation:
+            print(f"[lms_restore] staging guide: {src_w}x{src_h}x{count}f -> {target_w}x{target_h}x{padded}f", flush=True)
+            subprocess.run(stage_cmd, check=True, env=env)
+            if audio_extract_cmd is not None:
+                print(f"[lms_restore] extracting input/draft audio -> {input_audio_wav.name} (padded to {padded / float(FPS):.3f}s)", flush=True)
+                subprocess.run(audio_extract_cmd, check=True, env=env)
+            elif audio_fallback_reason:
+                print(f"[lms_restore] {audio_fallback_reason}; falling back to --audio none", flush=True)
+
+            print(f"[lms_restore] running {Path(tela_cmd[0]).name} ({cfg['preset']}, prompt={cfg['prompt_preset']}, audio={effective_audio_mode})...", flush=True)
+            proc = subprocess.run(
+                tela_cmd,
                 env=env,
                 cwd=str(ROOT),
                 stdout=subprocess.PIPE,
@@ -1187,11 +1709,29 @@ def restore_video(args: argparse.Namespace) -> dict[str, Any]:
                 encoding="utf-8",
                 errors="replace",
             )
-            if dproc.stdout:
-                print(dproc.stdout, end="" if dproc.stdout.endswith("\n") else "\n", flush=True)
-            if dproc.returncode != 0:
-                raise RuntimeError(f"tela decode failed with exit code {dproc.returncode}")
-            _save_normalized_latent(raw_latent_path, save_latent, target_w=target_w, target_h=target_h)
+            if proc.stdout:
+                print(proc.stdout, end="" if proc.stdout.endswith("\n") else "\n", flush=True)
+            if proc.returncode != 0:
+                raise RuntimeError(f"tela render failed with exit code {proc.returncode}")
+            if decode_cmd is not None and save_latent is not None:
+                if not raw_latent_path.is_file():
+                    raise RuntimeError(f"tela render did not produce expected latent: {raw_latent_path}")
+                print(f"[lms_restore] decoding enhanced latent -> {raw_tela_mp4.name}", flush=True)
+                dproc = subprocess.run(
+                    decode_cmd,
+                    env=env,
+                    cwd=str(ROOT),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                if dproc.stdout:
+                    print(dproc.stdout, end="" if dproc.stdout.endswith("\n") else "\n", flush=True)
+                if dproc.returncode != 0:
+                    raise RuntimeError(f"tela decode failed with exit code {dproc.returncode}")
+                _save_normalized_latent(raw_latent_path, save_latent, target_w=target_w, target_h=target_h)
         if not raw_tela_mp4.is_file():
             raise RuntimeError(f"tela render did not produce expected output: {raw_tela_mp4}")
 
@@ -1270,6 +1810,29 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--save-latent", type=Path, default=None, help="Optional .safetensors path to save the enhanced video latent.")
     parser.add_argument("--window-frames", type=int, default=WINDOW_FRAMES, help=f"Temporal window width for long clips (default: {WINDOW_FRAMES}).")
     parser.add_argument("--window-overlap", type=int, default=22, help="Temporal window overlap frames (default: 22).")
+    parser.add_argument(
+        "--chrono-trigger",
+        action="store_true",
+        help="Run adaptive 1x-4x Chrono Trigger temporal dilation + H3-Re-Time-v1 inside the LMS pass.",
+    )
+    parser.add_argument(
+        "--chrono-retime-boost",
+        type=float,
+        default=DEFAULT_CHRONO_RETIME_BOOST,
+        help=f"H3-Re-Time-v1 :branch strength when --chrono-trigger is enabled (default: {DEFAULT_CHRONO_RETIME_BOOST}).",
+    )
+    parser.add_argument(
+        "--chrono-max-dilated-frames",
+        type=int,
+        default=0,
+        help="Optional dilated frame cap for --chrono-trigger (0 = auto ~2.92x window-snapped).",
+    )
+    parser.add_argument(
+        "--chrono-recover-pos",
+        choices=("center", "first"),
+        default="center",
+        help="Sub-frame position recovered from each dilated hold (default: center).",
+    )
     parser.add_argument(
         "--vae-decode",
         choices=("auto", "mt_fp16", "stock_fp16", "int8"),

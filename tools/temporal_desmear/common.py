@@ -143,7 +143,8 @@ def mux(video: Path, audio: Path, out: Path, frames: int) -> None:
     """Final export: video re-encoded once (crf 12), Pass-1 audio, exact frame count."""
     run([FFMPEG, "-y", "-v", "error", "-i", video, "-i", audio, "-map", "0:v:0", "-map", "1:a:0",
          "-vf", f"trim=end_frame={frames},setpts=PTS-STARTPTS", "-c:v", "libx264", "-crf", "12", "-preset", "slow",
-         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "320k", "-t", f"{frames / FPS:.6f}", "-movflags", "+faststart",
+         "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+         "-c:a", "aac", "-b:a", "320k", "-t", f"{frames / FPS:.6f}", "-movflags", "+faststart",
          out])
 
 

@@ -3,11 +3,20 @@
 Pure Python stdlib at import time so both C:\\Python310\\python.exe (Studio / Tela Flow)
 and work/regenerate/python/python.exe (PyTorch 3.12) can import this module cleanly.
 
-Escalation rule ("от быстрого к эталонному"):
-  - Step 1 (fast, ~6–9 min / 5 s): HyRo34 V3 (non-commercial CC BY-NC 4.0, best color/pose/sign
-    fidelity) or MAINodes De-RoPE (commercial-ok per H3 license, sharpest sparks/particles).
-  - Step 2 (max quality, ~12–29 min / 5 s): Alex240z ReTime 1-1-1-1 + 3D Video-VAE roundtrip
-    (warn user upfront about wall-clock; ref_image_size=h3_1_5mp cuts 6-ref runtime ~2x).
+Escalation & Default Policy (see knowledge_base/12_temporal_desmear/SKILL.md & AGENT_DECISION_PLAYBOOK.md):
+  - DEFAULT (Temporal Upscale): `(Draft) + (LMS Chrono)` (`lms_chrono`) — single-pass LMS Enhance 1x with
+    Chrono Trigger 1x–4x dilation + H3-Re-Time-v1 0.40 inside the LMS pass (`h3_lms_restore.py --chrono-trigger`,
+    `bin_retime/tela_retime.exe` + `H3-VAE-MT FP16`), 100% commercial-clean, 28.9 min / 15 s (replaces the old
+    40.4 min `Chrono v3 + standard LMS 1x` chain that re-packed frames into un-dilated 1-4-4-4 tokens and lost
+    sharpness + ramp recoil). Regular calm drafts keep fast un-dilated `LMS 1x` (`12.8 min`).
+  - HQ BACKUP ("higher quality"): `Chrono Draft + (LMS Chrono)` (`chrono_lms_chrono_hq`) — 2-pass
+    `Chrono Trigger v3` -> `LMS Chrono`, 56.5 min / 15 s (#1 on all sharpness and ramp vibration metrics).
+  - Raw Chrono Trigger v3 (`chrono_trigger`, 27.6 min / 15 s, QA 9.3/10, dE 6.26) stays selectable.
+  - Alternatives:
+      * MAINodes De-RoPE (`derope_pika`, 6.3–8.1 min / 5 s, commercial-ok): fast alternative for continuous lateral
+        runs/waving props & sparks (warn about dE 9.4–11.7 color shift, signage swaps, and 2D flicker).
+      * HyRo34 V3 (`hyro_v3_ultra`, 7.1–8.9 min / 5 s, CC BY-NC 4.0 non-commercial): short bursts & strict color/signage.
+      * Alex240z ReTime 1-1-1-1 + 3D VAE Roundtrip (`retime_pika_roundtrip`, 10.5–29 min / 5 s): cleanest flat 2D ink contours.
   - Always run at 1x draft resolution BEFORE Stage 2 spatial 2K upscaling (Tessera HQ6 / RelayVSR x2).
 
 Zero ComfyUI.
@@ -62,38 +71,132 @@ FLASHGEN_LORA = V_MODELS / r"temporal_desmear\weights\minimax_h3_4step_lora_flas
 
 PIKA_FL2VA_LORA = V_MODELS / r"loras\pika_h3_flex_fl2va_v1_bf16.safetensors"
 RETIME_LORA = V_MODELS / r"temporal_desmear\weights\H3-Re-Time-v1.safetensors"
+LMS_LORA = BASE_MODELS / r"loras\H3\Minimax-H3-ComfyUI\loras\minimax_h3_lms_v1.0_r64.safetensors"
+TAOMATE_LORA = BASE_MODELS / r"loras\H3\TaoMate-H3\KJ\minimax_h3_taomate_3step_lora_avg_rank_19_bf16.safetensors"
+VIDEO_VAE_MT = V_MODELS / r"vae\minimax_h3_video_vae_mt_fp16.safetensors"
 T1_IMAGE_VAE = BASE_MODELS / r"vae\H3\01_One_Frame_Vae\minimax_h3_t1_image_vae_step1597.safetensors"
 IMAGE_VAE_DEC = V_MODELS / r"vae\ostris_h3_image_vae_fp16.safetensors"
 
-DEFAULT_SYSTEM = "hyro_v3_ultra"
+DEFAULT_SYSTEM = "lms_chrono"
 
 ESCALATION_POLICY_RU = (
-    "Двигаемся от быстрого к эталонному (всегда на 1× черновике ДО 2K Tessera HQ6 / RelayVSR ×2): "
-    "Ступень 1 (~6–9 мин / 5 с) — HyRo34 V3 (первый выбор, лучшее сохранение цвета/поз/вывесок, "
-    "но база CC BY-NC 4.0 — только некоммерч.) или MAINodes De-RoPE (коммерч. проекты и макс. искры/брызги, "
-    "возможен дрейф тона ΔE 10–12 и фоновых надписей). "
-    "Ступень 2 (~12–29 мин / 5 с) — Alex240z ReTime 1-1-1-1 + 3D VAE Roundtrip (максимальная чистота контуров; "
-    "обязательно предупреждайте о времени; ref_image_size=h3_1_5mp ускоряет прогон с 5–6 рефами в ~2×)."
+    "По умолчанию для темпорального апскейла (Skill #12 · v2.1) используется "
+    "(Черновик) + (LMS Chrono) (lms_chrono, 1 проход h3_lms_restore.py --chrono-trigger, 100% коммерчески чистый, "
+    "28.9 мин / 15 с вместо 40.4 мин): растяжение Chrono 3×–4× (362→1042f) работает ВНУТРИ прохода LMS "
+    "(TaoMate 1.0 + LMS 0.85 + ReTime 0.40 + H3-VAE-MT FP16), сохраняя резкость (ten_all +14.23%), ghost 0.3347 (#1) "
+    "и отдачу рампы (ramp_res 4.799 #1). Обычные спокойные черновики остаются на быстром LMS 1× (12.8 мин). "
+    "Запасной HQ-вариант: Хроно Черновик + (LMS Chrono) (chrono_lms_chrono_hq, 2 прохода, 56.5 мин / 15 с — #1 по всем "
+    "метрикам резкости и рампы: lap_all +16.61%, ten_all +23.56%, ramp_osc 111.9%). "
+    "Сырой Chrono Trigger v3 (chrono_trigger, 27.6 мин, QA 9.3/10) оставлен как отдельный режим. "
+    "Альтернативы: De-RoPE (быстрый коммерч., ΔE 9.4–12.6), HyRo34 V3 (CC BY-NC 4.0, некоммерч.), "
+    "Alex240z ReTime + 3D VAE (эталон плоской 2D-туши, 10.5–29 мин / 5 с)."
 )
 
 DESMEAR_SYSTEMS: list[dict[str, Any]] = [
+    {
+        "id": "lms_chrono",
+        "tier": 1,
+        "method": "lms_chrono",
+        "preset": "ours_taomate_ref",
+        "title": "По умолчанию · (Черновик) + (LMS Chrono) (1 проход, быстро, коммерч.)",
+        "short_title": "LMS Chrono",
+        "commercial_ok": True,
+        "license": "MIT / TaoMate-H3 / H3-Re-Time-v1 / MiniMax H3 (100% коммерчески чистый, без CC BY-NC 4.0)",
+        "est_time_5s": "~8–10 мин (15 с: ~28.9 мин, вместо 40.4 мин)",
+        "best_for": (
+            "Основной выбор по умолчанию для темпорального апскейла (v2.1): запускает адаптивное растяжение Chrono "
+            "(1×–4×, 362→1042f) ВНУТРИ прохода LMS Enhance 1× (TaoMate 1.0 + LMS 0.85 + ReTime 0.40 + H3-VAE-MT FP16). "
+            "На 15 с автомобиле: ten_all +14.23%, ten_mot +11.74%, ghost 0.3347 (#1), hood_dL +0.34, "
+            "отдача рампы ramp_res_mag_rms 4.799 (#1) и ramp_jerk 123.9%. Быстрее прежней связки на 11.5 мин."
+        ),
+        "warnings": [
+            "В 1 проход поверх обычного сырого черновика Stage 1 (без предварительного Chrono и без второго обычного LMS 1×). "
+            "Обычные спокойные сцены без быстрого экшена оставляйте на стандартном быстром LMS 1× (12.8 мин / 15 с).",
+            "Для максимальной резкости (номер, логотипы, мелкие щепки рампы) переключитесь на запасной HQ-вариант "
+            "chrono_lms_chrono_hq (56.5 мин / 15 с).",
+        ],
+        "flow_node": "desmear.chrono_trigger",
+        "flow_template": "temporal_upscale_chrono_standard",
+        "required_keys": [
+            "bin_retime", "bin_tela", "studio_python", "regen_python",
+            "ref2va_ckpt", "taomate_lora", "lms_lora", "retime_lora",
+            "text_enc", "video_vae", "video_vae_dec", "video_vae_mt", "audio_vae",
+        ],
+    },
+    {
+        "id": "chrono_lms_chrono_hq",
+        "tier": 1,
+        "method": "chrono_hq",
+        "preset": "dilate_auto",
+        "title": "Запасной HQ · Хроно Черновик + (LMS Chrono) (2 прохода, макс. качество, коммерч.)",
+        "short_title": "Chrono + LMS Chrono HQ",
+        "commercial_ok": True,
+        "license": "MIT / Pika-H3-Flex / TaoMate-H3 / H3-Re-Time-v1 / MiniMax H3 (100% коммерчески чистый)",
+        "est_time_5s": "~15–18 мин (15 с: ~56.5 мин)",
+        "best_for": (
+            "Запасной вариант для более высокого качества (v2.1): сначала очищает черновик через Chrono Trigger v3 "
+            "(27.6 мин / 15 с), затем прогоняет LMS Chrono (28.8 мин / 15 с). Абсолютный #1 на 15 с автомобиле: "
+            "lap_all +16.61%, ten_all +23.56%, lap_mot +17.68%, ten_mot +23.57%, читаемый номер R A / 123–125, "
+            "KÄRCHER и отдача рампы ramp_osc 111.9%, ramp_jerk 118.2%."
+        ),
+        "warnings": [
+            "Медленнее дефолтного lms_chrono примерно в 2× (56.5 мин vs 28.9 мин на 15 с). Используйте для финальных "
+            "экшен-шотов, где критичны мелкие надписи, искры и текстуры перед 2K Tessera HQ6.",
+        ],
+        "flow_node": "desmear.chrono_trigger",
+        "flow_template": "temporal_upscale_chrono_hq",
+        "required_keys": [
+            "bin_retime", "bin_tela", "studio_python", "regen_python",
+            "fl2va_ckpt", "pika_lora", "ref2va_ckpt", "taomate_lora", "lms_lora", "retime_lora",
+            "text_enc", "video_vae", "video_vae_dec", "video_vae_mt", "audio_vae",
+        ],
+    },
+    {
+        "id": "chrono_trigger",
+        "tier": 1,
+        "method": "chrono",
+        "preset": "dilate_auto",
+        "title": "Chrono Trigger v3 · Сырой де-смир без LMS (авто-маска + Lab Lock, коммерч.)",
+        "short_title": "Chrono Trigger",
+        "commercial_ok": True,
+        "license": "MIT / Pika-H3-Flex / H3-Re-Time-v1 / MiniMax H3 (100% коммерчески чистый, без CC BY-NC 4.0)",
+        "est_time_5s": "~6.5–8.2 мин (15 с: ~27.6 мин)",
+        "best_for": (
+            "Отдельный режим сырого Chrono Trigger v3 без LMS (QA 9.3/10, dE 6.26): сам строит 8-DOF Homography "
+            "и гистерезисную маску объекта (1×–3×), использует Pika FL2VA 1.0 + H3-Re-Time-v1 0.40 с in-DiT spatial mask "
+            "(inject=0.36), 4-полосный Local Lab Lock и H3-VAE-MT FP16. На 15 с автомобиле: lap_mot +8.74%, ten_mot +15.68%."
+        ),
+        "warnings": [
+            "Не запускайте обычный нерастянутый LMS 1× поверх Chrono Trigger v3 — это снижает резкость (lap_all -9.89%) "
+            "и гасит тряску рампы. Вместо этого используйте lms_chrono (по умолчанию) или chrono_lms_chrono_hq (HQ).",
+        ],
+        "flow_node": "desmear.chrono_trigger",
+        "flow_template": "temporal_upscale_chrono_1x",
+        "required_keys": [
+            "bin_retime", "bin_tela", "studio_python", "regen_python",
+            "fl2va_ckpt", "pika_lora", "retime_lora", "text_enc",
+            "video_vae", "video_vae_dec", "audio_vae",
+        ],
+    },
     {
         "id": "hyro_v3_ultra",
         "tier": 1,
         "method": "hyro",
         "preset": "author_ultra_v2",
-        "title": "Ступень 1 · HyRo34 V3 (быстрый, реком., CC BY-NC 4.0)",
+        "title": "Ступень 1 · HyRo34 V3 (всплески, цвет/вывески, CC BY-NC 4.0)",
         "short_title": "HyRo34 V3",
         "commercial_ok": False,
         "license": "CC BY-NC 4.0 (некоммерческая база George0667)",
-        "est_time_5s": "~7.2–8.9 мин (чистый DiT ~1.6 мин)",
+        "est_time_5s": "~7.1–8.9 мин (чистый DiT ~1.0–1.7 мин)",
         "best_for": (
-            "Быстрое устранение смаза с максимальным сохранением цвета, поз и вывесок "
-            "(psnr_static 50.6 дБ, ΔE 3.47, +15.5% lap_motion)."
+            "Со-фаворит Ступени 1 для коротких всплесков движения и строгого сохранения цвета, поз и вывесок "
+            "(psnr_static 50.6 дБ, ΔE 3.47 на R_raw, +15.5% lap_motion на R/D)."
         ),
         "warnings": [
             "Базовые веса HyRo34 V3 имеют лицензию CC BY-NC 4.0 (только некоммерческое использование). "
             "Для коммерческих проектов выберите De-RoPE (Ступень 1) или ReTime (Ступень 2).",
+            "На непрерывном поперечном беге и постоянных взмахах (L_raw) дефолтный max_avg_dilation=2.40 "
+            "упирается в потолок (шлейф почти как у Baseline) — для таких шотов лучше De-RoPE или увеличение dilation / full_3x.",
         ],
         "flow_node": "desmear.hyro_v3",
         "flow_template": "temporal_desmear_hyro_fast",
@@ -104,18 +207,18 @@ DESMEAR_SYSTEMS: list[dict[str, Any]] = [
         "tier": 1,
         "method": "derope",
         "profile": "author_pika",
-        "title": "Ступень 1 · MAINodes De-RoPE (быстрый, коммерч. / макс. искры)",
+        "title": "Ступень 1 · MAINodes De-RoPE (поперечный бег/взмахи/искры, коммерч.)",
         "short_title": "De-RoPE",
         "commercial_ok": True,
         "license": "MIT / MiniMax H3 (коммерчески допустимо по лицензии H3)",
-        "est_time_5s": "~5.8–8.0 мин",
+        "est_time_5s": "~6.3–8.1 мин",
         "best_for": (
-            "Коммерческие проекты на Ступени 1, микрочастицы/искры/брызги (+64% lap_motion). "
-            "Осторожно: возможен тёплый сдвиг тона (ΔE 10–12) и изменение фоновых надписей/поз."
+            "Со-фаворит Ступени 1 (№1 скорость/качество): поперечный бег вдоль кадра и непрерывные взмахи "
+            "(победитель L_raw: 124→362к, +53.2% lap_motion за 6.3 мин), искры/брызги (+64% ср. на R/D) и все коммерч. задачи."
         ),
         "warnings": [
-            "MAINodes De-RoPE может слегка менять оттенок (ΔE 10–12), фоновые вывески и позы; "
-            "при строгом сохранении сцены используйте HyRo34 V3 (некоммерч.) или ReTime (Ступень 2).",
+            "Возможны сдвиг оттенка (ΔE 9.4–11.7), подмена мелких фоновых знаков (R_raw f68/f93), лёгкий сдвиг фазы (L_raw f96) "
+            "и повышенное мерцание/сдвиги поз в классической 2D-анимации (D_lms f61); при строгом сохранении сцены используйте HyRo34 V3 (NC) или ReTime (Ступень 2).",
         ],
         "flow_node": "desmear.derope",
         "flow_template": "temporal_desmear_derope_fast",
@@ -131,13 +234,13 @@ DESMEAR_SYSTEMS: list[dict[str, Any]] = [
         "short_title": "ReTime + 3D VAE",
         "commercial_ok": True,
         "license": "MIT + H3-Re-Time-v1 / MiniMax H3",
-        "est_time_5s": "~12.5–13.1 мин (≤3 Мп рефов) / ~26.5–28.9 мин (6 рефов :max)",
+        "est_time_5s": "~10.5–13.1 мин (1.7–2.2 Мп рефов) / ~26.5–28.9 мин (6 рефов :max)",
         "best_for": (
-            "Максимальное качество и чистота контуров 2D-анимации и сложного боя "
-            "(1-1-1-1 по одному кадру на токен + сшивка мерцания через 3D Video-VAE)."
+            "Максимальное качество и чистота контуров 2D-анимации (№1 на D_raw/D_lms), коммерческих сцен со знаками "
+            "и чистый №2 на L_raw без дрейфа цвета/фазы (ΔE 5.17, 1-1-1-1 + сшивка мерцания через 3D Video-VAE)."
         ),
         "warnings": [
-            "Небыстро: на 5 с видео занимает ~12.5–13 мин (≤3 Мп рефов) или ~26.5–29 мин (6 рефов в :max). "
+            "Небыстро: на 5 с видео занимает ~10.5 мин (1.7 Мп рефов), ~12.5–13.1 мин (2.2 Мп) или ~26.5–28.9 мин (6 рефов в :max). "
             "Для ускорения в ~2× на тяжёлых фото-референсах переключите ref_image_size на h3_1_5mp.",
         ],
         "flow_node": "desmear.retime",
@@ -154,10 +257,10 @@ DESMEAR_SYSTEMS: list[dict[str, Any]] = [
         "short_title": "ReTime + Flow",
         "commercial_ok": True,
         "license": "MIT + H3-Re-Time-v1 / MiniMax H3",
-        "est_time_5s": "~12.5–13.1 мин (≤3 Мп рефов) / ~26.5–28.9 мин (6 рефов :max)",
+        "est_time_5s": "~10.5–13.1 мин (1.7–2.2 Мп рефов) / ~26.5–28.9 мин (6 рефов :max)",
         "best_for": "Стабильный гладкий фон без мерцания (DIS optical flow bilateral), ценой лёгкого смягчения движения.",
         "warnings": [
-            "Небыстро (~12.5–29 мин на 5 с). Для максимальной резкости контуров предпочтительнее vae_roundtrip.",
+            "Небыстро (~10.5–29 мин на 5 с). Для максимальной резкости контуров предпочтительнее vae_roundtrip.",
         ],
         "flow_node": "desmear.retime",
         "flow_template": "temporal_desmear_retime_hq",
@@ -173,10 +276,10 @@ DESMEAR_SYSTEMS: list[dict[str, Any]] = [
         "short_title": "ReTime Raw",
         "commercial_ok": True,
         "license": "MIT + H3-Re-Time-v1 / MiniMax H3",
-        "est_time_5s": "~12.5–13.1 мин (≤3 Мп рефов) / ~26.5–28.9 мин (6 рефов :max)",
+        "est_time_5s": "~10.5–13.1 мин (1.7–2.2 Мп рефов) / ~26.5–28.9 мин (6 рефов :max)",
         "best_for": "Максимальная сырая покадровая чёткость 1-1-1-1 (допустим лёгкий покадровый шиммер).",
         "warnings": [
-            "Небыстро (~12.5–29 мин на 5 с). Без 3D VAE roundtrip возможно лёгкое мерцание фактур между кадрами.",
+            "Небыстро (~10.5–29 мин на 5 с). Без 3D VAE roundtrip возможно лёгкое мерцание фактур между кадрами.",
         ],
         "flow_node": "desmear.retime",
         "flow_template": "temporal_desmear_retime_hq",
@@ -269,6 +372,9 @@ def _component_paths() -> dict[str, Path]:
         "flashgen_lora": FLASHGEN_LORA,
         "pika_lora": PIKA_FL2VA_LORA,
         "retime_lora": RETIME_LORA,
+        "lms_lora": LMS_LORA,
+        "taomate_lora": TAOMATE_LORA,
+        "video_vae_mt": VIDEO_VAE_MT,
         "t1_image_vae": T1_IMAGE_VAE,
         "image_vae_dec": IMAGE_VAE_DEC,
     }
@@ -291,7 +397,7 @@ def check_temporal_desmear_health() -> dict[str, Any]:
 
     kb_viewer = KB_DEMOS_DIR / "Compare_Temporal_Desmear.html"
     return {
-        "ok": all(s["ready"] for s in systems_out[:3]),
+        "ok": all(s["ready"] for s in systems_out if s["tier"] == 1),
         "all_ready": all(s["ready"] for s in systems_out),
         "default_system": DEFAULT_SYSTEM,
         "escalation_policy": ESCALATION_POLICY_RU,
@@ -599,6 +705,15 @@ def run_temporal_desmear(
     before: int = 2,
     after: int = 2,
     preserve_first: bool = True,
+    # Chrono Trigger & LMS Chrono standard workflow knobs
+    chrono_mode: str = "dilate",
+    chrono_inject: float = 0.36,
+    chrono_retime_boost: float = 0.40,
+    lms_preset: str = "ours_taomate_ref",
+    post_lms: str = "off",
+    post_lms_chrono: bool = False,
+    post_lms_prompt_preset: str = "author_photo",
+    post_lms_audio_mode: str = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
     t_start = time.perf_counter()
@@ -649,8 +764,99 @@ def run_temporal_desmear(
             resolved_latent = wdir / "auto_encoded_latent.safetensors"
             auto_encode_needed = True
 
+    lms_preset_norm = str(lms_preset or "ours_taomate_ref").strip().lower()
+    if lms_preset_norm not in ("ours_taomate_ref", "author_lms", "author_lms_13"):
+        raise ValueError(f"Unsupported lms_preset: {lms_preset!r}")
+
+    post_lms_norm = str(post_lms or "off").strip().lower()
+    if post_lms_norm not in ("off", "ours_taomate_ref", "author_lms", "author_lms_13"):
+        raise ValueError(f"Unsupported post_lms preset: {post_lms!r}")
+    eff_post_lms_chrono = bool(post_lms_chrono)
+
+    if method == "lms_chrono":
+        post_lms_norm = "off"
+        eff_post_lms_chrono = False
+    elif method == "chrono_hq":
+        post_lms_norm = lms_preset_norm
+        eff_post_lms_chrono = True
+
+    lms_script = TOOLS_DIR / "h3_lms_restore.py"
+    if method in ("lms_chrono", "chrono_hq") or post_lms_norm != "off":
+        for req_p in (REF2VA_CKPT, LMS_LORA, TAOMATE_LORA, lms_script):
+            if not req_p.is_file():
+                raise FileNotFoundError(f"Missing LMS asset for {method}/{post_lms_norm}: {req_p}")
+
+    def _build_lms_cmd(src_p: Path, dst_p: Path, *, preset_val: str, chrono_flag: bool, lat_out: Path | None) -> list[str]:
+        cmd_l = [
+            str(REGEN_PYTHON), "-B", "-u", "-X", "utf8", str(lms_script),
+            "--models", str(BASE_MODELS),
+            "--bin", str(BIN_DIR),
+            "--preset", preset_val,
+            "--prompt-preset", post_lms_prompt_preset,
+            "--audio-mode", post_lms_audio_mode,
+            "--input", str(src_p),
+            "--output", str(dst_p),
+            "--seed", str(seed),
+            "--device", str(device),
+            "--export-crf", "16",
+        ]
+        if chrono_flag:
+            cmd_l.extend(["--chrono-trigger", "--chrono-retime-boost", f"{float(chrono_retime_boost):.4f}"])
+        if lat_out is not None:
+            cmd_l.extend(["--save-latent", str(lat_out)])
+        if preset_val == "ours_taomate_ref":
+            cmd_l.extend(["--scene-prompt-file", str(pf)])
+            if ref_list:
+                cmd_l.extend(["--ref-image-size", ref_image_size])
+                for rf in ref_list:
+                    cmd_l.extend(["--ref", str(rf)])
+        return cmd_l
+
     port_out = wdir / f"port_{method}"
-    if method == "hyro":
+    planned_post_lms_cmd: list[str] = []
+    lms_saved_latent: Path | None = None
+    if method == "lms_chrono":
+        port_out.mkdir(parents=True, exist_ok=True)
+        if save_latent is not None:
+            lms_saved_latent = Path(save_latent)
+        elif emit_bundle is not None:
+            lms_saved_latent = wdir / "post_lms_latent.safetensors"
+        port_cmd = _build_lms_cmd(
+            staged_mp4,
+            port_out / "final.mp4",
+            preset_val=lms_preset_norm,
+            chrono_flag=True,
+            lat_out=lms_saved_latent,
+        )
+    elif method in ("chrono", "chrono_hq"):
+        eff_ref_size = "h3_1_5mp" if ref_image_size == "comfy_max" else ref_image_size
+        port_cmd = [
+            str(REGEN_PYTHON), "-B", "-u", "-X", "utf8", str(PORTS_DIR / "chrono_port.py"),
+            "--video", str(staged_mp4),
+            "--prompt", str(pf),
+            "--width", str(target_w),
+            "--height", str(target_h),
+            "--out-dir", str(port_out),
+            "--mode", chrono_mode,
+            "--inject", f"{float(chrono_inject):.4f}",
+            "--retime-boost", f"{float(chrono_retime_boost):.4f}",
+            "--ref-image-size", eff_ref_size,
+            "--seed", str(seed),
+        ]
+        if latent_path is not None and Path(latent_path).is_file():
+            port_cmd.extend(["--latent", str(latent_path)])
+        for rf in ref_list:
+            port_cmd.extend(["--ref", str(rf)])
+        if post_lms_norm != "off":
+            lat_plan = Path(save_latent) if save_latent is not None else ((wdir / "post_lms_latent.safetensors") if emit_bundle is not None else None)
+            planned_post_lms_cmd = _build_lms_cmd(
+                out_mp4.with_name(f"{out_mp4.stem}_pre_lms.mp4"),
+                out_mp4,
+                preset_val=post_lms_norm,
+                chrono_flag=eff_post_lms_chrono,
+                lat_out=lat_plan,
+            )
+    elif method == "hyro":
         eff_preset = hyro_preset or spec.get("preset", "author_ultra_v2")
         port_cmd = [
             str(REGEN_PYTHON), "-B", "-u", "-X", "utf8", str(PORTS_DIR / "hyro_port.py"),
@@ -740,7 +946,13 @@ def run_temporal_desmear(
         "auto_encode_latent": auto_encode_needed,
         "refs_count": len(ref_list),
         "ref_image_size": ref_image_size,
+        "lms_preset": lms_preset_norm,
+        "post_lms": post_lms_norm,
+        "post_lms_chrono": eff_post_lms_chrono,
+        "post_lms_prompt_preset": post_lms_prompt_preset,
+        "post_lms_audio_mode": post_lms_audio_mode,
         "port_cmd": port_cmd,
+        **({"post_lms_cmd": planned_post_lms_cmd} if planned_post_lms_cmd else {}),
     }
     if dry_run:
         plan_info["dry_run"] = True
@@ -757,23 +969,54 @@ def run_temporal_desmear(
     if auto_encode_needed and resolved_latent is not None:
         _encode_video_latent(staged_mp4, resolved_latent, device=device)
 
+    if method == "lms_chrono":
+        raw_target = port_out / "final.mp4"
+        if raw_target.exists():
+            raw_target.unlink()
+        if lms_saved_latent is not None and lms_saved_latent.exists():
+            lms_saved_latent.unlink()
     _run_cmd(port_cmd, log_lines=log_lines)
     raw_final = port_out / "final.mp4"
     if not raw_final.is_file():
         raise FileNotFoundError(f"Expected port output missing: {raw_final}")
 
     use_port_audio = (method == "derope" and audio_output == "seeded_foley")
+    desmear_target = out_mp4.with_name(f"{out_mp4.stem}_pre_lms.mp4") if post_lms_norm != "off" else out_mp4
     if needs_pad or (not has_audio) or (not keep_audio):
         _trim_and_publish(
-            raw_final, src_mp4, out_mp4,
+            raw_final, src_mp4, desmear_target,
             n_orig=n_orig, keep_audio=keep_audio, has_audio=has_audio,
             use_src_video_audio=use_port_audio,
         )
     else:
-        out_mp4.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(raw_final, out_mp4)
+        desmear_target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(raw_final, desmear_target)
 
     extra_outputs: dict[str, str] = {}
+    if post_lms_norm != "off":
+        extra_outputs["pre_lms_video"] = str(desmear_target)
+        out_mp4.parent.mkdir(parents=True, exist_ok=True)
+        if out_mp4.exists():
+            out_mp4.unlink()
+        if save_latent is not None:
+            lms_saved_latent = Path(save_latent)
+            if lms_saved_latent.exists():
+                lms_saved_latent.unlink()
+        elif emit_bundle is not None:
+            lms_saved_latent = wdir / "post_lms_latent.safetensors"
+            if lms_saved_latent.exists():
+                lms_saved_latent.unlink()
+        lms_cmd = _build_lms_cmd(
+            desmear_target,
+            out_mp4,
+            preset_val=post_lms_norm,
+            chrono_flag=eff_post_lms_chrono,
+            lat_out=lms_saved_latent,
+        )
+        _run_cmd(lms_cmd, log_lines=log_lines)
+        if not out_mp4.is_file():
+            raise FileNotFoundError(f"Expected post-LMS output missing: {out_mp4}")
+
     if method == "retime":
         for key, fname in (("raw_video", "final_raw_perframe.mp4"), ("flow_video", "final_flow_bilateral.mp4"), ("roundtrip_video", "final_vae_roundtrip.mp4")):
             cand = port_out / fname
@@ -795,18 +1038,23 @@ def run_temporal_desmear(
     # Optional latent export / DRAFT_BUNDLE for downstream 2K Tessera HQ6
     out_lat_for_bundle: Path | None = None
     if save_latent is not None:
-        _encode_video_latent(raw_final, Path(save_latent), device=device)
-        out_lat_for_bundle = Path(save_latent)
+        if lms_saved_latent is not None and lms_saved_latent.is_file():
+            out_lat_for_bundle = lms_saved_latent
+        else:
+            _encode_video_latent(out_mp4 if post_lms_norm != "off" else raw_final, Path(save_latent), device=device)
+            out_lat_for_bundle = Path(save_latent)
         extra_outputs["latent"] = str(save_latent)
     if emit_bundle is not None:
         bdir = Path(emit_bundle)
         if out_lat_for_bundle is None:
             rt_cand = port_out / "retime_roundtrip_latent.safetensors"
-            if method == "retime" and post_mode in ("", "vae_roundtrip") and rt_cand.is_file() and _latent_matches(rt_cand, n_pad, target_w, target_h):
+            if lms_saved_latent is not None and lms_saved_latent.is_file():
+                out_lat_for_bundle = lms_saved_latent
+            elif method == "retime" and post_mode in ("", "vae_roundtrip") and rt_cand.is_file() and _latent_matches(rt_cand, n_pad, target_w, target_h):
                 out_lat_for_bundle = rt_cand
             else:
                 out_lat_for_bundle = wdir / "output_encoded_latent.safetensors"
-                _encode_video_latent(raw_final, out_lat_for_bundle, device=device)
+                _encode_video_latent(out_mp4 if post_lms_norm != "off" else raw_final, out_lat_for_bundle, device=device)
         _emit_draft_bundle(
             bdir,
             video_mp4=out_mp4,
@@ -821,7 +1069,7 @@ def run_temporal_desmear(
         )
         extra_outputs["bundle"] = str(bdir)
 
-    perf_lines = [ln for ln in log_lines if ln.startswith("[tela:perf") or ln.startswith("[hyro]") or ln.startswith("[derope]") or ln.startswith("[retime]")]
+    perf_lines = [ln for ln in log_lines if ln.startswith("[tela:perf") or ln.startswith("[hyro]") or ln.startswith("[derope]") or ln.startswith("[retime]") or ln.startswith("[chrono")]
     report = {
         **plan_info,
         "ok": True,
@@ -885,6 +1133,19 @@ def _build_cli() -> argparse.ArgumentParser:
     p_run.add_argument("--before", type=int, default=2)
     p_run.add_argument("--after", type=int, default=2)
     p_run.add_argument("--no-preserve-first", action="store_true")
+    # Chrono Trigger & LMS Chrono standard workflow knobs
+    p_run.add_argument("--chrono-mode", default="dilate", choices=("dilate", "burst", "vargrid"))
+    p_run.add_argument("--chrono-inject", type=float, default=0.36)
+    p_run.add_argument("--chrono-retime-boost", type=float, default=0.40)
+    p_run.add_argument("--lms-preset", default="ours_taomate_ref", choices=("ours_taomate_ref", "author_lms", "author_lms_13"))
+    p_run.add_argument("--post-lms", default="off", choices=("off", "ours_taomate_ref", "author_lms", "author_lms_13"))
+    p_run.add_argument("--post-lms-chrono", action="store_true", help="Run Chrono Trigger inside the post-LMS pass.")
+    p_run.add_argument(
+        "--post-lms-prompt-preset",
+        default="author_photo",
+        choices=("author_photo", "cartoon_2d", "stylized_3d", "neutral_preserve", "preserve_dialogue"),
+    )
+    p_run.add_argument("--post-lms-audio-mode", default="auto", choices=("auto", "input", "none", "generate"))
     p_run.add_argument("--dry-run", action="store_true")
     return ap
 
@@ -944,6 +1205,14 @@ def main(argv: list[str] | None = None) -> int:
         before=args.before,
         after=args.after,
         preserve_first=not args.no_preserve_first,
+        chrono_mode=args.chrono_mode,
+        chrono_inject=args.chrono_inject,
+        chrono_retime_boost=args.chrono_retime_boost,
+        lms_preset=args.lms_preset,
+        post_lms=args.post_lms,
+        post_lms_chrono=args.post_lms_chrono,
+        post_lms_prompt_preset=args.post_lms_prompt_preset,
+        post_lms_audio_mode=args.post_lms_audio_mode,
         dry_run=args.dry_run,
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))

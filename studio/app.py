@@ -5042,6 +5042,31 @@ def _compile_regenerate_plan(
                 "X2 Detail requires the X2 Python runtime and MiniMax H3 VAE Decode (fast).")
 
     try:
+        temporal_upscale = regenerate.normalize_draft_temporal_upscale(
+            getattr(req, "draft_temporal_upscale", regenerate.DEFAULT_DRAFT_TEMPORAL_UPSCALE)
+        )
+    except ValueError as exc:
+        require(False, "draft_temporal_upscale", str(exc))
+        temporal_upscale = regenerate.DEFAULT_DRAFT_TEMPORAL_UPSCALE
+    if temporal_upscale != "off":
+        tdr = _load_temporal_desmear_runner()
+        td_health = tdr.check_temporal_desmear_health()
+        ch_entry = next((s for s in td_health["systems"] if s["id"] == temporal_upscale), None)
+        require(
+            ch_entry is not None and bool(ch_entry["ready"]),
+            "draft_temporal_upscale_assets",
+            f"Missing assets for temporal upscale mode {temporal_upscale!r} "
+            "(bin_retime/tela_retime.exe, TaoMate/LMS or Pika FL2VA, H3-Re-Time-v1, H3-VAE-MT FP16).",
+        )
+        _add_conflict(
+            conflicts,
+            cid="draft_temporal_upscale_info",
+            layer="Temporal Upscale",
+            severity="warn",
+            hard=False,
+            message=regenerate.TEMPORAL_UPSCALE_WARNING,
+        )
+    try:
         lms_mode = regenerate.normalize_draft_lms_mode(req.draft_lms_enhance)
     except ValueError as exc:
         require(False, "draft_lms_mode", str(exc))
@@ -5092,6 +5117,8 @@ def _compile_regenerate_plan(
         cmd.extend(("--draft-x2", str(x2_vae or "<x2_vae>")))
     cmd.append("--draft-sigma-refiner" if req.draft_sigma_refiner else "--no-draft-sigma-refiner")
     cmd.append("--draft-distance-attention" if req.draft_distance_attention else "--no-draft-distance-attention")
+    if temporal_upscale != "off":
+        cmd.extend(("--draft-temporal-upscale", temporal_upscale))
     if lms_mode == "on":
         cmd.extend(("--draft-lms-enhance", "on"))
     elif lms_mode == "off":
@@ -5137,6 +5164,7 @@ def _compile_regenerate_plan(
             "draft_lms_prompt": lms_prompt_text,
             "draft_lms_audio_mode": lms_audio_mode,
             "draft_lms_enhance": eff_lms,
+            "draft_temporal_upscale": temporal_upscale,
             "draft_x2": req.draft_x2, "draft_x2_size": "x".join(str(2 * int(n)) for n in draft_size.split("x")) if req.draft_x2 else None,
             "regenerate_spatial_tiles": req.regenerate_spatial_tiles,
             "regenerate_tail_frames": [end for end, _ in tail],
@@ -7385,6 +7413,7 @@ class VideoGenReq(BaseModel):
     draft_profile: regenerate.StudioDraft = regenerate.DEFAULT_DRAFT_PROFILE
     draft_sigma_refiner: bool = regenerate.DEFAULT_DRAFT_SIGMA_REFINER
     draft_distance_attention: bool = regenerate.DEFAULT_DRAFT_DISTANCE_ATTENTION
+    draft_temporal_upscale: str = regenerate.DEFAULT_DRAFT_TEMPORAL_UPSCALE
     draft_lms_enhance: regenerate.DraftLmsMode = regenerate.DEFAULT_DRAFT_LMS_ENHANCE
     draft_lms_preset: regenerate.DraftLmsPreset = regenerate.DEFAULT_DRAFT_LMS_PRESET
     draft_lms_prompt_preset: regenerate.DraftLmsPromptPreset = regenerate.DEFAULT_DRAFT_LMS_PROMPT_PRESET
@@ -10411,6 +10440,7 @@ def _worker_gen_video(req: VideoGenReq, cfg: dict[str, Any], doc: dict[str, Any]
             "draft_lms_prompt": eff.get("draft_lms_prompt", ""),
             "draft_lms_audio_mode": eff.get("draft_lms_audio_mode", regenerate.DEFAULT_DRAFT_LMS_AUDIO_MODE),
             "draft_lms_enhance": bool(eff.get("draft_lms_enhance", False)),
+            "draft_temporal_upscale": eff.get("draft_temporal_upscale", regenerate.DEFAULT_DRAFT_TEMPORAL_UPSCALE),
             "draft_x2": eff["draft_x2"],
             "draft_x2_preview": f"{out_path.stem}_draft_x2.mp4" if eff["draft_x2"] else None,
             "regenerate_spatial_tiles": eff["regenerate_spatial_tiles"],
@@ -11068,11 +11098,17 @@ class TemporalDesmearReq(BaseModel):
     latent_path: str = ""
     prompt: str = ""
     ref_images: list[str] = Field(default_factory=list)
-    system: str = "hyro_v3_ultra"
+    system: str = "lms_chrono"
     ref_image_size: str = "comfy_max"
     seed: int = 24124
     save_compare: bool = True
     keep_audio: bool = True
+    # LMS Chrono / Chrono Trigger v3 & standard post-LMS workflow knobs
+    chrono_inject: float = 0.36
+    chrono_retime_boost: float = 0.40
+    lms_preset: str = "ours_taomate_ref"
+    post_lms: str = "ours_taomate_ref"
+    post_lms_prompt_preset: str = "author_photo"
     # HyRo34 V3 knobs
     hyro_preset: str = "author_ultra_v2"
     hyro_mode: str = "auto_adaptive_4x"
@@ -11167,7 +11203,31 @@ def api_generate_temporal_desmear(req: TemporalDesmearReq) -> dict[str, Any]:
     if req.save_compare:
         cmd.append("--save-compare")
 
-    if spec["method"] == "hyro":
+    eff_lms_preset = (req.lms_preset or "ours_taomate_ref").strip().lower()
+    if eff_lms_preset == "off":
+        eff_lms_preset = "ours_taomate_ref"
+    eff_prompt_preset = (req.post_lms_prompt_preset or "author_photo").strip().lower()
+    if spec["method"] == "lms_chrono":
+        cmd.extend([
+            "--chrono-retime-boost", f"{float(req.chrono_retime_boost):.4f}",
+            "--lms-preset", eff_lms_preset,
+            "--post-lms-prompt-preset", eff_prompt_preset,
+        ])
+    elif spec["method"] == "chrono_hq":
+        cmd.extend([
+            "--chrono-mode", "dilate",
+            "--chrono-inject", f"{float(req.chrono_inject):.4f}",
+            "--chrono-retime-boost", f"{float(req.chrono_retime_boost):.4f}",
+            "--lms-preset", eff_lms_preset,
+            "--post-lms-prompt-preset", eff_prompt_preset,
+        ])
+    elif spec["method"] == "chrono":
+        cmd.extend([
+            "--chrono-mode", "dilate",
+            "--chrono-inject", f"{float(req.chrono_inject):.4f}",
+            "--chrono-retime-boost", f"{float(req.chrono_retime_boost):.4f}",
+        ])
+    elif spec["method"] == "hyro":
         cmd.extend([
             "--hyro-preset", req.hyro_preset,
             "--hyro-mode", req.hyro_mode,
@@ -11195,6 +11255,14 @@ def api_generate_temporal_desmear(req: TemporalDesmearReq) -> dict[str, Any]:
         ])
         if not req.preserve_first:
             cmd.append("--no-preserve-first")
+
+    if spec["method"] not in ("lms_chrono", "chrono_hq"):
+        post_lms_val = (req.post_lms or "off").strip().lower()
+        if post_lms_val != "off":
+            cmd.extend([
+                "--post-lms", post_lms_val,
+                "--post-lms-prompt-preset", eff_prompt_preset,
+            ])
 
     env = dict(os.environ)
     env.update({
@@ -11476,6 +11544,7 @@ def _build_mcp_bridge() -> McpBridge:
             **({"draft_profile": args["draft_profile"]} if args.get("draft_profile") else {}),
             draft_sigma_refiner=args.get("draft_sigma_refiner", regenerate.DEFAULT_DRAFT_SIGMA_REFINER),
             draft_distance_attention=args.get("draft_distance_attention", regenerate.DEFAULT_DRAFT_DISTANCE_ATTENTION),
+            draft_temporal_upscale=args.get("draft_temporal_upscale", regenerate.DEFAULT_DRAFT_TEMPORAL_UPSCALE),
             draft_lms_enhance=args.get("draft_lms_enhance", regenerate.DEFAULT_DRAFT_LMS_ENHANCE),
             draft_lms_preset=args.get("draft_lms_preset", regenerate.DEFAULT_DRAFT_LMS_PRESET),
             draft_lms_prompt_preset=args.get("draft_lms_prompt_preset", regenerate.DEFAULT_DRAFT_LMS_PROMPT_PRESET),

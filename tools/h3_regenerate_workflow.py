@@ -73,6 +73,15 @@ MOTION_REPAIR_WARNING = (
     "Confirm with the user whether Motion_Repair should stay ON or be turned OFF."
 )
 DraftLmsMode = Literal["auto", "on", "off"]
+DraftTemporalUpscaleMode = Literal["off", "lms_chrono", "chrono_lms_chrono_hq", "chrono_trigger"]
+DEFAULT_DRAFT_TEMPORAL_UPSCALE: DraftTemporalUpscaleMode = "off"
+TEMPORAL_UPSCALE_WARNING = (
+    "NOTE: Temporal Upscale (Skill #12 v2.1): default `lms_chrono` runs Chrono dilation 1x-4x + ReTime 0.40 "
+    "INSIDE the LMS Enhance 1x pass (single pass, ~28.9 min / 15 s vs 40.4 min, commercial-clean, preserves "
+    "sharpness + ramp vibration); `chrono_lms_chrono_hq` runs 2-pass Chrono v3 -> LMS Chrono (~56.5 min / 15 s, "
+    "#1 sharpness & details); `chrono_trigger` runs raw Chrono v3 + optional standard LMS. "
+    "Calm drafts stay on fast un-dilated LMS 1x (`off`, ~12.8 min / 15 s)."
+)
 DraftLmsPreset = Literal["ours_taomate_ref", "author_lms", "author_lms_13"]
 DraftLmsPromptPreset = Literal["author_photo", "cartoon_2d", "stylized_3d", "neutral_preserve", "preserve_dialogue", "custom"]
 DraftLmsAudioMode = Literal["auto", "input", "none", "generate"]
@@ -214,6 +223,28 @@ def resolve_motion_repair_strength(profile: str, raw: float | None = None) -> fl
     if not math.isfinite(val) or val < 0.0 or val > 2.0:
         raise ValueError(f"--draft-motion-repair must be between 0.0 and 2.0 (got {raw!r})")
     return val
+
+
+def normalize_draft_temporal_upscale(
+    raw: str | bool | None, default: str = DEFAULT_DRAFT_TEMPORAL_UPSCALE,
+) -> DraftTemporalUpscaleMode:
+    if isinstance(raw, bool):
+        return "lms_chrono" if raw else "off"
+    text = str(raw if raw is not None else "").strip().lower()
+    if not text:
+        text = str(default).strip().lower()
+    if text in ("off", "none", "0", "false"):
+        return "off"
+    if text in ("lms_chrono", "on", "auto", "default", "1", "true"):
+        return "lms_chrono"
+    if text in ("chrono_lms_chrono_hq", "chrono_hq", "hq"):
+        return "chrono_lms_chrono_hq"
+    if text in ("chrono_trigger", "chrono", "chrono_raw"):
+        return "chrono_trigger"
+    raise ValueError(
+        f"Unsupported draft temporal upscale mode: {raw!r} "
+        "(expected off, lms_chrono, chrono_lms_chrono_hq, or chrono_trigger)"
+    )
 
 
 def normalize_draft_lms_mode(raw: str | bool | None, default: str = DEFAULT_DRAFT_LMS_ENHANCE) -> DraftLmsMode:
@@ -754,7 +785,11 @@ def run(args: argparse.Namespace) -> None:
         for rel in (MODEL_FILES["curve_base"], TAOMATE_RESTORE_LORA, LMS_RESTORE_LORA):
             if not any((r / rel).is_file() for r in _expand_lms_model_roots(lms_roots)):
                 required.append(args.models / rel)
-    if lms_active:
+    temporal_upscale = normalize_draft_temporal_upscale(getattr(args, "draft_temporal_upscale", DEFAULT_DRAFT_TEMPORAL_UPSCALE))
+    desmear_script = ROOT / "tools" / "temporal_desmear_runner.py"
+    if temporal_upscale in ("chrono_trigger", "chrono_lms_chrono_hq"):
+        required.append(desmear_script)
+    if lms_active or temporal_upscale in ("lms_chrono", "chrono_lms_chrono_hq"):
         required.append(lms_script)
     windowed = bool(args.prompt_by_window or args.draft_window_frames)
     library = draft_library(args.draft_profile, bool(distance), windowed)
@@ -903,7 +938,9 @@ def run(args: argparse.Namespace) -> None:
             if lms_active
             else ("OFF (auto: LMS weights not installed)" if lms_mode == "auto" else "OFF (mode=off)")
         )
-        lms_warnings: list[str] = [DRAFT_LMS_WARNING] if lms_active else []
+        lms_warnings: list[str] = [DRAFT_LMS_WARNING] if (lms_active or temporal_upscale in ("lms_chrono", "chrono_lms_chrono_hq")) else []
+        if temporal_upscale != "off":
+            lms_warnings.append(TEMPORAL_UPSCALE_WARNING)
         print(format_preflight_summary(
             stage="Open H3 Workflow",
             size=f"{draft_size}" if args.draft_only else f"{draft_size} -> {target_size}",
@@ -914,7 +951,11 @@ def run(args: argparse.Namespace) -> None:
             motion_repair=mr_strength,
             sigma_refiner=bool(args.draft_sigma_refiner),
             distance_attention=distance or False,
-            draft_lms_enhance=lms_label,
+            draft_lms_enhance=(
+                f"{lms_label} | temporal_upscale={temporal_upscale}"
+                if temporal_upscale != "off"
+                else lms_label
+            ),
             spark=f"draft={spark_mode(settings.spark)}, refine={spark_mode(REFINE_SPARK)}",
             ref_sizes=f"count={len(refs)}, default={ref_default}, per_ref={ref_sizes}, vae_enc={vae_encode or 'n/a'}",
             stage2_summary=stage2_desc,
@@ -1024,41 +1065,115 @@ def run(args: argparse.Namespace) -> None:
                     env.update(ext_rec.child_env("draft"))
             except Exception:
                 ext_rec = None
+        draft_lms_chrono = False
+        eff_draft_lms_enhance = lms_active
+
+        def _make_lms_cmd(src_mp4: Path, *, chrono_flag: bool) -> list[str]:
+            lms_prompt_args: list[str] = []
+            if lms_prompt_text:
+                lms_prompt_file = work / "lms_prompt.txt"
+                lms_prompt_file.write_text(lms_prompt_text + "\n", encoding="utf-8")
+                lms_prompt_args = ["--prompt-preset", "custom", "--prompt-file", str(lms_prompt_file)]
+            else:
+                lms_prompt_args = ["--prompt-preset", lms_prompt_preset]
+                if lms_preset == "ours_taomate_ref":
+                    lms_prompt_args.extend(["--scene-prompt-file", str(prompt)])
+            return runtime + [
+                str(lms_script), *common,
+                "--preset", lms_preset,
+                "--audio-mode", lms_audio_mode,
+                *lms_prompt_args,
+                "--input", str(src_mp4),
+                "--output", str(draft / "draft.mp4"),
+                "--save-latent", str(draft / "draft.safetensors"),
+                "--seed", str(args.seed),
+                "--device", str(args.device),
+                "--export-crf", "16",
+                *(["--chrono-trigger"] if chrono_flag else []),
+                *([*ref_args, *ref_size_args] if lms_preset == "ours_taomate_ref" else []),
+            ]
+
         try:
             subprocess.run(draft_cmd, check=True, env=env)
-            if lms_active:
+            if temporal_upscale == "lms_chrono":
+                raw_stage1_mp4 = work / "draft_raw_stage1.mp4"
+                raw_stage1_latent = work / "draft_raw_stage1.safetensors"
+                (draft / "draft.mp4").replace(raw_stage1_mp4)
+                (draft / "draft.safetensors").replace(raw_stage1_latent)
+                print(
+                    f"[open-h3] Running single-pass LMS Chrono ({lms_preset}, prompt={lms_prompt_preset}, "
+                    f"audio={lms_audio_mode}) directly on raw Stage 1 draft...",
+                    flush=True,
+                )
+                subprocess.run(_make_lms_cmd(raw_stage1_mp4, chrono_flag=True), check=True, env=env)
+                draft_lms_chrono = True
+                eff_draft_lms_enhance = True
+            elif temporal_upscale == "chrono_lms_chrono_hq":
+                raw_stage1_mp4 = work / "draft_raw_stage1.mp4"
+                raw_stage1_latent = work / "draft_raw_stage1.safetensors"
+                chrono_mid_mp4 = work / "draft_chrono_hq_mid.mp4"
+                (draft / "draft.mp4").replace(raw_stage1_mp4)
+                (draft / "draft.safetensors").replace(raw_stage1_latent)
+                tu_cmd = runtime + [
+                    str(desmear_script), "run",
+                    "--system", "chrono_trigger",
+                    "--post-lms", "off",
+                    "--input", str(raw_stage1_mp4),
+                    "--latent", str(raw_stage1_latent),
+                    "--output", str(chrono_mid_mp4),
+                    "--prompt-file", str(prompt),
+                    "--ref-image-size", ref_default,
+                    "--seed", str(args.seed),
+                    "--device", str(args.device),
+                    *(item for path in refs for item in ("--ref", str(path))),
+                ]
+                print(
+                    "[open-h3] Running HQ pass 1/2: Chrono Trigger v3 on raw Stage 1 draft...",
+                    flush=True,
+                )
+                subprocess.run(tu_cmd, check=True, env=env)
+                print(
+                    f"[open-h3] Running HQ pass 2/2: LMS Chrono ({lms_preset}) on Chrono draft...",
+                    flush=True,
+                )
+                subprocess.run(_make_lms_cmd(chrono_mid_mp4, chrono_flag=True), check=True, env=env)
+                draft_lms_chrono = True
+                eff_draft_lms_enhance = True
+            elif temporal_upscale == "chrono_trigger":
+                raw_stage1_mp4 = work / "draft_raw_stage1.mp4"
+                raw_stage1_latent = work / "draft_raw_stage1.safetensors"
+                (draft / "draft.mp4").replace(raw_stage1_mp4)
+                (draft / "draft.safetensors").replace(raw_stage1_latent)
+                tu_cmd = runtime + [
+                    str(desmear_script), "run",
+                    "--system", "chrono_trigger",
+                    "--post-lms", "off",
+                    "--input", str(raw_stage1_mp4),
+                    "--latent", str(raw_stage1_latent),
+                    "--output", str(draft / "draft.mp4"),
+                    "--save-latent", str(draft / "draft.safetensors"),
+                    "--prompt-file", str(prompt),
+                    "--ref-image-size", ref_default,
+                    "--seed", str(args.seed),
+                    "--device", str(args.device),
+                    *(item for path in refs for item in ("--ref", str(path))),
+                ]
+                print(
+                    "[open-h3] Running Temporal Upscale (Chrono Trigger v3) on raw Stage 1 draft...",
+                    flush=True,
+                )
+                subprocess.run(tu_cmd, check=True, env=env)
+            if lms_active and not draft_lms_chrono:
                 raw_draft_mp4 = work / "draft_raw.mp4"
                 raw_draft_latent = work / "draft_raw.safetensors"
                 (draft / "draft.mp4").replace(raw_draft_mp4)
                 (draft / "draft.safetensors").replace(raw_draft_latent)
-                lms_prompt_args: list[str] = []
-                if lms_prompt_text:
-                    lms_prompt_file = work / "lms_prompt.txt"
-                    lms_prompt_file.write_text(lms_prompt_text + "\n", encoding="utf-8")
-                    lms_prompt_args = ["--prompt-preset", "custom", "--prompt-file", str(lms_prompt_file)]
-                else:
-                    lms_prompt_args = ["--prompt-preset", lms_prompt_preset]
-                    if lms_preset == "ours_taomate_ref":
-                        lms_prompt_args.extend(["--scene-prompt-file", str(prompt)])
-                lms_cmd = runtime + [
-                    str(lms_script), *common,
-                    "--preset", lms_preset,
-                    "--audio-mode", lms_audio_mode,
-                    *lms_prompt_args,
-                    "--input", str(raw_draft_mp4),
-                    "--output", str(draft / "draft.mp4"),
-                    "--save-latent", str(draft / "draft.safetensors"),
-                    "--seed", str(args.seed),
-                    "--device", str(args.device),
-                    "--export-crf", "16",
-                    *([*ref_args, *ref_size_args] if lms_preset == "ours_taomate_ref" else []),
-                ]
                 print(
                     f"[open-h3] Enhancing draft 1x via {lms_preset} "
                     f"(prompt={lms_prompt_preset}, audio={lms_audio_mode})...",
                     flush=True,
                 )
-                subprocess.run(lms_cmd, check=True, env=env)
+                subprocess.run(_make_lms_cmd(raw_draft_mp4, chrono_flag=False), check=True, env=env)
         except Exception as exc:
             if ext_rec is not None:
                 ext_rec.mark_node("draft", status="failed", error=str(exc))
@@ -1094,7 +1209,9 @@ def run(args: argparse.Namespace) -> None:
             "draft_lms_prompt_preset": "custom" if lms_prompt_text else lms_prompt_preset,
             "draft_lms_prompt": lms_prompt_text,
             "draft_lms_audio_mode": lms_audio_mode,
-            "draft_lms_enhance": lms_active,
+            "draft_lms_enhance": eff_draft_lms_enhance,
+            "draft_lms_chrono": draft_lms_chrono,
+            "draft_temporal_upscale": temporal_upscale,
             "refine_distance_attention": False,
             "prompt_by_window": args.prompt_by_window,
             "draft_window_frames": window[0],
@@ -1254,6 +1371,12 @@ def parse_args() -> argparse.Namespace:
                         default=DEFAULT_DRAFT_LMS_AUDIO_MODE,
                         help="1x draft LMS audio mode: auto (preset default: input for ours_taomate_ref, generate for author_lms*), "
                              "input/draft (feed audio directly from the generated draft MP4), none, or generate.")
+    parser.add_argument("--draft-temporal-upscale", choices=("off", "lms_chrono", "chrono_lms_chrono_hq", "chrono_trigger", "on", "hq"),
+                        default=DEFAULT_DRAFT_TEMPORAL_UPSCALE,
+                        help="Temporal Upscale mode (Skill #12 v2.1): off (default for calm drafts, fast LMS 1x ~12.8 min / 15 s), "
+                             "lms_chrono (default for fast motion: single-pass Chrono dilation inside LMS, ~28.9 min / 15 s), "
+                             "chrono_lms_chrono_hq (HQ backup: Chrono v3 -> LMS Chrono, ~56.5 min / 15 s), "
+                             "chrono_trigger (raw Chrono v3 + optional standard LMS). Aliases: on=lms_chrono, hq=chrono_lms_chrono_hq.")
     add_refine_step_options(parser)
     parser.add_argument("--draft-x2", nargs="?", const="auto", metavar="VAE",
                         help="Also decode the native draft with MiniMax H3 X2 Detail v1 (optional checkpoint path)")

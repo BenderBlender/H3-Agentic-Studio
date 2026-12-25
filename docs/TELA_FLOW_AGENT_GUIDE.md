@@ -88,7 +88,7 @@
 
 ---
 
-## 3. Полный справочник паков и нод (15 паков · 40 нод · 38 шаблонов)
+## 3. Полный справочник паков и нод (15 паков · 41 нода · 41 шаблон)
 
 Символ `*` у входного порта означает `multiple=True` (принимает несколько проводов в массив).
 
@@ -118,9 +118,10 @@
 | `sam3_refine` | `h3.sam3_refine` | Пост-обработка SAM3 плавающая маска (`refine_face`/`refine_object`/`replace`/`remove`; выбор `replace_mode={standard,grey_mannequin,flat_grey}`, `full_frame`, `work_size`, `upscale_composite={off,lanczos,relayvsr_x2,seedvr2_3b,seedvr2_7b_sharp}`, `reverse_shot_auto`, `detail_contrast`, `detail_contrast_sigma`, `cfg`, `prompt_neg`, **`audio_mode="auto"`** со срезом звука и `areverse` при `reverse_shot`; `lora_preset` по умолч. `taomate_lms` → эскалация `base_25`/`ref2v_turbo_v4` → `ref2v_turbo8` + `akatz_v15`/`kobe_v1`/`alisson_v11`/`alisson_prep_map`, `lora_strength`, своя `lora_file`/`lora_mode`; дефолты `RUN B`: `round` + `outward` + `dd=on (soft=0.2)` + `tok32=on` + `stitch=0/5/0`, `causal_overlap_frames=9` с пропуском `CTX=0` через жёсткие склейки и без `-shortest`, `mask_cleanup_method={shrink_grow,components}`, `crop_planner={ema,lp_tracked,combined}`, `crop_upscale_mp`, `crop_resize_method`, `reverse_shot`, обязательный `mask_preview_mp4`/`jpg` до запуска через `👁 Превью маски` и после через `Видео / Маска / ↗ MP4`) | `video: VIDEO`, `prompt: PROMPT`, `references: IMAGES` | `video: VIDEO` | `gpu` |
 | `sam3_refine` | `h3.frame_range_mask` | Генератор `.npz` масок по диапазонам кадров (`0:24, 40, 100:end, 0::2`) | `—` | `mask: ANY` | `cpu` |
 | `sam3_refine` | `h3.mask_token_preview` | Визуализатор сетки `32×32` DiT-токенов поверх видео из `.npz` (`MP4 + JPG`) | `video: VIDEO` | `video: VIDEO` | `cpu` |
-| `temporal_desmear` | `desmear.hyro_v3` | Темпоральный де-смир **Ступень 1** (HyRo34 V3 `author_ultra_v2`, ~7–9 мин, **CC BY-NC 4.0**, авто-`5+17k` и авто-`encode`) | `bundle`, `video`, `prompt`, `references` | `video`, `bundle`, `compare_video` | `gpu` |
-| `temporal_desmear` | `desmear.derope` | Темпоральный де-смир **Ступень 1** (MAINodes De-RoPE `author_pika`, ~6–8 мин, коммерч. / искры, оговорка `ΔE 10–12`) | `bundle`, `video`, `prompt`, `references` | `video`, `bundle`, `compare_video` | `gpu` |
-| `temporal_desmear` | `desmear.retime` | Темпоральный де-смир **Ступень 2** (Alex240z ReTime `1-1-1-1` + `vae_roundtrip`, ~12–29 мин, `h3_1_5mp` `×2`) | `bundle`, `video`, `prompt`, `references` | `video`, `bundle`, `compare_video`, `raw_video`, `flow_video` | `gpu` |
+| `temporal_desmear` | `desmear.chrono_trigger` | **★ По умолчанию (`v2.1`) — `(Черновик) + (LMS Chrono)`** (`pipeline_mode="lms_chrono"`, 1 проход `28.9 мин/15 с`, коммерч.) и **запасной HQ `chrono_lms_chrono_hq`** (`56.5 мин/15 с`, `#1` резкость и рампа); также `chrono_raw` (`Chrono Trigger v3` без LMS); шаблоны `temporal_upscale_chrono_standard`, `temporal_upscale_chrono_hq`, `temporal_upscale_chrono_1x` (и чекбокс `chrono_trigger` на `upscale.lms_restore`) | `bundle`, `video`, `prompt`, `references` | `video`, `bundle`, `compare_video`, `pre_lms_video` | `gpu` |
+| `temporal_desmear` | `desmear.hyro_v3` | Темпоральный де-смир **альт.** (HyRo34 V3 `author_ultra_v2`, ~7.1–8.9 мин, **CC BY-NC 4.0**, всплески/цвет/знаки) | `bundle`, `video`, `prompt`, `references` | `video`, `bundle`, `compare_video` | `gpu` |
+| `temporal_desmear` | `desmear.derope` | Темпоральный де-смир **Ступень 1** (MAINodes De-RoPE `author_pika`, ~6.3–8.1 мин, **фаворит поперечный бег/взмахи `L_raw`**, искры, коммерч., оговорка `ΔE 9.4–11.7` / знаки / 2D) | `bundle`, `video`, `prompt`, `references` | `video`, `bundle`, `compare_video` | `gpu` |
+| `temporal_desmear` | `desmear.retime` | Темпоральный де-смир **Ступень 2** (Alex240z ReTime `1-1-1-1` + `vae_roundtrip`, ~10.5–29 мин, 2D-контуры и эталон без дрейфа, `h3_1_5mp` `×2`) | `bundle`, `video`, `prompt`, `references` | `video`, `bundle`, `compare_video`, `raw_video`, `flow_video` | `gpu` |
 | `sam3_refine` | `h3.subject_uncrop` | Вклейка обработанного кропа обратно в видео по `.npz` (+ `mask_preview_mp4`) | `video: VIDEO`, `crop_video: VIDEO` | `video: VIDEO` | `cpu` |
 | `char_swap` | `char.swap` | Единая обёртка замены персонажа (`tools/char_swap_runner.py`: по умолч. `openjutsu_grey_mannequin`, запасной `viggle_remake_fro`, варианты `alisson_preprocessor_map`, `akatz_v15`, `kobe_v1`, `alisson_v11`, `base_25_soft`) | `video: VIDEO`, `prompt: PROMPT`, `references: IMAGES` | `video: VIDEO` | `gpu` |
 | `char_swap` | `wearact.tryon` | **Universal Garment Try-On v3.2** (`tools/garment_tryon_hybrid.py`: по умолч. `tryon_mode="hybrid"` — `L_bg`, гладкий манекен, нативный `--canvas`, криволин. воротник, 2-проходный Stage 5.5 + `openjutsu_full`) и быстрый `wearact_only` (`tools/wearact_tryon.py`, `V:\WearAct\weights`, T5 offload, `~58.8s`), отдаёт `video`, `compare_video` и `mask_preview_mp4` | `video: VIDEO`, `garment: IMAGE`, `prompt: PROMPT` | `video: VIDEO`, `compare_video: VIDEO` | `gpu` |
@@ -326,7 +327,7 @@ C:\Python310\python.exe -m unittest studio_tests.test_tela_flow -v
 # 2. Все 13 операционных наборов тестов Studio + Workflow + Thermal + MCP + Flow
 C:\Python310\python.exe -m unittest studio_tests.test_tela_flow studio_tests.test_open_h3_regenerate studio_tests.test_thermal studio_tests.test_mcp_server studio_tests.test_task_queue studio_tests.test_structure_controls studio_tests.test_ref_image_size studio_tests.test_text_encoder_and_x2_vae studio_tests.test_accelerators studio_tests.test_hud_and_gallery studio_tests.test_motion_prompt studio_tests.test_chat_compat studio_tests.test_warm_server
 
-# 3. Загрузка всех 15 паков, 40 нод и 38 шаблонов в Python 3.12 (воркер Regenerate)
+# 3. Загрузка всех 15 паков, 41 ноды и 41 шаблона в Python 3.12 (воркер Regenerate)
 .\work\regenerate\python\python.exe -c "import sys; sys.path.insert(0, r'M:\Neyrosety\Tela_MiniMax-H3'); from tela_flow.registry import FlowRegistry; from tela_flow.templates import list_templates; r=FlowRegistry(); print('PACKS=', len(r.list_packs()), 'NODES=', len(r.list_nodes()), 'TEMPLATES=', len(list_templates(r)), 'ERRS=', r._load_errors)"
 
 # 4. Проверка JS-синтаксиса, отсутствия динамического innerHTML и целостности хранилища

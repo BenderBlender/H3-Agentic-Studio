@@ -1808,13 +1808,260 @@ TEMPLATES: dict[str, dict[str, Any]] = {
             "targets": ["export"],
         },
     },
-    "temporal_desmear_hyro_fast": {
-        "id": "temporal_desmear_hyro_fast",
-        "title": "Де-смир движения · Ступень 1: Draft #10 → HyRo34 V3 (быстро, реком., NC)",
+    "temporal_upscale_chrono_standard": {
+        "id": "temporal_upscale_chrono_standard",
+        "title": "★ Темпоральный апскейл + Стандартный 2K (по умолч.): Draft #10 → LMS Chrono → Tessera HQ6",
         "category": "Улучшение движения (De-Smear)",
         "recommended": True,
-        "description": "Быстрое устранение смаза 1-4-4-4 на 1× черновике: Draft #10 -> HyRo34 V3 (DopeRef + FlashGen + mask1x, ~7–9 мин, CC BY-NC 4.0) -> Экспорт. Далее можно подать bundle в Tessera HQ6 2K.",
-        "purpose": "Первый шаг эскалации для некоммерческих проектов: лучшее сохранение цвета, поз и вывесок (psnr_static 50.6 дБ, ΔE 3.47).",
+        "description": (
+            "Рекомендуемый полный конвейер по умолчанию для экшена, погонь, прыжков, драк и быстрых взмахов (Skill #12 · v2.1). "
+            "Убирает смаз 1-4-4-4 без ComfyUI и коммерческих ограничений: "
+            "1) сырой Draft #10 (без раннего LMS), "
+            "2) 1 проход `(Черновик) + (LMS Chrono)` (28.9 мин / 15 с вместо 40.4 мин): растяжение Chrono 1×–4× работает прямо внутри LMS "
+            "(TaoMate 1.0 + LMS 0.85 + ReTime 0.40 + H3-VAE-MT FP16), сохраняя резкость (ten_all +14.23%), ghost 0.3347 (#1) и отдачу рампы, "
+            "3) 2K Tessera HQ6 (с автофильтрацией референсов Qwen3-VL) -> Экспорт. "
+            "Для максимального качества переключите pipeline_mode на chrono_lms_chrono_hq (или шаблон temporal_upscale_chrono_hq)."
+        ),
+        "purpose": (
+            "Стандарт по умолчанию для любых сцен с быстрым движением: быстрее старой связки на 11.5 мин и не теряет резкость и тряску рампы. "
+            "Обычные спокойные черновики остаются на быстром LMS 1× (12.8 мин)."
+        ),
+        "systems": ["Draft #10 (raw)", "LMS Chrono (1 проход, коммерч.)", "Tessera HQ6 2K"],
+        "requirements": ["h3_draft", "temporal_desmear", "h3_regenerate", "core_inputs", "media_tools"],
+        "load": "Очень высокая (3 этапа)",
+        "speed": "Полная (15 с: ~28.9 м LMS Chrono + 2K)",
+        "graph": {
+            "schema": GRAPH_SCHEMA,
+            "id": "tpl_temporal_upscale_chrono_standard",
+            "title": "Draft #10 → LMS Chrono → Tessera HQ6 2K",
+            "revision": 1,
+            "nodes": {
+                "prompt": {"type": "input.prompt", "version": 1, "xy": [40, 80], "params": {"text": ""}, "inputs": {}},
+                "refs": {"type": "input.references", "version": 1, "xy": [40, 320], "params": {"files": []}, "inputs": {}},
+                "draft": {
+                    "type": "h3.draft",
+                    "version": 1,
+                    "xy": [400, 140],
+                    "params": {
+                        "profile": "turbo_8step_dynamic_cfg",
+                        "aspect": "16:9",
+                        "frames": 124,
+                        "seed": "24124",
+                        "sigma_refiner": True,
+                        "distance_attention": False,
+                        "lms_enhance": "off",
+                        "ref_image_size": "comfy_max",
+                    },
+                    "inputs": {"prompt": "prompt.text", "references": "refs.images"},
+                },
+                "chrono": {
+                    "type": "desmear.chrono_trigger",
+                    "version": 1,
+                    "xy": [800, 140],
+                    "params": {
+                        "pipeline_mode": "lms_chrono",
+                        "post_lms": "ours_taomate_ref",
+                        "lms_prompt_preset": "author_photo",
+                        "inject": 0.36,
+                        "retime_boost": 0.40,
+                        "ref_image_size": "h3_1_5mp",
+                        "emit_bundle": True,
+                        "save_compare": True,
+                        "seed": "24124",
+                    },
+                    "inputs": {"bundle": "draft.bundle"},
+                },
+                "tessera": {
+                    "type": "h3.tessera_refine",
+                    "version": 1,
+                    "xy": [1220, 140],
+                    "params": {
+                        "recipe": "tessera_lms_hq6",
+                        "knots": "",
+                        "seam_overlap": 96,
+                        "spatial_tile": "high_vram",
+                        "video_ref_crop": "per_tile",
+                        "dc_match": "frame",
+                        "frame_match": "dc_transient",
+                        "tile_ref_filter": "auto",
+                    },
+                    "inputs": {"bundle": "chrono.bundle"},
+                },
+                "export": {
+                    "type": "media.export",
+                    "version": 1,
+                    "xy": [1620, 140],
+                    "params": {"filename": "", "subfolder": "exports"},
+                    "inputs": {"video": "tessera.video"},
+                },
+            },
+            "targets": ["export"],
+        },
+    },
+    "temporal_upscale_chrono_hq": {
+        "id": "temporal_upscale_chrono_hq",
+        "title": "★ Темпоральный апскейл HQ (запасной): Draft #10 → Chrono v3 → LMS Chrono → 2K Tessera HQ6",
+        "category": "Улучшение движения (De-Smear)",
+        "recommended": True,
+        "description": (
+            "Запасной вариант для более высокого качества (Skill #12 · v2.1): сначала сырой Stage 1 черновик (#10, без LMS) "
+            "очищается через Chrono Trigger v3 (27.6 мин / 15 с), затем прогоняется LMS Chrono (28.8 мин / 15 с), "
+            "после чего масштабируется в 2K Tessera HQ6. Абсолютный #1 по всем метрикам резкости (lap_all +16.61%, ten_all +23.56%), "
+            "читаемости номеров/логотипов и тряске рампы (ramp_osc 111.9%, ramp_jerk 118.2%)."
+        ),
+        "purpose": (
+            "Для финальных экшен-кадров, где критичны мелкие надписи, номер, искры и щепки рампы (~56.5 мин / 15 с до 2K)."
+        ),
+        "systems": ["Draft #10 (raw)", "Chrono Trigger v3", "LMS Chrono", "2K Tessera HQ6"],
+        "requirements": ["h3_draft", "temporal_desmear", "h3_regenerate", "core_inputs", "media_tools"],
+        "load": "Очень высокая (3–4 прохода)",
+        "speed": "Долгая (15 с: ~56.5 мин до 2K)",
+        "graph": {
+            "schema": GRAPH_SCHEMA,
+            "id": "tpl_temporal_upscale_chrono_hq",
+            "title": "Draft #10 → Chrono v3 → LMS Chrono → 2K Tessera HQ6 (HQ)",
+            "revision": 1,
+            "nodes": {
+                "prompt": {"type": "input.prompt", "version": 1, "xy": [40, 80], "params": {"text": ""}, "inputs": {}},
+                "refs": {"type": "input.references", "version": 1, "xy": [40, 320], "params": {"files": []}, "inputs": {}},
+                "draft": {
+                    "type": "h3.draft",
+                    "version": 1,
+                    "xy": [400, 140],
+                    "params": {
+                        "profile": "turbo_8step_dynamic_cfg",
+                        "aspect": "16:9",
+                        "frames": 124,
+                        "seed": "24124",
+                        "sigma_refiner": True,
+                        "distance_attention": False,
+                        "lms_enhance": "off",
+                        "ref_image_size": "comfy_max",
+                    },
+                    "inputs": {"prompt": "prompt.text", "references": "refs.images"},
+                },
+                "chrono": {
+                    "type": "desmear.chrono_trigger",
+                    "version": 1,
+                    "xy": [800, 140],
+                    "params": {
+                        "pipeline_mode": "chrono_lms_chrono_hq",
+                        "post_lms": "ours_taomate_ref",
+                        "lms_prompt_preset": "author_photo",
+                        "inject": 0.36,
+                        "retime_boost": 0.40,
+                        "ref_image_size": "h3_1_5mp",
+                        "emit_bundle": True,
+                        "save_compare": True,
+                        "seed": "24124",
+                    },
+                    "inputs": {"bundle": "draft.bundle"},
+                },
+                "tessera": {
+                    "type": "h3.tessera_refine",
+                    "version": 1,
+                    "xy": [1220, 140],
+                    "params": {
+                        "recipe": "tessera_lms_hq6",
+                        "knots": "",
+                        "seam_overlap": 96,
+                        "spatial_tile": "high_vram",
+                        "video_ref_crop": "per_tile",
+                        "dc_match": "frame",
+                        "frame_match": "dc_transient",
+                        "tile_ref_filter": "auto",
+                    },
+                    "inputs": {"bundle": "chrono.bundle"},
+                },
+                "export": {
+                    "type": "media.export",
+                    "version": 1,
+                    "xy": [1620, 140],
+                    "params": {"filename": "", "subfolder": "exports"},
+                    "inputs": {"video": "tessera.video"},
+                },
+            },
+            "targets": ["export"],
+        },
+    },
+    "temporal_upscale_chrono_1x": {
+        "id": "temporal_upscale_chrono_1x",
+        "title": "★ Темпоральный апскейл 1× (по умолч.): Draft #10 → LMS Chrono (без 2K)",
+        "category": "Улучшение движения (De-Smear)",
+        "recommended": True,
+        "description": (
+            "Быстрый готовый воркфлоу темпорального апскейла в исходном разрешении 1× (Skill #12 · v2.1). "
+            "Запускает 1 проход `(Черновик) + (LMS Chrono)` (28.9 мин / 15 с вместо 40.4 мин): растяжение Chrono 1×–4× "
+            "работает прямо внутри LMS Enhance 1× (коммерчески чисто, `ten_all +14.23%`, `ghost 0.3347 #1`, "
+            "отдача рампы `ramp_res 4.799 #1`). Выдаёт готовый MP4, До|После и DraftBundle для 2K."
+        ),
+        "purpose": (
+            "Для быстрой проверки и публикации чёткого экшен-ролика в 1× (15 с: ~28.9 мин; 5 с: ~8–10 мин). "
+            "Для максимального качества переключите pipeline_mode на chrono_lms_chrono_hq (56.5 мин)."
+        ),
+        "systems": ["Draft #10 (raw)", "LMS Chrono (1 проход, коммерч.)"],
+        "requirements": ["h3_draft", "temporal_desmear", "core_inputs", "media_tools"],
+        "load": "Высокая (1 доп. проход 1×)",
+        "speed": "Средняя (5 с: ~8–10 мин; 15 с: ~28.9 мин)",
+        "graph": {
+            "schema": GRAPH_SCHEMA,
+            "id": "tpl_temporal_upscale_chrono_1x",
+            "title": "Draft #10 → LMS Chrono (1×)",
+            "revision": 1,
+            "nodes": {
+                "prompt": {"type": "input.prompt", "version": 1, "xy": [40, 80], "params": {"text": ""}, "inputs": {}},
+                "refs": {"type": "input.references", "version": 1, "xy": [40, 320], "params": {"files": []}, "inputs": {}},
+                "draft": {
+                    "type": "h3.draft",
+                    "version": 1,
+                    "xy": [400, 140],
+                    "params": {
+                        "profile": "turbo_8step_dynamic_cfg",
+                        "aspect": "16:9",
+                        "frames": 124,
+                        "seed": "24124",
+                        "sigma_refiner": True,
+                        "distance_attention": False,
+                        "lms_enhance": "off",
+                        "ref_image_size": "comfy_max",
+                    },
+                    "inputs": {"prompt": "prompt.text", "references": "refs.images"},
+                },
+                "chrono": {
+                    "type": "desmear.chrono_trigger",
+                    "version": 1,
+                    "xy": [800, 140],
+                    "params": {
+                        "pipeline_mode": "lms_chrono",
+                        "post_lms": "ours_taomate_ref",
+                        "lms_prompt_preset": "author_photo",
+                        "inject": 0.36,
+                        "retime_boost": 0.40,
+                        "ref_image_size": "h3_1_5mp",
+                        "emit_bundle": True,
+                        "save_compare": True,
+                        "seed": "24124",
+                    },
+                    "inputs": {"bundle": "draft.bundle"},
+                },
+                "export": {
+                    "type": "media.export",
+                    "version": 1,
+                    "xy": [1220, 140],
+                    "params": {"filename": "", "subfolder": "exports"},
+                    "inputs": {"video": "chrono.video"},
+                },
+            },
+            "targets": ["export"],
+        },
+    },
+    "temporal_desmear_hyro_fast": {
+        "id": "temporal_desmear_hyro_fast",
+        "title": "Де-смир (альт.) · Draft #10 → HyRo34 V3 (быстро, NC)",
+        "category": "Улучшение движения (De-Smear)",
+        "recommended": False,
+        "description": "Быстрое устранение смаза на коротких всплесках: Draft #10 (lms_enhance=off) -> HyRo34 V3 (DopeRef + FlashGen + mask1x, ~7.1–8.9 мин, CC BY-NC 4.0) -> Экспорт. Далее можно подать bundle в Tessera HQ6 2K.",
+        "purpose": "Альтернатива для некоммерческих сцен, где критичны цвет, позы и вывески (psnr_static 50.6 дБ, ΔE 3.47). По умолчанию используйте Chrono Trigger v3.",
         "systems": ["Draft #10", "HyRo34 V3", "DopeRef + FlashGen", "CC BY-NC 4.0"],
         "requirements": ["h3_draft", "temporal_desmear", "core_inputs", "media_tools"],
         "load": "Высокая (2 прохода)",
@@ -1838,6 +2085,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                         "seed": "24124",
                         "sigma_refiner": True,
                         "distance_attention": False,
+                        "lms_enhance": "off",
                         "ref_image_size": "comfy_max",
                     },
                     "inputs": {"prompt": "prompt.text", "references": "refs.images"},
@@ -1865,11 +2113,11 @@ TEMPLATES: dict[str, dict[str, Any]] = {
     },
     "temporal_desmear_derope_fast": {
         "id": "temporal_desmear_derope_fast",
-        "title": "Де-смир движения · Ступень 1: Draft #10 → MAINodes De-RoPE (быстро, искры / коммерч.)",
+        "title": "Де-смир движения · Ступень 1: Draft #10 → MAINodes De-RoPE (динамика / взмахи / коммерч.)",
         "category": "Улучшение движения (De-Smear)",
         "recommended": False,
-        "description": "Быстрое коммерчески допустимое устранение смаза: Draft #10 -> MAINodes De-RoPE (Pika FL2VA 3 шага, ~6–8 мин, +64% lap_motion, возможен сдвиг тона ΔE 10–12) -> Экспорт.",
-        "purpose": "Первый шаг эскалации для коммерческих проектов и сцен с искрами/брызгами/микрочастицами.",
+        "description": "Со-фаворит Ступени 1 (коммерч., ~6.3–8.1 мин): Draft #10 -> MAINodes De-RoPE (Pika FL2VA 3 шага, №1 на поперечном беге/взмахах L_raw +53.2% и искрах +64%, возможен сдвиг ΔE 9.4–11.7 и знаков) -> Экспорт.",
+        "purpose": "Первый шаг для поперечного бега, непрерывных взмахов реквизитом (флаг/меч/плащ), искр/брызг и всех коммерческих проектов.",
         "systems": ["Draft #10", "MAINodes De-RoPE", "Pika FL2VA", "Коммерч. H3"],
         "requirements": ["h3_draft", "temporal_desmear", "core_inputs", "media_tools"],
         "load": "Высокая (2 прохода)",
@@ -1893,6 +2141,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                         "seed": "24124",
                         "sigma_refiner": True,
                         "distance_attention": False,
+                        "lms_enhance": "off",
                         "ref_image_size": "comfy_max",
                     },
                     "inputs": {"prompt": "prompt.text", "references": "refs.images"},
@@ -1923,12 +2172,12 @@ TEMPLATES: dict[str, dict[str, Any]] = {
         "title": "Де-смир движения · Ступень 2: Draft #10 → Alex240z ReTime + 3D VAE (макс. качество)",
         "category": "Улучшение движения (De-Smear)",
         "recommended": True,
-        "description": "Эталон чистоты контуров (1-1-1-1): Draft #10 -> Alex240z ReTime + 3D Video-VAE roundtrip (~12.5–13 мин на ≤3 Мп рефов / ~26.5–29 мин на 6 рефах :max) -> Экспорт. Далее можно подать bundle в Tessera HQ6 2K.",
-        "purpose": "Второй шаг эскалации для 2D-мультипликации и сложного боя, когда Ступени 1 недостаточно. Переключите ref_image_size=h3_1_5mp для ускорения ×2.",
+        "description": "Эталон чистоты контуров (1-1-1-1): Draft #10 -> Alex240z ReTime + 3D Video-VAE roundtrip (~10.5 мин на 1.7 Мп, ~12.5–13.1 мин на 2.2 Мп / ~26.5–28.9 мин на 6 рефах :max) -> Экспорт. Далее можно подать bundle в Tessera HQ6 2K.",
+        "purpose": "Второй шаг эскалации для 2D-мультипликации и сцен, где нужны чистые контуры и точные цвет/фаза без дрейфа (№2 на L_raw, ΔE 5.17). Переключите ref_image_size=h3_1_5mp для ускорения ×2.",
         "systems": ["Draft #10", "ReTime 1-1-1-1", "Pika FL2VA", "3D VAE Roundtrip"],
         "requirements": ["h3_draft", "temporal_desmear", "core_inputs", "media_tools"],
         "load": "Очень высокая",
-        "speed": "Долгая (~12.5–29 мин на 5 с де-смира)",
+        "speed": "Долгая (~10.5–29 мин на 5 с де-смира)",
         "graph": {
             "schema": GRAPH_SCHEMA,
             "id": "tpl_temporal_desmear_retime_hq",
@@ -1948,6 +2197,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                         "seed": "24124",
                         "sigma_refiner": True,
                         "distance_attention": False,
+                        "lms_enhance": "off",
                         "ref_image_size": "comfy_max",
                     },
                     "inputs": {"prompt": "prompt.text", "references": "refs.images"},

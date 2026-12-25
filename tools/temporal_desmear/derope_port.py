@@ -782,12 +782,13 @@ def main() -> int:
         payload["audio"]["note"] = "draft has no audio stream: falling back to --audio generate"
     stage("audio_smear", t0)
 
+    extra = ["--window-frames", str(TELA_MAX_SINGLE_WINDOW_FRAMES), "--window-overlap", "22"] if over else []
     spec = common.RenderSpec(canvas=smeared_mp4, prompt=prompt_path, refs=list(a.ref), width=a.width,
                              height=a.height, frames=n_smear, knots=knots,
                              out=out / ("pass2_x0.mp4" if a.no_holds else "pass2_derope.mp4"),
                              audio=smeared_wav if smeared_wav else "generate", seed=a.seed,
                              checkpoint=ckpt, loras=loras, sampler=sampler, shift=shift,
-                             ref_image_size=a.ref_image_size)
+                             ref_image_size=a.ref_image_size, extra=extra)
     payload["profile"] = a.profile
     cmd = common.tela_command(spec)
     payload["tela"] = {"cmd": cmd, "lora": spec.loras, "sampler": spec.sampler, "shift": spec.shift,

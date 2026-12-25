@@ -165,6 +165,15 @@ After Stage 1 `FL2VA` draft generation, `tools/h3_lms_restore.py` (`ours_taomate
   1. **Time:** adds `+4..12 min` (`Ref2VA INT8` pass + `H3-VAE-MT FP16` decode; `+7.9 min` standalone / `+5.6 min` net before `Tessera HQ6`).
   2. **1-frame VHS/glitch effects:** causal `σ=0.90` refinement temporally blends ultra-short single-frame flashes/glitches with neighbor frames — apply post-effects *after* LMS, pick `author_lms` to preserve color flashes better than `canvas+ref`, or set LMS to `off` on pre-glitched footage.
 
+## Temporal Upscale (`Skill #12 · v2.1` — `LMS Chrono`, `--draft-temporal-upscale`)
+
+For fast-motion action shots (jumps, chases, fighting, waving props, ramp recoil), pass `--draft-temporal-upscale lms_chrono` (or pick **`LMS Chrono · default`** in Studio Basic/Pro, or use Tela Flow templates `temporal_upscale_chrono_standard` / `temporal_upscale_chrono_hq` / `temporal_upscale_chrono_1x`).
+
+- **Default for temporal upscale (`lms_chrono`, 1 pass):** runs adaptive Chrono `1×–4×` dilation (`362f → 1042f`) + `H3-Re-Time-v1 0.40` **directly inside `h3_lms_restore.py --chrono-trigger`** (`TaoMate 1.0 + LMS 0.85 + ReTime 0.40`, `H3-VAE-MT FP16`, commercial-clean). `15 s` car cliff-jump: **`28.9 min`** (vs `40.4 min` legacy chain), `ten_all +14.23%`, `ghost 0.3347 (#1)`, `hood_dL +0.34`, `ramp_res 4.799 (#1)`.
+- **HQ backup (`chrono_lms_chrono_hq`, 2 passes):** runs `Chrono Trigger v3` (`27.6 min`) → `LMS Chrono` (`28.8 min`) = **`56.5 min / 15 s`** (`#1` across all sharpness & ramp metrics: `lap_all +16.61%`, `ten_all +23.56%`, `lap_mot +17.68%`, `ten_mot +23.57%`, `ramp_osc 111.9%`).
+- **Raw `chrono_trigger`:** runs standalone `Chrono Trigger v3` (`27.6 min / 15 s`, QA `9.3/10`, `dE 6.26`) without LMS inside it. Do **not** chain ordinary un-dilated `LMS 1×` over `Chrono Trigger v3` (drops `lap_all` to `-9.89%` and kills `2–4f` ramp recoil).
+- **Regular calm drafts:** `DEFAULT_DRAFT_TEMPORAL_UPSCALE` stays `off`, so calm shots keep fast un-dilated `LMS 1×` (`~12.8 min / 15 s`).
+
 ## References
 
 - [NVIDIA Open H3 Regenerate 2K](https://github.com/NVlabs/Sana/tree/sol-engine/models/Open-H3-Regenerate-2K)

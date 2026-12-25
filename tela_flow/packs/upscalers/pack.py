@@ -328,6 +328,14 @@ def _compile_lms_restore(params: dict[str, Any], inputs: dict[str, Any], ctx: di
             errs.append(f"Не найден файл весов LMS Restore: {p}")
     if lms_w["mt_vae_optional"].is_file() and vae_decode in ("auto", "mt_fp16"):
         needed.append(lms_w["mt_vae_optional"])
+    chrono_on = bool(params.get("chrono_trigger", False))
+    if chrono_on:
+        retime_lora_p = resolve_v_models_root() / lms_r.RETIME_LORA_REL
+        for req_c in (lms_r.RETIME_TLA, retime_lora_p):
+            if not req_c.is_file():
+                errs.append(f"Не найден компонент Chrono Trigger для LMS Chrono: {req_c}")
+            else:
+                needed.append(req_c)
 
     gmode = preset_cfg["guide_mode"]
     if gmode == "inband_cond":
@@ -340,6 +348,7 @@ def _compile_lms_restore(params: dict[str, Any], inputs: dict[str, Any], ctx: di
     eff_audio_label = f"auto→{preset_cfg['audio_mode']}" if audio_mode == "auto" else audio_mode
     features = [
         make_feature("preset", f"LMS: {preset}", "on" if weights_ok else "missing"),
+        make_feature("chrono", "Chrono 1×–4×" if chrono_on else "Chrono off", "on" if chrono_on else "off"),
         make_feature("guide", eff_guide, "on"),
         make_feature("prompt", f"Промпт: {eff_prompt_preset}", "on"),
         make_feature("audio", f"Звук: {eff_audio_label}", "on" if audio_mode != "none" else "off"),
@@ -348,6 +357,11 @@ def _compile_lms_restore(params: dict[str, Any], inputs: dict[str, Any], ctx: di
         make_feature("budget", f"VRAM: {budget}", "auto"),
     ]
     warns: list[str] = [lms_r.DRAFT_LMS_WARNING_RU]
+    if chrono_on:
+        warns.append(
+            "★ LMS Chrono включён (Skill #12 v2.1): растяжение 1×–4× + H3-Re-Time-v1 0.40 прямо внутри LMS "
+            "(28.9 мин / 15 с вместо 40.4 мин, сохраняет резкость и тряску рампы)."
+        )
     if preset in ("author_lms", "author_lms_13"):
         warns.append(
             "💡 Пресет author_lms* использует TaoMate 1.0 + AddGuide + Canvas + audio=generate (s0=0.85, shift=6/6): "
@@ -356,6 +370,7 @@ def _compile_lms_restore(params: dict[str, Any], inputs: dict[str, Any], ctx: di
     return {
         "effective": {
             "preset": preset,
+            "chrono_trigger": chrono_on,
             "prompt_preset": eff_prompt_preset,
             "custom_prompt": custom_prompt,
             "audio_mode": audio_mode,
@@ -424,6 +439,8 @@ def _execute_lms_restore(params: dict[str, Any], inputs: dict[str, Any], ctx: An
         cmd.extend(["--lms-strength", f"{float(eff['lms_strength']):g}"])
     if eff["size_mode"] == "mp_059":
         cmd.extend(["--megapixels", "0.59"])
+    if eff.get("chrono_trigger"):
+        cmd.append("--chrono-trigger")
     env = ctx.make_env(extra={
         "TELA_MODELS": str(resolve_v_models_root()),
         "TELA_FLOW_EMBED_MP4": "0",
@@ -599,6 +616,13 @@ PACK = PackManifest(
                     ),
                 ),
                 WidgetSpec("seed", "text", "Seed", default="42"),
+                WidgetSpec(
+                    "chrono_trigger",
+                    "bool",
+                    "Chrono Trigger внутри LMS (LMS Chrono · 1×–4×)",
+                    default=False,
+                    help="Skill #12 v2.1: адаптивное растяжение 1×–4× + H3-Re-Time-v1 0.40 внутри LMS (28.9 мин/15 с, для быстрого экшена).",
+                ),
                 WidgetSpec("budget", "text", "VRAM Budget", default="18gb", section="advanced"),
                 WidgetSpec("gpu_limit", "int", "GPU Duty Limit %", default=80, min=10, max=100, step=5, section="advanced"),
             ),

@@ -3417,5 +3417,15 @@
   "Draft LMS Preset": "Draft LMS Preset",
   "Ours · canvas+ref (TaoMate + LMS 0.85)": "Ours · canvas+ref (TaoMate + LMS 0.85)",
   "Author Fixed · AddGuide (LMS 1.0, source color)": "Author Fixed · AddGuide (LMS 1.0, source color)",
-  "Author Fixed · AddGuide (LMS 1.3, max sharp)": "Author Fixed · AddGuide (LMS 1.3, max sharp)"
+  "Author Fixed · AddGuide (LMS 1.3, max sharp)": "Author Fixed · AddGuide (LMS 1.3, max sharp)",
+  "Temporal Upscale · Chrono Trigger v3": "Temporal Upscale · Chrono Trigger v3",
+  "Off (calm shots, faster)": "Off (calm shots, faster)",
+  "Chrono Trigger v3 (fast action / jumps / waves, default de-smear)": "Chrono Trigger v3 (fast action / jumps / waves, default de-smear)",
+  "Fixes 1-4-4-4 fast-motion smear on the raw draft BEFORE LMS 1× and 2K upscaling (~6.5–8.2 min / 5 s, ~27.8 min / 15 s, commercial-clean, zero white flashes).": "Fixes 1-4-4-4 fast-motion smear on the raw draft BEFORE LMS 1× and 2K upscaling (~6.5–8.2 min / 5 s, ~27.8 min / 15 s, commercial-clean, zero white flashes).",
+  "Temporal Upscale · LMS Chrono (v2.1)": "Temporal Upscale · LMS Chrono (v2.1)",
+  "Off (calm shots — fast LMS 1×, ~12.8 min / 15 s)": "Off (calm shots — fast LMS 1×, ~12.8 min / 15 s)",
+  "LMS Chrono · default (1 pass, ~28.9 min / 15 s)": "LMS Chrono · default (1 pass, ~28.9 min / 15 s)",
+  "Chrono + LMS Chrono HQ · backup (2 passes, ~56.5 min / 15 s)": "Chrono + LMS Chrono HQ · backup (2 passes, ~56.5 min / 15 s)",
+  "Chrono Trigger v3 raw (no LMS, ~27.6 min / 15 s)": "Chrono Trigger v3 raw (no LMS, ~27.6 min / 15 s)",
+  "Default temporal upscale runs Chrono 1×–4× inside LMS (single pass, preserves sharpness and ramp shake). HQ runs Chrono v3 then LMS Chrono. Calm drafts stay fast at LMS 1×.": "Default temporal upscale runs Chrono 1×–4× inside LMS (single pass, preserves sharpness and ramp shake). HQ runs Chrono v3 then LMS Chrono. Calm drafts stay fast at LMS 1×."
 }

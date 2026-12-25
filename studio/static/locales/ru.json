@@ -3417,5 +3417,15 @@
   "Draft LMS Preset": "Пресет LMS 1×",
   "Ours · canvas+ref (TaoMate + LMS 0.85)": "Ours · canvas+ref (TaoMate + LMS 0.85)",
   "Author Fixed · AddGuide (LMS 1.0, source color)": "Author Fixed · AddGuide (LMS 1.0, цвет исходника)",
-  "Author Fixed · AddGuide (LMS 1.3, max sharp)": "Author Fixed · AddGuide (LMS 1.3, макс. резкость)"
+  "Author Fixed · AddGuide (LMS 1.3, max sharp)": "Author Fixed · AddGuide (LMS 1.3, макс. резкость)",
+  "Temporal Upscale · Chrono Trigger v3": "Темпоральный апскейл · Chrono Trigger v3",
+  "Off (calm shots, faster)": "Выкл. (спокойные сцены, быстрее)",
+  "Chrono Trigger v3 (fast action / jumps / waves, default de-smear)": "Chrono Trigger v3 (экшен / прыжки / взмахи, по умолч.)",
+  "Fixes 1-4-4-4 fast-motion smear on the raw draft BEFORE LMS 1× and 2K upscaling (~6.5–8.2 min / 5 s, ~27.8 min / 15 s, commercial-clean, zero white flashes).": "Убирает смаз быстрых движений 1-4-4-4 на сыром черновике ДО LMS 1× и 2K (~6.5–8.2 мин / 5 с, ~27.8 мин / 15 с, коммерч. чистый, ноль белых пятен).",
+  "Temporal Upscale · LMS Chrono (v2.1)": "Темпоральный апскейл · LMS Chrono (v2.1)",
+  "Off (calm shots — fast LMS 1×, ~12.8 min / 15 s)": "Выкл. (спокойные сцены — быстрый LMS 1×, ~12.8 мин / 15 с)",
+  "LMS Chrono · default (1 pass, ~28.9 min / 15 s)": "LMS Chrono · по умолч. (1 проход, ~28.9 мин / 15 с)",
+  "Chrono + LMS Chrono HQ · backup (2 passes, ~56.5 min / 15 s)": "Хроно + LMS Chrono HQ · запасной (2 прохода, ~56.5 мин / 15 с)",
+  "Chrono Trigger v3 raw (no LMS, ~27.6 min / 15 s)": "Chrono Trigger v3 сырой (без LMS, ~27.6 мин / 15 с)",
+  "Default temporal upscale runs Chrono 1×–4× inside LMS (single pass, preserves sharpness and ramp shake). HQ runs Chrono v3 then LMS Chrono. Calm drafts stay fast at LMS 1×.": "По умолчанию: растяжение Chrono 1×–4× прямо внутри LMS (1 проход, сохраняет резкость и тряску рампы). HQ: Chrono v3, затем LMS Chrono. Спокойные черновики остаются на быстром LMS 1×."
 }

@@ -6,8 +6,9 @@
 
 | Файл | Python | Назначение |
 |---|---|---|
-| `tools/temporal_desmear_runner.py` | 3.10 / 3.12 | Единый pure-stdlib раннер и реестр (`status`, `systems`, `run`): лестница эскалации, авто-`tpad`/`apad` + trim, авто-поиск `.safetensors` или `bin_retime/tela_retime.exe encode`, сборка `DRAFT_BUNDLE` для `Tessera HQ6`, `--save-compare` |
-| `tela_flow/packs/temporal_desmear/pack.py` | 3.10 / 3.12 | Пак Tela Flow (`desmear.hyro_v3`, `desmear.derope`, `desmear.retime`) + 3 шаблона (`15/40/38`) |
+| `tools/temporal_desmear_runner.py` | 3.10 / 3.12 | Единый pure-stdlib раннер (`DEFAULT_SYSTEM="chrono_trigger"`): авто-`tpad`/`apad` + trim, авто-`encode`, цепочка `--post-lms ours_taomate_ref`, сборка `DRAFT_BUNDLE` для `Tessera HQ6`, `--save-compare` |
+| `tools/temporal_desmear/chrono_port.py` & `chrono_oracle.py` | 3.12 / 3.10 | **★ `Chrono Trigger v3` (по умолчанию, QA `9.3/10`):** 8-DOF Homography, гистерезисная маска объекта (`1×–3×`, `close_px=65`), `whip-pan` гистерезис, `Pika 1.0 + ReTime 0.40` + `in-DiT 4D spatial mask` (`inject=0.36`), 4-полосный `temporal-bilateral Local Lab Lock`, `INTER_CUBIC` DIS-сведение швов, `H3-VAE-MT FP16` |
+| `tela_flow/packs/temporal_desmear/pack.py` | 3.10 / 3.12 | Пак Tela Flow (`v2.0`, **`15/41/40`**): `desmear.chrono_trigger` + `desmear.hyro_v3`, `desmear.derope`, `desmear.retime` + готовые шаблоны `temporal_upscale_chrono_standard` и `temporal_upscale_chrono_1x` |
 | `common.py` | 3.12 | Параметризованный запуск `tela*.exe`, `ref_args(:max)`, `load_latent`, `mux`, `extract_audio` (с авто-тишиной для немых MP4), `env()` |
 | `retime_port.py` | 3.12 | Порт **Alex240z `ComfyUI-H3-ReTime`** (`author_pika` 4 ш., `SplitSigmasDenoise(round)` с `--denoise 1.0`, `ostris fp16`, нормализация `retime_roundtrip_latent.safetensors` в 4D + `metadata`, выходы `raw_perframe` / `flow_bilateral` / `vae_roundtrip`) |
 | `stabilize_retime.py` | 3.10 | Автономный порт `H3TemporalStabilizer` (`flow_bilateral` по оптическому потоку) |
@@ -16,7 +17,7 @@
 | `derope_port.py` | 3.12 | Порт **MAINodes `Motion Lab / De-RoPE`** (`H3JerkOracle value_d3`, `TimeSmear`, `AudioSmear`, `ExactRecover`, `--profile author_pika`, `--no-holds` для `X0`) |
 | `metrics.py` | 3.10 | Метрики `lap_motion`, `lap_fast`, `ten_motion`, `lap_static`, `warp_err`, `ghost`, `flicker_static`, `psnr_static`, `dE_full` + генерация `peaks.jpg` |
 | `build_report.py` | 3.10 | Сборка `Compare.html`, `Compare_Blind.html`, `key.json`, `tables.md` и `grid_*.mp4` (`utf-8-sig`) |
-| `tests/test_derope.py`, `tests/test_hyro.py` | 3.12 | `20/20` модульных тестов (`unittest discover`) |
+| `tests/test_chrono.py`, `tests/test_derope.py`, `tests/test_hyro.py` | 3.12 / 3.10 | `42/42` модульных тестов (`unittest discover`, `22` теста в `test_chrono.py`) |
 
 Проверка тестов:
 ```powershell

@@ -235,3 +235,17 @@
   3. **`De-RoPE` / `X0`** — высокая сырая резкость ценой `ΔE 10–12`, подмены дорожного знака (`f68/f93`) и сдвига поз (`D_lms f61`, `X0 f47`).
   4. **Отчёт и интерактивные сравнения:** `V:\Tela_Output\Sessions\2026-12-24\001_temporal_desmear_compare\{REPORT.html,REPORT.md,Compare.html,Compare_Blind.html,key.json,tables.md,grid_*.mp4}`.
   5. **Вынесено в отдельный скилл #12:** [`../../12_temporal_desmear/SKILL.md`](../../12_temporal_desmear/SKILL.md) (матрица, грабли, шаблоны запуска, 1:1 кропы и PDF-гайд).
+
+## O. Разработка, 3-цикловая оптимизация и 5-наборный бенчмарк `Tela Chrono` (`30/30`, включая флаг `L_raw`, `2026-12-25`)
+
+- **Статус:** **завершено (`30/30` роликов, `Bad count: 0`), 100% коммерчески чистые веса (без `CC BY-NC 4.0`), дефолты `tela`, Studio, MCP и Tela Flow не менялись.** Боевой `bin/tela.exe` не тронут (SHA256 `8DFF04371D6B59DC5D94ADA408DBA017B42EE9D10200F6E1F96CEA77FA0FCF30`).
+- **Финальная архитектура (`tools/temporal_desmear/chrono_port.py` + `chrono_oracle.py` v2):** `dilate` (`1×..4×`, кап `362f` в 1 окне H3) + камеро-компенсированная 4D-маска (`res_p98`, 3-кадровое объединение траекторий, `DD Soft 0.08`, `mask_token_align=on`, заморозка `1×`-токенов и фона) + `FL2VA INT8 + Pika FL2VA 1.0:branch + H3-Re-Time-v1 0.45:branch` (`lcm`, `shift 12/3`, `inject=0.40`, `Spark OFF`, рефы `h3_1_5mp`) + `int8:bf16` декод (`3.6×` быстрее `mt_fp16`) + `rec_center` + вклейка движущегося переднего плана поверх Pass-1.
+- **Эволюция циклов (на `L_raw, R_raw, D_raw`):**
+  1. **Цикл 1 (`9/9`):** `dilate` (`8.2–10.5 м`) уверенно победил `burst` (`9.0–14.2 м`) и `vargrid` (`8.6–12.5 м`); `rec_center` побил `rec_first`.
+  2. **Цикл 2 (`9/9`):** `int8:bf16` ускорил декод `98.8 → 27.6 с` без потери резкости; `linear` отклонён (`ghost 0.38`); `H3-Re-Time-v1 0.45` убрал белую кромку на туфле `L_raw f59`.
+  3. **Цикл 3 (`6/6`):** `rt045_j40` (`inj=0.40, dd_soft=0.08`) выиграл `11/12` метрик верности у `inj=0.48` и убрал двойной шов на кармане `D_raw f61`; `rt045_d50` (`5.3–7.2 м`, `denoise=0.50`) оставлен быстрой опцией.
+- **Средние по 5 наборам (`R_raw`, `R_lms`, `D_raw`, `D_lms`, `L_raw`):**
+  - **`Tela Chrono`:** **`+59.8%` `lap_m`**, **`+44.8%` `ten_m` (№1)**, **`ghost=0.253` (№1 резк.)**, **`flicker=1.58` (№1 резк.)**, **`psnr_static=40.87 dB` (№1)**, **`ΔE=3.97` (№1)**, **`8.00 мин`** (`R_raw 7.1 м`, `R_lms 8.4 м`, `D_raw 9.4 м`, `D_lms 8.9 м`, `L_raw 6.3 м`).
+  - Для сравнения: `HyRo34 V3` (`+13.9% / +14.0% / 38.66 dB / ΔE 4.93 / 8.10 м`, `CC BY-NC 4.0`), `ReTime` (`-12.0% / -0.2% / 37.60 dB / ΔE 4.66 / 18.29 м`), `De-RoPE` (`+61.9% / +39.0% / 30.95 dB / ΔE 10.62 / 7.18 м`).
+  - **Честная оговорка:** 1-кадровая вспышка искр на `R_raw/R_lms f85` приглушается `Pika` на `4×`-повторах.
+- **Артефакты на `V:`:** `V:\Tela_Output\Sessions\2026-12-24\001_temporal_desmear_compare\{REPORT_CHRONO.html,REPORT_CHRONO.md,Compare_All6.html,Compare_Blind_All6.html,key_all6.json,tables_all6.md,grid6_*.mp4}` + зеркало `V:\Tela_Output\Sessions\2026-12-25\001_lateral_wave_desmear\runs\L_raw\chrono\`.

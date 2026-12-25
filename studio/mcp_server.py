@@ -615,6 +615,12 @@ MCP_TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "type": "boolean", "default": DEFAULT_DRAFT_DISTANCE_ATTENTION,
                     "description": "Enable Distance Attention for the first two Turbo draft steps. Off by default. The 2K pass always runs without it.",
                 },
+                "draft_temporal_upscale": {
+                    "type": "string",
+                    "enum": ["off", "lms_chrono", "chrono_lms_chrono_hq", "chrono_trigger"],
+                    "default": "off",
+                    "description": "Temporal upscaler mode (Skill #12 v2.1) for fast-motion 1-4-4-4 smear removal. off (default for calm drafts, fast un-dilated LMS 1x ~12.8 min / 15 s); lms_chrono (default for temporal upscale: single-pass Chrono 1x-4x inside LMS, ~28.9 min / 15 s, preserves sharpness and ramp shake); chrono_lms_chrono_hq (HQ backup: 2-pass Chrono v3 -> LMS Chrono, ~56.5 min / 15 s, #1 sharpness/details); chrono_trigger (raw Chrono v3 + optional standard LMS).",
+                },
                 "draft_lms_enhance": {
                     "type": "string",
                     "enum": list(get_args(DraftLmsMode)),
@@ -1189,6 +1195,9 @@ def _handle_submit_video(bridge: McpBridge, args: dict[str, Any]) -> dict[str, A
         if start_sigma not in SCHEDULES:
             raise ValueError("Unsupported Regenerate starting sigma")
         payload["regenerate_start_sigma"] = start_sigma
+    draft_temporal_upscale = _optional_enum(args, "draft_temporal_upscale", ("off", "lms_chrono", "chrono_lms_chrono_hq", "chrono_trigger"))
+    if draft_temporal_upscale is not None:
+        payload["draft_temporal_upscale"] = draft_temporal_upscale
     draft_lms_enhance = _optional_enum(args, "draft_lms_enhance", get_args(DraftLmsMode))
     if draft_lms_enhance is not None:
         payload["draft_lms_enhance"] = draft_lms_enhance
@@ -1583,14 +1592,17 @@ def create_mcp_app(
                         "knowledge_base\\10_ref2va_scene_injection_and_glitch\\SKILL.md. "
                         "For Mannequin Master staging transfer (#00B140 mannequins -> v4fl_marked + LMS 1x), read "
                         "knowledge_base\\11_mannequin_master\\SKILL.md. "
-                        "For fast-motion temporal de-smear (no ComfyUI; unified runner tools\\temporal_desmear_runner.py, "
-                        "Studio /api/temporal-desmear/systems & /api/generate/temporal-desmear, Flow nodes desmear.hyro_v3 / "
-                        "desmear.derope / desmear.retime, demos at V:\\Tela_Output\\Knowledge_Base_Demos\\12_temporal_desmear\\), "
-                        "read knowledge_base\\12_temporal_desmear\\SKILL.md and follow the two-step escalation rule at 1x BEFORE 2K Tessera HQ6: "
-                        "Step 1 fast (~6-9 min / 5 s): offer HyRo34 V3 first (non-commercial CC BY-NC 4.0, best color/pose/sign fidelity) "
-                        "or MAINodes De-RoPE (commercial-ok per H3 license, sharpest sparks/particles, note dE 10-12 drift); "
-                        "Step 2 max quality (~12-29 min / 5 s): escalate to Alex240z ReTime 1-1-1-1 + vae_roundtrip with upfront time warning "
-                        "(ref_image_size=h3_1_5mp cuts 6-ref runtime ~2x). "
+                        "For fast-motion temporal upscale / de-smear (no ComfyUI; unified runner tools\\temporal_desmear_runner.py, "
+                        "Studio /api/temporal-desmear/systems & /api/generate/temporal-desmear, Flow nodes desmear.chrono_trigger / "
+                        "desmear.hyro_v3 / desmear.derope / desmear.retime / upscale.lms_restore(chrono_trigger), Flow templates "
+                        "temporal_upscale_chrono_standard, temporal_upscale_chrono_hq & temporal_upscale_chrono_1x, demos at "
+                        "V:\\Tela_Output\\Knowledge_Base_Demos\\12_temporal_desmear\\), read knowledge_base\\12_temporal_desmear\\SKILL.md (v2.1): "
+                        "DEFAULT for temporal upscale is `(Draft) + (LMS Chrono)` (`lms_chrono`, single-pass h3_lms_restore.py --chrono-trigger, "
+                        "commercial-clean, ~28.9 min / 15 s vs 40.4 min, preserves sharpness & ramp recoil). HQ backup is "
+                        "`Chrono Draft + (LMS Chrono)` (`chrono_lms_chrono_hq`, 2-pass, ~56.5 min / 15 s, #1 on all sharpness & ramp metrics). "
+                        "Regular calm drafts stay on fast un-dilated LMS 1x (`off`, ~12.8 min / 15 s). "
+                        "Raw `chrono_trigger` (27.6 min, QA 9.3/10) and alternatives (MAINodes De-RoPE, HyRo34 V3 CC BY-NC 4.0, "
+                        "Alex240z ReTime 1-1-1-1 + vae_roundtrip) remain selectable. "
                         "To create a new skill folder, follow knowledge_base\\HOW_TO_ADD_SKILL.md. "
                         "For Studio & prompt guides, read studio\\AGENTS.md, studio\\PROMPT_GUIDES.md, "
                         "and docs\\TELA_FLOW_AGENT_GUIDE.md."

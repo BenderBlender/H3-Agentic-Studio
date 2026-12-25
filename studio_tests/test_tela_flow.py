@@ -1216,7 +1216,7 @@ class TelaFlowCoreTests(unittest.TestCase):
 
         reg = FlowRegistry()
         self.assertEqual(len(reg.list_packs()), 15)
-        self.assertEqual(len(reg.list_nodes()), 40)
+        self.assertEqual(len(reg.list_nodes()), 41)
         self.assertEqual(reg._load_errors, {})
 
         # Verify new MaskVidExperiments standalone CPU nodes compile cleanly
@@ -1241,7 +1241,7 @@ class TelaFlowCoreTests(unittest.TestCase):
         self.assertEqual(unc["errors"], [])
 
         tpls = list_templates(reg)
-        self.assertEqual(len(tpls), 38)
+        self.assertEqual(len(tpls), 41)
         for tid in ("desmear.hyro_v3", "desmear.derope", "desmear.retime"):
             spec = reg.get_node(tid)
             self.assertIsNotNone(spec, f"Missing node {tid}")

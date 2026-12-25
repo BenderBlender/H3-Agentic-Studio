@@ -5,8 +5,10 @@
    - **Не трогайте** `bin\tela.exe` и `bin\tela.dll` (контроль: SHA256 `bin\tela.exe` = `8DFF04371D6B59DC5D94ADA408DBA017B42EE9D10200F6E1F96CEA77FA0FCF30`).
    - Перед сборкой всегда прогоняйте `python3 scripts/perf_lint.py` (`0` нарушений).
 2. **Python-окружения и тесты:**
-   - `tools/temporal_desmear/tests/` (`20/20` unit-тестов) и порты запускайте через `work\regenerate\python\python.exe -B`.
+   - `tools/temporal_desmear/tests/` (`42/42` unit-тестов: `test_chrono.py` `22` + `test_derope.py` + `test_hyro.py`) и порты запускайте через `work\regenerate\python\python.exe -B`.
+   - `studio_tests/test_h3_lms_restore.py` (`6/6`, `--chrono-trigger`), `studio_tests/test_temporal_desmear.py` (`5/5`) и `studio_tests/test_tela_flow.py` (`15/41/41`) запускайте через `C:\Python310\python.exe -B`.
    - `stabilize_retime.py`, `metrics.py`, `build_report.py` запускайте через `C:\Python310\python.exe -B`.
+   - Помните: `H3-Re-Time-v1.safetensors` содержит non-block LoRA linears — в `h3_lms_restore.py --chrono-trigger` рендер DiT идёт через `bin_retime\tela_retime.exe` (`--quant vae-video-dec=int8:bf16`), а декод — через `bin\tela.exe decode` с `H3-VAE-MT FP16`.
    - Не импортируйте и не запускайте ComfyUI ни в одном модуле `tools/temporal_desmear/`.
 3. **Инварианты реализации:**
    - В `retime_port.py` сохраняйте Python-предрасчёт `SplitSigmasDenoise(round)` с передачей `--denoise 1.0` (защита от перезаписи `--knots` в `engine/inpaint.cpp::denoise_sigmas()`).

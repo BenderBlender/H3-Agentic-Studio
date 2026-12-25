@@ -20,9 +20,9 @@
   <br><sub><i>Кадр 2K (2688×1152) · Tessera HQ6 + Qwen3-VL AutoTileRefs + Draft LMS Enhance 1× + H3-VAE-MT FP16 · RTX 4090</i></sub>
 </p>
 
-| <div align="center">2688×1152</div> | <div align="center">1-1-1-1 / 4×</div> | <div align="center">5 / 5 (0f)</div> | <div align="center">15 · 40 · 38</div> |
+| <div align="center">2688×1152</div> | <div align="center">28.9 мин / 15 с</div> | <div align="center">+23.6%</div> | <div align="center">15 · 41 · 41</div> |
 |:---:|:---:|:---:|:---:|
-| Честный 2K в **Tessera HQ6**<br><sub>0 клонов · +23.7% фасад от LMS 1×</sub> | **Temporal Desmear** без ComfyUI<br><sub>ReTime · HyRo34 V3 · De-RoPE</sub> | Точность склеек **Mannequin Master**<br><sub>сетка `5+17k` · `12/12` на 15 сек</sub> | Паков · нод · готовых шаблонов<br><sub>в нодовом редакторе Flow</sub> |
+| Честный 2K в **Tessera HQ6**<br><sub>0 клонов · +23.7% фасад от LMS 1×</sub> | Дефолт **`(Draft)+(LMS Chrono)`**<br><sub>1 проход · `ghost #1` · `ramp_res #1`</sub> | **HQ `Chrono + (LMS Chrono)`**<br><sub>`ten_all #1` · читаемый `R A 125`</sub> | Паков · нод · готовых шаблонов<br><sub>в нодовом редакторе Flow</sub> |
 
 ---
 
@@ -62,9 +62,9 @@
       <sub>3D-фигурка превращена в живую хоррор-засаду с контровым светом и V/H/S-глитчем</sub>
     </td>
     <td width="50%" align="center">
-      <img src="knowledge_base/12_temporal_desmear/examples/03_D_raw_peaks.jpg" width="100%" alt="Temporal Desmear Peak Motion"><br>
-      <b>Де-смир быстрых движений (`Temporal Desmear`)</b><br>
-      <sub>Убирает 1-4-4-4 смаз на прыжках и ударах без ComfyUI: карман, контуры, знаки</sub>
+      <img src="docs/assets/showcase/card_cliff_jump_lms_chrono_hq.jpg" width="100%" alt="Temporal Upscale Chrono + LMS Chrono HQ"><br>
+      <b>Темпоральный апскейл `LMS Chrono` (`v2.1`, 15&nbsp;сек)</b><br>
+      <sub>Прыжок со скалы без смаза: **`+23.6% ten_all`**, `ghost #1` и живая отдача рампы</sub>
     </td>
   </tr>
 </table>
@@ -93,23 +93,31 @@
 
 ---
 
-### 02 · Устранение темпорального смаза без ComfyUI: `Temporal Desmear` (`#12`)
+### 02 · Темпоральный апскейл без ComfyUI: `LMS Chrono` & `Chrono Trigger v3` (`#12 v2.1`)
 
-Причинный 3D Video-VAE MiniMax-H3 сжимает 4 кадра в один латент (`1-4-4-4`), размывая быстрые удары, прыжки и кувырки. Новый автономный пакет ([`knowledge_base/12_temporal_desmear/`](knowledge_base/12_temporal_desmear/SKILL.md), [`tools/temporal_desmear_runner.py`](tools/temporal_desmear_runner.py), [`.agents/skills/temporal-desmear/`](.agents/skills/temporal-desmear/SKILL.md)) чинит смаз **до 2K-апскейла** по чёткой 2-ступенчатой лестнице:
+Причинный 3D Video-VAE MiniMax-H3 сжимает 4 кадра в один латент (`1-4-4-4`), размывая быстрые удары, прыжки, флаги и вибрацию рампы. Новый автономный пакет **`v2.1`** ([`knowledge_base/12_temporal_desmear/`](knowledge_base/12_temporal_desmear/SKILL.md), [`tools/temporal_desmear_runner.py`](tools/temporal_desmear_runner.py), [`.agents/skills/temporal-desmear/`](.agents/skills/temporal-desmear/SKILL.md)) решает задачу **до 2K-апскейла** — без переупаковки в 4 к./токен:
 
-| Ступень | Порт / Нода Flow | Время (`5с`) | Результат | Лицензия |
-|:---:|---|---:|---|---|
-| **1 · Быстрая** | **`HyRo34 V3`** (`desmear.hyro_v3`) | **`~6–9 мин`** (`DiT ~1.6м`) | `+15.5% lap_motion`, **`psnr_static 50.6 dB`**, `ΔE 3.47`, идеально держит знаки и позы | `CC BY-NC 4.0` *(некоммерч.)* |
-| **1 · Быстрая** | **`MAINodes De-RoPE`** (`desmear.derope`) | **`~6–8 мин`** | **`+64.0% lap_motion`** (искры/брызги), сдвиг тона `ΔE 10–12` | Коммерч. (база H3) |
-| **2 · Эталон** | **`Alex240z ReTime 1-1-1-1`** (`desmear.retime`) | **`~12–29 мин`** | Самые чистые 2D-контуры, `0` подмен знаков, `ΔE 4.53`, `vae_roundtrip` (`h3_1_5mp` `×2` быстрее) | MIT (коммерч.) |
+| Режим (`--draft-temporal-upscale`) | Время (`15 с`) | `lap_all` | `ten_all` | `ghost` ↓ | `ramp_res` | Лицензия / роль |
+|---|---:|---:|---:|---:|---:|---|
+| **★ Дефолт: `(Черновик) + (LMS Chrono)`** | **`28.9 мин`** | `+5.21%` | `+14.23%` | **`0.3347 (#1)`** | **`4.799 (#1)`** | Коммерч. · **1 проход** *(−11.5 мин)* |
+| **★ HQ: `Хроно + (LMS Chrono)`** | **`56.5 мин`** | **`+16.61% (#1)`** | **`+23.56% (#1)`** | `0.3363` | `4.403` | Коммерч. · **2 прохода** · `R A 125` |
+| `Chrono Trigger v3` *(сырой)* | `27.6 мин` | `+5.58%` | `+10.58%` | `0.3362` | `4.578` | Коммерч. · QA `9.3/10` |
+| Быстрый **`LMS 1×`** *(спокойные сцены)* | **`12.8 мин`** | — | — | — | — | Коммерч. · без растяжения |
 
-- Работает с **любым `.mp4`** (авто-`tpad/apad`, нативный `encode` и обрезка назад до точного `N`), 3 шаблона в Flow (`desmear.*`), карточка в Studio и API `/api/temporal-desmear/*`.
+- **Почему работает:** `Chrono 1×–4×` (`362 → 1042f`) выполняется **внутри** прохода `LMS` (`h3_lms_restore.py --chrono-trigger`, `TaoMate 1.0 + LMS 0.85 + ReTime 0.40 + H3-VAE-MT FP16`), поэтому резкость и `2–4f` отдача рампы не гасятся.
+- **Альтернативы (вручную под задачу):** **`HyRo34 V3`** (`~6–9 мин`, **`CC BY-NC 4.0`** некоммерч., `psnr_static 50.6 dB`), **`MAINodes De-RoPE`** (`~6–8 мин`, коммерч., макс. искры, `ΔE 10–12`), **`Alex240z ReTime 1-1-1-1`** (MIT, эталон плоской 2D-анимации, `h3_1_5mp` `×2`).
+- **Интеграция:** Flow (`15/41/41`: `desmear.chrono_trigger` + чекбокс `chrono_trigger` на `upscale.lms_restore` + 3 шаблона `temporal_upscale_chrono_*`), вкладка Video и карточка **Skill #12** в Studio (`/api/temporal-desmear/*`), а также [пособие выбора `AGENT_DECISION_PLAYBOOK.md`](knowledge_base/12_temporal_desmear/guides/AGENT_DECISION_PLAYBOOK.md).
 
-| Реализм: искры, перчатка и дорожный знак (`f68/f85/f93`) | 2D-анимация: карман комбинезона и контуры (`f47/f61`) |
+| 4-вариантная абляция (`f48/f86/f174/f337`): `R A 125`, искры и `KÄRCHER` | Контроль тряски деревянной рампы (`f237..f245`) |
 |:---:|:---:|
-| <img src="knowledge_base/12_temporal_desmear/examples/01_R_raw_peaks.jpg" width="100%" alt="Temporal Desmear realistic fight peaks"> | <img src="knowledge_base/12_temporal_desmear/examples/03_D_raw_peaks.jpg" width="100%" alt="Temporal Desmear 2D animation peaks"> |
+| <img src="knowledge_base/12_temporal_desmear/examples/09_cliff_jump_lms_chrono_ablation.jpg" width="100%" alt="LMS Chrono 4-variant crop ablation"> | <img src="knowledge_base/12_temporal_desmear/examples/10_cliff_jump_ramp_shake_strip.jpg" width="100%" alt="Cliff jump ramp recoil strip"> |
+| <sub><b>3-я строка (`HQ`):</b> читаемый номер `R A / 125`, яркие искры и чёткий `KÄRCHER`.</sub> | <sub>Живая `2–4f` отдача рампы сохранена вместо размытия обычного `LMS 1×`.</sub> |
 
-▶ **Демо-видео (сетки сравнения):** [`demo_temporal_desmear_2d.mp4` (2.1 MB)](docs/assets/demo_temporal_desmear_2d.mp4) · [`demo_temporal_desmear_real.mp4` (1.4 MB)](docs/assets/demo_temporal_desmear_real.mp4)
+| Поперечный флаг (`L_raw`): чёткие клетки и древко | 2D-анимация: карман комбинезона и контуры (`f47/f61`) |
+|:---:|:---:|
+| <img src="knowledge_base/12_temporal_desmear/examples/07_L_raw_peaks.jpg" width="100%" alt="Temporal Desmear waving flag peaks"> | <img src="knowledge_base/12_temporal_desmear/examples/03_D_raw_peaks.jpg" width="100%" alt="Temporal Desmear 2D animation peaks"> |
+
+▶ **Демо-видео:** [`demo_lms_chrono_4way.mp4` (7.5 MB)](docs/assets/demo_lms_chrono_4way.mp4) · [`demo_lms_chrono_hq_cliff.mp4` (6.7 MB)](docs/assets/demo_lms_chrono_hq_cliff.mp4) · [`demo_temporal_desmear_flag.mp4` (3.7 MB)](docs/assets/demo_temporal_desmear_flag.mp4) · [`demo_temporal_desmear_2d.mp4` (2.1 MB)](docs/assets/demo_temporal_desmear_2d.mp4) · [`demo_temporal_desmear_real.mp4` (1.4 MB)](docs/assets/demo_temporal_desmear_real.mp4)
 
 ---
 
@@ -202,25 +210,31 @@
 <details open>
 <summary><b>Смотреть демо прямо на GitHub (раскройте или кликните по ссылкам выше)</b></summary>
 
-**1 · Mannequin Master v2.3 — Сетка 3×2 всех вариантов боя (Dragons Forever)**
+**1 · `LMS Chrono` v2.1 — 4-Way: Chrono v3 vs old Chrono+LMS 1× vs HQ vs Default (15s)**
+https://github.com/BenderBlender/H3-Agentic-Studio/raw/main/docs/assets/demo_lms_chrono_4way.mp4
+
+**2 · `Chrono Draft + (LMS Chrono)` HQ — Прыжок со скалы (15s)**
+https://github.com/BenderBlender/H3-Agentic-Studio/raw/main/docs/assets/demo_lms_chrono_hq_cliff.mp4
+
+**3 · Temporal Desmear — Поперечный флаг (`L_raw`, 3-Way)**
+https://github.com/BenderBlender/H3-Agentic-Studio/raw/main/docs/assets/demo_temporal_desmear_flag.mp4
+
+**4 · Mannequin Master v2.3 — Сетка 3×2 всех вариантов боя (Dragons Forever)**
 https://github.com/BenderBlender/H3-Agentic-Studio/raw/main/docs/assets/demo_mannequin_fight_grid.mp4
 
-**2 · Temporal Desmear — 2D-анимация (Baseline vs X0 vs HyRo34 V3 vs ReTime vs De-RoPE)**
+**5 · Temporal Desmear — 2D-анимация (Baseline vs X0 vs HyRo34 V3 vs ReTime vs De-RoPE)**
 https://github.com/BenderBlender/H3-Agentic-Studio/raw/main/docs/assets/demo_temporal_desmear_2d.mp4
 
-**3 · Temporal Desmear — Реализм и искры (Baseline vs X0 vs HyRo34 V3 vs ReTime vs De-RoPE)**
-https://github.com/BenderBlender/H3-Agentic-Studio/raw/main/docs/assets/demo_temporal_desmear_real.mp4
-
-**4 · Tessera HQ6 — 4-Way: Baseline vs Tile-Safe vs AutoTileRefs vs MicroGrain**
+**6 · Tessera HQ6 — 4-Way: Baseline vs Tile-Safe vs AutoTileRefs vs MicroGrain**
 https://github.com/BenderBlender/H3-Agentic-Studio/raw/main/docs/assets/demo_tessera_4way_autotilerefs.mp4
 
-**5 · Universal Garment Try-On v3.2 — SRC vs v3.1 vs v3.2 (3-Panel)**
+**7 · Universal Garment Try-On v3.2 — SRC vs v3.1 vs v3.2 (3-Panel)**
 https://github.com/BenderBlender/H3-Agentic-Studio/raw/main/docs/assets/demo_wearact_v32_3panel.mp4
 
-**6 · OpenJutsu 15s + FlatGrey + RelayVSR ×2 (Ferrari Swap, 2688×1152)**
+**8 · OpenJutsu 15s + FlatGrey + RelayVSR ×2 (Ferrari Swap, 2688×1152)**
 https://github.com/BenderBlender/H3-Agentic-Studio/raw/main/docs/assets/demo_openjutsu_car_hybrid.mp4
 
-**7 · Ref2VA Scene Injection + Night Grade + VHS Glitch (3-Way)**
+**9 · Ref2VA Scene Injection + Night Grade + VHS Glitch (3-Way)**
 https://github.com/BenderBlender/H3-Agentic-Studio/raw/main/docs/assets/demo_ref2va_ambush_3way.mp4
 
 </details>
@@ -236,7 +250,7 @@ https://github.com/BenderBlender/H3-Agentic-Studio/raw/main/docs/assets/demo_ref
 | <img src="docs/assets/tela-studio-basic.png" width="100%" alt="Studio Basic Mode"> | <img src="docs/assets/tela-studio-pro.png" width="100%" alt="Studio Pro Mode"> |
 | <sub>Пошаговая замена, карточки Skill #11/#12, A/B-шторка, автолимит GPU.</sub> | <sub>Мульти-референсы, `H3` 6-секционный промпт, `RefMod`, `ControlNet`, AI-помощник.</sub> |
 
-### Flow · Нодовый редактор (`/flow`) — 15 паков · 40 нод · 38 шаблонов
+### Flow · Нодовый редактор (`/flow`) — 15 паков · 41 нода · 41 шаблон
 <p align="center">
   <img src="docs/assets/tela-flow.png" width="100%" alt="Flow Node Editor">
   <br><sub>Сухая валидация (`plan`), кэш этапов, плеер `Видео / Маска` на ноде, телеметрия `[tela:perf]`, авто-встраивание графа в метаданные MP4 и полный REST API `/api/flow/*` + MCP (`studio/mcp_server.py`).</sub>
@@ -269,7 +283,7 @@ start_tela_flow.bat     # Нодовый редактор (/flow)
 | Раздел | Что внутри |
 |---|---|
 | [`studio/`](studio/) | FastAPI-сервер, UI «Новичок / Профи», `/api/swap/systems`, `/api/generate/wearact`, `/api/mannequin/*`, `/api/temporal-desmear/*`, `/api/lms/prompt-presets`, термоконтроль и **MCP-сервер** |
-| [`tela_flow/`](tela_flow/) | Нодовый редактор (**15 паков · 40 нод · 38 шаблонов**), включая паки `mannequin_master` и `temporal_desmear` (`desmear.*`), компилятор, CLI и REST API |
+| [`tela_flow/`](tela_flow/) | Нодовый редактор (**15 паков · 41 нода · 41 шаблон**), включая `desmear.chrono_trigger`, `mannequin_master` и шаблоны `temporal_upscale_chrono_*`, компилятор, CLI и REST API |
 | [`tools/`](tools/) | `mannequin_master.py`, `temporal_desmear_runner.py`, `temporal_desmear/`, `refmod_curve.py`, `h3_tessera_refine.py`, `h3_lms_restore.py`, `garment_tryon_hybrid.py`, `h3_sam3_crop_stitch.py`, `char_swap_runner.py`, `wearact_tryon.py`, `relay_video.py` |
 | [`native/`](native/) | Исходный код C++20/CUDA движка (`INT4` / `W4A8` / `NVFP4`, Spark, `H3-VAE-MT`, `--refmod-curve`) |
 | [`knowledge_base/`](knowledge_base/INDEX.md) | **12 проектных скиллов** с PDF-книгами, промптами, логами и сравнениями (`01` 3D-превиз → `07` Banodoco Hivemind → `08` Tessera & SAM3 → `09` Character & Garment Swap → `10` Ref2VA Injection & Glitch → `11` Mannequin Master → `12` Temporal Desmear) |

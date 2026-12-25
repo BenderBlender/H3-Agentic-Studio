@@ -1133,22 +1133,24 @@
           <span id="mmRunStatus" class="sub"></span>
         </div>
       </div>
-      <div class="card" id="temporalDesmearCard" style="margin-top:8px;border-color:rgba(14,165,233,.45);background:rgba(12,74,110,.08);">
+      <div class="card" id="temporalDesmearCard" style="margin-top:8px;border-color:rgba(16,185,129,.50);background:rgba(6,78,59,.10);">
         <div class="step-hd" style="margin-bottom:6px;flex-wrap:wrap;gap:6px;">
-          <div class="step-t"><span class="badge b-blue">Skill #12</span>Темпоральный де-смир (1-4-4-4, без ComfyUI)</div>
+          <div class="step-t"><span class="badge b-blue">Skill #12 · v2.1</span>Темпоральный апскейл · LMS Chrono (по умолчанию)</div>
           <div style="display:flex;gap:5px;flex-wrap:wrap;">
             <a class="btn btn-sm" href="/api/temporal-desmear/demos/Compare_Temporal_Desmear.html" target="_blank">Витрина демо-видео</a>
-            <a class="btn btn-sm" href="/api/temporal-desmear/demos/Compare_Blind.html" target="_blank">Слепой тест</a>
+            <a class="btn btn-sm" href="/api/temporal-desmear/demos/chrono_trigger_v3/grid4_chrono_lms_variants.mp4" target="_blank">4 варианта LMS Chrono</a>
+            <a class="btn btn-sm" href="/api/temporal-desmear/demos/chrono_trigger_v3/compare_v1_vs_v2.mp4" target="_blank">HQ vs Дефолт</a>
             <a class="btn btn-sm" href="/api/temporal-desmear/demos/REPORT.html" target="_blank">Отчёт</a>
           </div>
         </div>
         <div class="sub" style="margin-bottom:8px;line-height:1.45;">
-          Лестница выбора: <b>Ступень 1</b> (~6–9 мин: HyRo34 V3 [NC] / De-RoPE [коммерч., искры]) &rarr;
-          <b>Ступень 2</b> (~12–29 мин: ReTime + 3D VAE). Запускать на <b>1&times; черновике</b> ДО 2K Tessera HQ6 / RelayVSR &times;2.
+          <b>Что это и для чего:</b> устраняет смаз и «шлейфы» быстрых движений (прыжки, погони, удары, тряска рампы) в сетке <code>1-4-4-4</code>.
+          По умолчанию (<b>v2.1</b>): <b>(Черновик) + (LMS Chrono)</b> — 1 проход (<code>28.9 мин / 15 с</code> вместо <code>40.4 мин</code>), коммерчески чистый: растяжение <code>Chrono 1&times;&ndash;4&times;</code> работает <b>внутри</b> LMS (<code>TaoMate 1.0 + LMS 0.85 + ReTime 0.40 + H3-VAE-MT FP16</code>), сохраняя резкость и отдачу рампы.
+          <b>Запасной HQ:</b> <code>Хроно Черновик + (LMS Chrono)</code> (2 прохода, <code>56.5 мин / 15 с</code>, #1 по всем метрикам). <i>Обычные спокойные черновики остаются на быстром LMS 1&times; (<code>12.8 мин</code>).</i>
         </div>
         <div class="g2" style="gap:8px;">
           <div>
-            <div class="lbl">Система (по лестнице эскалации)</div>
+            <div class="lbl">Система (по умолчанию: (Черновик) + (LMS Chrono))</div>
             <select id="tdSystemSel" onchange="onTdSystemChange()"></select>
           </div>
           <div>
@@ -1156,15 +1158,15 @@
             <input type="text" id="tdVideoOverride" placeholder="путь к .mp4 (авто-поиск .safetensors или encode ~2 с)" />
           </div>
         </div>
-        <div id="tdSystemHint" class="sub" style="margin-top:6px;padding:6px 8px;border-radius:6px;background:rgba(15,23,42,.35);line-height:1.45;">Загрузка систем де-смира...</div>
+        <div id="tdSystemHint" class="sub" style="margin-top:6px;padding:6px 8px;border-radius:6px;background:rgba(15,23,42,.35);line-height:1.45;">Загрузка систем темпорального апскейла...</div>
         <details style="margin-top:8px;" open>
           <summary style="cursor:pointer;font-size:12px;font-weight:600;margin-bottom:6px;">Регулировки (тонкая настройка)</summary>
           <div class="g3" style="gap:6px;margin-bottom:6px;">
             <div>
               <div class="lbl">Размер реф-картинок</div>
               <select id="tdRefSize">
-                <option value="comfy_max">comfy_max (:max, по умолч.)</option>
-                <option value="h3_1_5mp">h3_1_5mp (быстрее &times;2 на ReTime)</option>
+                <option value="h3_1_5mp" selected>h3_1_5mp (реком. для Chrono / ReTime)</option>
+                <option value="comfy_max">comfy_max (:max, до 2048 px)</option>
                 <option value="hd_2mp">hd_2mp (2.0 MP)</option>
                 <option value="comfy_match">comfy_match</option>
               </select>
@@ -1179,7 +1181,35 @@
               </label>
             </div>
           </div>
-          <div id="tdKnobsHyro" class="g3" style="gap:6px;">
+          <div id="tdKnobsChrono" class="g3" style="gap:6px;">
+            <div>
+              <div class="lbl">Пресет LMS (для LMS Chrono / HQ)</div>
+              <select id="tdChronoPostLms">
+                <option value="ours_taomate_ref" selected>ours_taomate_ref (по умолч., TaoMate 1.0 + LMS 0.85)</option>
+                <option value="author_lms">author_lms (AddGuide LMS 1.0)</option>
+                <option value="author_lms_13">author_lms_13 (AddGuide LMS 1.3)</option>
+                <option value="off">off (только для сырого chrono_trigger)</option>
+              </select>
+            </div>
+            <div>
+              <div class="lbl">Стиль промпта LMS</div>
+              <select id="tdChronoLmsPrompt">
+                <option value="author_photo" selected>Фотореализм (по умолч.)</option>
+                <option value="cartoon_2d">2D-мультфильм / Рисовка</option>
+                <option value="stylized_3d">Стилизованное 3D / CGI</option>
+                <option value="neutral_preserve">Нейтральный (сохранить стиль)</option>
+                <option value="preserve_dialogue">Диалоги / Липсинк</option>
+              </select>
+            </div>
+            <div>
+              <div class="lbl">Inject / ReTime Boost</div>
+              <div style="display:flex;gap:4px;">
+                <input type="number" id="tdChronoInject" class="mono" value="0.36" step="0.02" min="0.20" max="0.65" style="width:68px;" title="inject (default 0.36)" />
+                <input type="number" id="tdChronoRetimeBoost" class="mono" value="0.40" step="0.05" min="0.00" max="0.75" style="width:68px;" title="retime_boost (default 0.40)" />
+              </div>
+            </div>
+          </div>
+          <div id="tdKnobsHyro" class="g3 hidden" style="gap:6px;">
             <div>
               <div class="lbl">Режим расширения</div>
               <select id="tdHyroMode">
@@ -1495,6 +1525,15 @@
           <div class="field-hint" id="bDraftDistanceHint" data-i18n-key="Off by default. Applies only to the first two draft steps. Regenerate 2K stays unchanged.">Off by default. Applies only to the first two draft steps. Regenerate 2K stays unchanged.</div>
           <label class="chk"><input id="bDraftX2" type="checkbox" onchange="setDraftX2(this.checked)" aria-describedby="bDraftX2Hint" /><span data-i18n-key="Save X2 Detail VAE preview">Save X2 Detail VAE preview</span></label>
           <div class="field-hint" id="bDraftX2Hint" data-i18n-key="Decodes the same draft latent at twice the resolution. Saves a separate MP4 and keeps Regenerate 2K unchanged.">Decodes the same draft latent at twice the resolution. Saves a separate MP4 and keeps Regenerate 2K unchanged.</div>
+          <label class="lbl"><span data-i18n-key="Temporal Upscale · LMS Chrono (v2.1)">Temporal Upscale · LMS Chrono (v2.1)</span>
+            <select id="bDraftTemporalUpscale" onchange="setDraftTemporalUpscale(this.value)">
+              <option value="off" selected data-i18n-key="Off (calm shots — fast LMS 1×, ~12.8 min / 15 s)">Off (calm shots — fast LMS 1×, ~12.8 min / 15 s)</option>
+              <option value="lms_chrono" data-i18n-key="LMS Chrono · default (1 pass, ~28.9 min / 15 s)">LMS Chrono · default (1 pass, ~28.9 min / 15 s)</option>
+              <option value="chrono_lms_chrono_hq" data-i18n-key="Chrono + LMS Chrono HQ · backup (2 passes, ~56.5 min / 15 s)">Chrono + LMS Chrono HQ · backup (2 passes, ~56.5 min / 15 s)</option>
+              <option value="chrono_trigger" data-i18n-key="Chrono Trigger v3 raw (no LMS, ~27.6 min / 15 s)">Chrono Trigger v3 raw (no LMS, ~27.6 min / 15 s)</option>
+            </select>
+          </label>
+          <div class="field-hint" data-i18n-key="Default temporal upscale runs Chrono 1×–4× inside LMS (single pass, preserves sharpness and ramp shake). HQ runs Chrono v3 then LMS Chrono. Calm drafts stay fast at LMS 1×.">Default temporal upscale runs Chrono 1×–4× inside LMS (single pass, preserves sharpness and ramp shake). HQ runs Chrono v3 then LMS Chrono. Calm drafts stay fast at LMS 1×.</div>
           <label class="lbl"><span data-i18n-key="Draft LMS Enhance 1×">Draft LMS Enhance 1×</span>
             <select id="bDraftLmsEnhance" onchange="setDraftLmsEnhance(this.value)">
               <option value="auto" selected data-i18n-key="Auto · ON for drafts & before 2K (default)">Auto · ON for drafts &amp; before 2K (default)</option>
@@ -1967,6 +2006,15 @@
           <div class="field-hint" id="pDraftDistanceHint" data-i18n-key="Off by default. Applies only to the first two draft steps. Regenerate 2K stays unchanged.">Off by default. Applies only to the first two draft steps. Regenerate 2K stays unchanged.</div>
           <label class="chk"><input id="pDraftX2" type="checkbox" onchange="setDraftX2(this.checked)" aria-describedby="pDraftX2Hint" /><span data-i18n-key="Save X2 Detail VAE preview">Save X2 Detail VAE preview</span></label>
           <div class="field-hint" id="pDraftX2Hint" data-i18n-key="Decodes the same draft latent at twice the resolution. Saves a separate MP4 and keeps Regenerate 2K unchanged.">Decodes the same draft latent at twice the resolution. Saves a separate MP4 and keeps Regenerate 2K unchanged.</div>
+          <label class="lbl"><span data-i18n-key="Temporal Upscale · LMS Chrono (v2.1)">Temporal Upscale · LMS Chrono (v2.1)</span>
+            <select id="pDraftTemporalUpscale" onchange="setDraftTemporalUpscale(this.value)">
+              <option value="off" selected data-i18n-key="Off (calm shots — fast LMS 1×, ~12.8 min / 15 s)">Off (calm shots — fast LMS 1×, ~12.8 min / 15 s)</option>
+              <option value="lms_chrono" data-i18n-key="LMS Chrono · default (1 pass, ~28.9 min / 15 s)">LMS Chrono · default (1 pass, ~28.9 min / 15 s)</option>
+              <option value="chrono_lms_chrono_hq" data-i18n-key="Chrono + LMS Chrono HQ · backup (2 passes, ~56.5 min / 15 s)">Chrono + LMS Chrono HQ · backup (2 passes, ~56.5 min / 15 s)</option>
+              <option value="chrono_trigger" data-i18n-key="Chrono Trigger v3 raw (no LMS, ~27.6 min / 15 s)">Chrono Trigger v3 raw (no LMS, ~27.6 min / 15 s)</option>
+            </select>
+          </label>
+          <div class="field-hint" data-i18n-key="Default temporal upscale runs Chrono 1×–4× inside LMS (single pass, preserves sharpness and ramp shake). HQ runs Chrono v3 then LMS Chrono. Calm drafts stay fast at LMS 1×.">Default temporal upscale runs Chrono 1×–4× inside LMS (single pass, preserves sharpness and ramp shake). HQ runs Chrono v3 then LMS Chrono. Calm drafts stay fast at LMS 1×.</div>
           <label class="lbl"><span data-i18n-key="Draft LMS Enhance 1×">Draft LMS Enhance 1×</span>
             <select id="pDraftLmsEnhance" onchange="setDraftLmsEnhance(this.value)">
               <option value="auto" selected data-i18n-key="Auto · ON for drafts & before 2K (default)">Auto · ON for drafts &amp; before 2K (default)</option>
@@ -3860,7 +3908,7 @@ const state = {
     shots: [{ prompt: '', seconds: 5, chain: true }, { prompt: '', seconds: 5, chain: true }],
     prompt: '', aspect: '16:9', mp: '0.98', seconds: 5,
     pipeline: 'open_h3_regenerate_ic_up4_nosharp', regenerateAspect: '16:9', draftProfile: 'turbo_8step_dynamic_cfg', draftSigmaRefiner: true,
-    draftDistanceAttention: false, draftLmsEnhance: 'auto', draftLmsPreset: 'ours_taomate_ref',
+    draftDistanceAttention: false, draftTemporalUpscale: 'off', draftLmsEnhance: 'auto', draftLmsPreset: 'ours_taomate_ref',
     draftLmsPromptPreset: 'author_photo', draftLmsPrompt: '', draftLmsAudioMode: 'auto',
     draftX2: false, regenerateRefImageSize: 'comfy_max',
     regenerateTiles: false, regenerateStartSigma: 0.48, tailFirst: null, tailLast: null,
@@ -5094,6 +5142,19 @@ function setDraftX2(enabled) {
 function setDraftDistanceAttention(enabled) {
   state.video.draftDistanceAttention = enabled;
   for (const prefix of ['b', 'p']) document.getElementById(prefix + 'RegenerateDraftDistance').checked = enabled;
+  schedulePreview(true);
+}
+
+function setDraftTemporalUpscale(mode) {
+  let value = 'off';
+  if (mode === true || mode === 'on' || mode === 'lms_chrono' || mode === 'default') value = 'lms_chrono';
+  else if (mode === 'chrono_lms_chrono_hq' || mode === 'chrono_hq' || mode === 'hq') value = 'chrono_lms_chrono_hq';
+  else if (mode === 'chrono_trigger' || mode === 'chrono') value = 'chrono_trigger';
+  state.video.draftTemporalUpscale = value;
+  for (const prefix of ['b', 'p']) {
+    const el = document.getElementById(prefix + 'DraftTemporalUpscale');
+    if (el) el.value = value;
+  }
   schedulePreview(true);
 }
 
@@ -7119,6 +7180,7 @@ function buildTaskPayload(forSubmit = false) {
         draft_profile: effectiveDraftProfile(),
         draft_sigma_refiner: state.video.draftSigmaRefiner,
         draft_distance_attention: state.video.draftDistanceAttention,
+        draft_temporal_upscale: state.video.draftTemporalUpscale || 'off',
         draft_lms_enhance: state.video.draftLmsEnhance || 'auto',
         draft_lms_preset: state.video.draftLmsPreset || 'ours_taomate_ref',
         draft_lms_prompt_preset: state.video.draftLmsPromptPreset || 'author_photo',
@@ -8052,6 +8114,7 @@ function applyMetaParamsToWorkspace(kind, p) {
       setDraftProfile(p.draft_profile || 'turbo_v4');
       setDraftSigmaRefiner(p.draft_sigma_refiner ?? (p.draft_profile !== 'turbo_8step_dynamic_cfg'));
       setDraftDistanceAttention(p.draft_distance_attention ?? false);
+      setDraftTemporalUpscale(p.draft_temporal_upscale || 'off');
       setDraftLmsEnhance(p.draft_lms_enhance || 'auto');
       setDraftLmsPreset(p.draft_lms_preset || 'ours_taomate_ref');
       setDraftLmsPromptPreset(p.draft_lms_prompt_preset || 'author_photo');
@@ -9994,7 +10057,7 @@ async function loadTemporalDesmearSystems() {
     _tdSystemsMeta = d.systems || [];
     if (_tdSystemsMeta.length) {
       sel.innerHTML = _tdSystemsMeta.map(s => `<option value="${s.id}">${s.ready ? '● ' : '○ '}${s.title}</option>`).join('');
-      sel.value = d.default_system || 'hyro_v3_ultra';
+      sel.value = d.default_system || 'lms_chrono';
       onTdSystemChange();
     }
     mountSwapSuiteCard();
@@ -10008,9 +10071,11 @@ function onTdSystemChange() {
   if (!sel || !hint) return;
   const s = _tdSystemsMeta.find(x => x.id === sel.value);
   if (!s) return;
+  const kC = document.getElementById('tdKnobsChrono');
   const kH = document.getElementById('tdKnobsHyro');
   const kD = document.getElementById('tdKnobsDerope');
   const kR = document.getElementById('tdKnobsRetime');
+  if (kC) kC.classList.toggle('hidden', !['lms_chrono', 'chrono_hq', 'chrono'].includes(s.method));
   if (kH) kH.classList.toggle('hidden', s.method !== 'hyro');
   if (kD) kD.classList.toggle('hidden', s.method !== 'derope');
   if (kR) kR.classList.toggle('hidden', s.method !== 'retime');
@@ -10046,6 +10111,11 @@ async function launchTemporalDesmear() {
         seed: parseInt(document.getElementById('tdSeed')?.value || '24124', 10) || 24124,
         save_compare: !!document.getElementById('tdSaveCompare')?.checked,
         keep_audio: true,
+        chrono_inject: parseFloat(document.getElementById('tdChronoInject')?.value || '0.36') || 0.36,
+        chrono_retime_boost: parseFloat(document.getElementById('tdChronoRetimeBoost')?.value || '0.40') || 0.40,
+        lms_preset: ((document.getElementById('tdChronoPostLms')?.value || 'ours_taomate_ref') === 'off' ? 'ours_taomate_ref' : (document.getElementById('tdChronoPostLms')?.value || 'ours_taomate_ref')),
+        post_lms: (sel.value === 'chrono_trigger' ? (document.getElementById('tdChronoPostLms')?.value || 'off') : 'off'),
+        post_lms_prompt_preset: document.getElementById('tdChronoLmsPrompt')?.value || 'author_photo',
         hyro_mode: document.getElementById('tdHyroMode')?.value || 'auto_adaptive_4x',
         hyro_pass2: document.getElementById('tdHyroPass2')?.value || 'distilled_2step',
         max_avg_dilation: parseFloat(document.getElementById('tdHyroMaxAvg')?.value || '2.4') || 2.4,
